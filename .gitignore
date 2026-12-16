@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+._*
+__MACOSX/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Runtime / temp
+.ask-sol/
+*.tmp
+*.log

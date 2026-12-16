@@ -1,0 +1,734 @@
+#!/usr/bin/env bash
+# ask-sol: Suhan AI Team — 总指挥 (Gemini) 调度 GPT (Codex CLI: 强制 gpt-6.3-astra >= medium)
+#
+# 基础用法:
+#   ask-sol <目录> "任务"                          写代码/跑实验 (强制 gpt-6.3-astra，默认 high，同目录自动续接会话)
+#   ask-sol --resume <会话ID> <目录> "追加"        指定会话续接
+#   ask-sol --review <目录> ["补充要求"]           终审改动 (强制 gpt-6.3-astra，默认 high，只读，目录须是 git 仓库)
+#   ask-sol --image <目录> "画面要求"              出图，存进 <目录>/images (强制 gpt-6.3-astra，默认 high)
+#   ask-sol --research <目录> "问题"               上网查资料，结论附来源 (强制 gpt-6.3-astra，默认 high)
+#   ask-sol --check                                自检 (gpt-6.3-astra medium)
+#   ask-sol --status <目录>                        实时检测 GPT 是否已输出完毕及最新日志摘要
+#   ask-sol --cleanup <目录>                       手动触发一次老旧废弃文件清理
+#   ask-sol --session-info <目录>                  查询目录当前绑定的 Codex 会话 ID
+#
+# 高级选项与 Skill 联动接口:
+#   -m, --model astra|<模型名>                     保留兼容参数；强制锁定 gpt-6.3-astra
+#       --effort medium|high|xhigh                 由 Leader (Gemini) 按任务复杂度指定推理强度 (强制 >= medium，默认 high)
+#       --new                                      强制为该目录开启全新 Codex 会话
+#       --session <会话ID>                         指定要续接的 Codex 会话 ID
+#       --bump minor|major                         版本号递增方式 (默认 minor: v1.0001 -> v1.0002; major: -> v2.0000)
+#       --spec <文件路径>                          从 .md/.txt/.json 任务单文件读取任务
+#   -i, --attach <图片路径>                        附加图片给 GPT (可重复传入)
+#       --json                                     输出标准结构化 JSON
+#       --caller <skill名>                         标记调用方 Skill 名称
+set -euo pipefail
+
+CODEX="$(command -v codex || true)"
+APP=/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app
+[ -n "$CODEX" ] || CODEX="$APP/Contents/MacOS/codex"
+
+MODEL_ASTRA="gpt-6.3-astra"
+MODEL_SOL="gpt-6.3-astra"
+EFFORT_LEVEL="${SOL_EFFORT:-high}"
+KEEP_VERSIONS="${ASK_SOL_KEEP_VERSIONS:-5}"
+KEEP_LOGS="${ASK_SOL_LOG_KEEP:-30}"
+LOG_DIR="$HOME/.ask-sol"
+SESSIONS_FILE="$LOG_DIR/sessions.json"
+LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$LOG_DIR"
+
+RULES='规则：你是执行官 (GPT-6.3-Astra)，总指挥 (Gemini) 负责决策。只做任务写明的，不顺手加功能、不擅自改架构；接口已定死的不改。
+先读清上下文再动代码；改动后必须运行任务单指定的本地验证命令，失败先自主定位修复（最多 3 轮）再汇报。
+任务里的事实、公式、数据或代码对不上时，先停下来如实指出，不要自作主张改方案。不装未要求依赖、不提交、不推送。
+最后用中文交回：结论先行、改了哪些文件、运行了什么验证命令及真实结果。'
+
+REVIEW_ASK='你是终审，只看不改。先用 git status 和 git diff (含未跟踪的新文件)
+看清全部改动，必要时跑测试，对照验收标准逐条审查。问题分两级：
+【挡上线】= 会算错钱/算错指标、丢数据、不可复现、张量/维度错误、越权、发错消息、让发布或实验出事故，且说得清怎么发生；
+其他都是【建议】，不挡上线。中文输出：先写结论 (通过/不通过)，再列两级问题。'
+
+resolve_model() {
+  # 强制统一使用 gpt-6.3-astra（兼容旧调用传入 astra/sol/gpt-6.2-*）
+  echo "$MODEL_ASTRA"
+}
+
+enforce_effort() {
+  case "${1:-high}" in
+    medium|high|xhigh) echo "$1" ;;
+    none|low|light|"") echo "medium" ;;
+    *)                 echo "high" ;;
+  esac
+}
+
+canonical_dir() {
+  python3 - "$1" <<'PY'
+import os, sys
+print(os.path.realpath(os.path.expanduser(sys.argv[1])))
+PY
+}
+
+find_workspace_session() {
+  local ws="$1"
+  python3 - "$ws" "$SESSIONS_FILE" <<'PY'
+import glob, json, os, sys
+ws = os.path.realpath(sys.argv[1])
+reg = sys.argv[2]
+
+if os.path.exists(reg):
+    try:
+        with open(reg, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        sid = data.get(ws)
+        if sid:
+            print(sid)
+            sys.exit(0)
+    except Exception:
+        pass
+
+root = os.path.expanduser("~/.codex/sessions")
+if os.path.isdir(root):
+    files = sorted(glob.glob(os.path.join(root, "*", "*", "*", "*.jsonl")), reverse=True)
+    for fp in files:
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                first = f.readline()
+            if not first:
+                continue
+            obj = json.loads(first)
+            if obj.get("type") == "session_meta":
+                payload = obj.get("payload", {})
+                cwd = payload.get("cwd")
+                sid = payload.get("session_id") or payload.get("id")
+                if cwd and sid and os.path.realpath(cwd) == ws:
+                    print(sid)
+                    sys.exit(0)
+        except Exception:
+            continue
+PY
+}
+
+save_workspace_session() {
+  local ws="$1" sid="$2"
+  [ -n "$ws" ] && [ -n "$sid" ] || return 0
+  python3 - "$ws" "$sid" "$SESSIONS_FILE" <<'PY'
+import json, os, sys
+ws, sid, reg = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3]
+data = {}
+if os.path.exists(reg):
+    try:
+        with open(reg, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+data[ws] = sid
+tmp = reg + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+os.replace(tmp, reg)
+PY
+}
+
+ensure_git_exclude() {
+  local ws="$1"
+  if [ -d "$ws/.git/info" ]; then
+    local ex="$ws/.git/info/exclude"
+    touch "$ex"
+    grep -qxF ".ask-sol/" "$ex" 2>/dev/null || echo ".ask-sol/" >> "$ex"
+  fi
+}
+
+auto_cleanup() {
+  local ws="${1:-}"
+  python3 - "$ws" "$LOG_DIR" "$KEEP_VERSIONS" "$KEEP_LOGS" <<'PY'
+import glob, json, os, sys
+ws, log_dir, keep_ver, keep_logs = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+deleted = []
+
+# 1. Clean stale temp files and old versioned dialog MDs inside workspace .ask-sol/
+if ws and os.path.isdir(os.path.join(ws, ".ask-sol")):
+    ws_dir = os.path.join(ws, ".ask-sol")
+    for tmpf in glob.glob(os.path.join(ws_dir, "*.tmp")):
+        try:
+            os.remove(tmpf)
+            deleted.append(tmpf)
+        except OSError:
+            pass
+    dlg_dir = os.path.join(ws_dir, "dialogs")
+    if os.path.isdir(dlg_dir):
+        dlgs = sorted(
+            glob.glob(os.path.join(dlg_dir, "dialog_v*.md")),
+            key=lambda p: os.path.getmtime(p),
+            reverse=True,
+        )
+        for old in dlgs[keep_ver:]:
+            try:
+                os.remove(old)
+                deleted.append(old)
+            except OSError:
+                pass
+
+# 2. Clean expired global run logs/reports in ~/.ask-sol/
+if os.path.isdir(log_dir):
+    for ext in ("*.log", "*.md"):
+        files = sorted(
+            glob.glob(os.path.join(log_dir, "20*-" + ext)),
+            key=lambda p: os.path.getmtime(p),
+            reverse=True,
+        )
+        for old in files[keep_logs:]:
+            try:
+                os.remove(old)
+                deleted.append(old)
+            except OSError:
+                pass
+
+print(json.dumps(deleted, ensure_ascii=False))
+PY
+}
+
+next_version() {
+  local ws="$1" bump="$2"
+  python3 - "$ws" "$bump" <<'PY'
+import json, os, sys
+ws, bump = sys.argv[1], sys.argv[2]
+vdir = os.path.join(ws, ".ask-sol")
+os.makedirs(vdir, exist_ok=True)
+vf = os.path.join(vdir, "versions.json")
+major, minor = 1, 0
+if os.path.exists(vf):
+    try:
+        with open(vf, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        major = int(d.get("major", 1))
+        minor = int(d.get("minor", 0))
+    except Exception:
+        pass
+if bump == "major":
+    major += 1
+    minor = 0
+else:
+    minor += 1
+ver_str = f"v{major}.{minor:04d}"
+tmp = vf + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump({"major": major, "minor": minor, "latest": ver_str}, f, ensure_ascii=False, indent=2)
+os.replace(tmp, vf)
+print(ver_str)
+PY
+}
+
+write_status() {
+  local ws="$1" state="$2" mode="$3" model="$4" out_md="$5" err_log="$6" ver="${7:-}" dlg="${8:-}" dur="${9:-0}"
+  [ -n "$ws" ] && [ -d "$ws" ] || return 0
+  ensure_git_exclude "$ws"
+  mkdir -p "$ws/.ask-sol"
+  python3 - "$ws" "$state" "$mode" "$model" "$out_md" "$err_log" "$$" "$ver" "$dlg" "$dur" <<'PY'
+import datetime, json, os, sys
+ws, state, mode, model, out_md, err_log, pid, ver, dlg, dur = sys.argv[1:11]
+sf = os.path.join(ws, ".ask-sol", "status.json")
+now = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat()
+prev = {}
+if os.path.exists(sf):
+    try:
+        with open(sf, "r", encoding="utf-8") as f:
+            prev = json.load(f)
+    except Exception:
+        prev = {}
+payload = {
+    "state": state,
+    "pid": int(pid),
+    "mode": mode,
+    "model": model,
+    "started_at": prev.get("started_at", now) if state != "running" else now,
+    "updated_at": now,
+    "finished_at": now if state in ("done", "failed") else None,
+    "duration_sec": float(dur) if dur else 0.0,
+    "version": ver or None,
+    "dialog_file": dlg or None,
+    "report_path": out_md,
+    "log_path": err_log,
+}
+tmp = sf + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(payload, f, ensure_ascii=False, indent=2)
+os.replace(tmp, sf)
+PY
+}
+
+write_result_and_dialog() {
+  local ws="$1" mode="$2" model="$3" sid="$4" resumed="$5" out_md="$6" err_log="$7" caller="$8" ok="$9" json_out="${10}" prompt_txt="${11}" ver="${12}" dur="${13}" cleaned_json="${14}"
+  local result_file="" dialog_file=""
+  if [ -n "$ws" ] && [ -d "$ws" ] && [ "$mode" != "check" ]; then
+    ensure_git_exclude "$ws"
+    mkdir -p "$ws/.ask-sol/dialogs"
+    result_file="$ws/.ask-sol/last-result.json"
+    cp "$out_md" "$ws/.ask-sol/last-report.md" 2>/dev/null || true
+    if [ -n "$ver" ]; then
+      dialog_file="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+    fi
+  fi
+  python3 - "$ws" "$mode" "$model" "$sid" "$resumed" "$out_md" "$err_log" "$caller" "$ok" "$result_file" "$dialog_file" "$json_out" "$prompt_txt" "$ver" "$dur" "$cleaned_json" <<'PY'
+import datetime, json, os, subprocess, sys
+ws, mode, model, sid, resumed, out_md, err_log, caller, ok, result_file, dialog_file, json_out, prompt_txt, ver, dur, cleaned_json = sys.argv[1:17]
+
+summary = ""
+if os.path.exists(out_md):
+    with open(out_md, "r", encoding="utf-8", errors="replace") as f:
+        summary = f.read().strip()
+
+changed = []
+if ws and os.path.isdir(os.path.join(ws, ".git")):
+    try:
+        p = subprocess.run(["git", "-C", ws, "status", "--porcelain"], capture_output=True, text=True, timeout=5)
+        if p.returncode == 0:
+            for line in p.stdout.splitlines():
+                if len(line) > 3:
+                    changed.append(line[3:].strip())
+    except Exception:
+        pass
+
+try:
+    cleaned = json.loads(cleaned_json) if cleaned_json else []
+except Exception:
+    cleaned = []
+
+now = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat()
+
+if dialog_file:
+    log_tail = ""
+    if os.path.exists(err_log):
+        with open(err_log, "r", encoding="utf-8", errors="replace") as lf:
+            lines = lf.readlines()
+            log_tail = "".join(lines[-20:]).strip()
+    changed_md = "\n".join(f"- `{c}`" for c in changed) if changed else "- （无文件变更）"
+    cleaned_md = "\n".join(f"- `{c}`" for c in cleaned) if cleaned else "- （无过期旧文件需要清理）"
+    dlg_content = f"""# Suhan AI Team 对话记录 ({ver})
+
+## 元信息
+| 字段 | 值 |
+| :--- | :--- |
+| 版本号 | `{ver}` |
+| 时间 | `{now}` |
+| 状态 | `{"成功" if ok == "true" else "失败"}` |
+| 模式 | `{mode}` |
+| 执行模型 | `{model}` |
+| 会话 ID | `{sid or "N/A"}` ({"续接同工作区会话" if resumed == "true" else "新建会话"}) |
+| 调用方 | `{caller or "direct"}` |
+| 耗时 | `{dur}s` |
+| 工作区 | `{ws}` |
+| 过程日志 | `{err_log}` |
+
+---
+
+## 一、总指挥 (Gemini) 下发的任务单
+```markdown
+{prompt_txt.strip()}
+```
+
+---
+
+## 二、执行官 (GPT: {model}) 的汇报
+{summary or "（无正文输出）"}
+
+---
+
+## 三、工作区变更文件
+{changed_md}
+
+---
+
+## 四、本次自动清理的老旧废弃文件
+{cleaned_md}
+
+---
+
+## 五、过程日志尾部摘要
+```text
+{log_tail}
+```
+"""
+    tmp_d = dialog_file + ".tmp"
+    with open(tmp_d, "w", encoding="utf-8") as df:
+        df.write(dlg_content)
+    os.replace(tmp_d, dialog_file)
+
+payload = {
+    "ok": ok == "true",
+    "version": ver or None,
+    "timestamp": now,
+    "duration_sec": float(dur) if dur else 0.0,
+    "mode": mode,
+    "model": model,
+    "workspace": ws,
+    "session_id": sid,
+    "resumed": resumed == "true",
+    "caller": caller or "direct",
+    "dialog_file": dialog_file or None,
+    "report_path": out_md,
+    "log_path": err_log,
+    "result_file": result_file or None,
+    "changed_files": changed,
+    "cleaned_files": cleaned,
+    "summary": summary,
+}
+
+if result_file:
+    tmp = result_file + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, result_file)
+
+if json_out == "true":
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+PY
+}
+
+# Parse options & positional args
+MODE="work"
+MODEL_OVERRIDE=""
+FORCE_NEW="false"
+SESSION_OVERRIDE=""
+BUMP_TYPE="minor"
+SPEC_FILE=""
+JSON_OUT="false"
+CALLER=""
+ATTACHMENTS=()
+POS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check|--resume|--review|--image|--research|--session-info|--status|--cleanup)
+      MODE="${1#--}"; shift ;;
+    -m|--model)
+      [ $# -ge 2 ] || { echo "缺少 --model 参数" >&2; exit 2; }
+      MODEL_OVERRIDE="$(resolve_model "$2")"; shift 2 ;;
+    --effort)
+      [ $# -ge 2 ] || { echo "缺少 --effort 参数" >&2; exit 2; }
+      EFFORT_LEVEL="$(enforce_effort "$2")"; shift 2 ;;
+    --bump)
+      [ $# -ge 2 ] || { echo "缺少 --bump 参数" >&2; exit 2; }
+      BUMP_TYPE="$2"; shift 2 ;;
+    --new)
+      FORCE_NEW="true"; shift ;;
+    --session)
+      [ $# -ge 2 ] || { echo "缺少 --session 参数" >&2; exit 2; }
+      SESSION_OVERRIDE="$2"; shift 2 ;;
+    --spec)
+      [ $# -ge 2 ] || { echo "缺少 --spec 参数" >&2; exit 2; }
+      SPEC_FILE="$2"; shift 2 ;;
+    -i|--attach)
+      [ $# -ge 2 ] || { echo "缺少 --attach 参数" >&2; exit 2; }
+      ATTACHMENTS+=("$2"); shift 2 ;;
+    --json)
+      JSON_OUT="true"; shift ;;
+    --caller)
+      [ $# -ge 2 ] || { echo "缺少 --caller 参数" >&2; exit 2; }
+      CALLER="$2"; shift 2 ;;
+    -h|--help)
+      sed -n '2,26p' "$0"; exit 0 ;;
+    --)
+      shift; while [ $# -gt 0 ]; do POS+=("$1"); shift; done ;;
+    -*)
+      echo "未知参数: $1 (用法见 ask-sol --help)" >&2; exit 2 ;;
+    *)
+      POS+=("$1"); shift ;;
+  esac
+done
+
+# Load --spec if provided
+SPEC_TASK=""
+SPEC_WS=""
+if [ -n "$SPEC_FILE" ]; then
+  [ -f "$SPEC_FILE" ] || { echo "找不到任务单文件: $SPEC_FILE" >&2; exit 2; }
+  if [[ "$SPEC_FILE" == *.json ]]; then
+    eval "$(python3 - "$SPEC_FILE" <<'PY'
+import json, shlex, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    d = json.load(f)
+if d.get("mode"):
+    print(f'SPEC_MODE={shlex.quote(str(d["mode"]))}')
+if d.get("model"):
+    print(f'SPEC_MODEL={shlex.quote(str(d["model"]))}')
+if d.get("effort"):
+    print(f'SPEC_EFFORT={shlex.quote(str(d["effort"]))}')
+if d.get("workspace"):
+    print(f'SPEC_WS={shlex.quote(str(d["workspace"]))}')
+if d.get("caller"):
+    print(f'SPEC_CALLER={shlex.quote(str(d["caller"]))}')
+if d.get("session_id"):
+    print(f'SPEC_SESSION={shlex.quote(str(d["session_id"]))}')
+if d.get("new_session") is True:
+    print('SPEC_NEW=true')
+for att in d.get("attachments", []) or []:
+    print(f'ATTACHMENTS+=({shlex.quote(str(att))})')
+parts = []
+if d.get("task"):
+    parts.append(str(d["task"]))
+if d.get("acceptance"):
+    acc = d["acceptance"]
+    if isinstance(acc, list):
+        parts.append("验收标准：\n" + "\n".join(f"- {x}" for x in acc))
+    else:
+        parts.append(f"验收标准：{acc}")
+joined = "\n\n".join(parts)
+print("SPEC_TASK=" + shlex.quote(joined))
+PY
+)"
+    [ -n "${SPEC_MODE:-}" ] && [ "$MODE" = "work" ] && MODE="$SPEC_MODE"
+    [ -n "${SPEC_MODEL:-}" ] && [ -z "$MODEL_OVERRIDE" ] && MODEL_OVERRIDE="$(resolve_model "$SPEC_MODEL")"
+    [ -n "${SPEC_EFFORT:-}" ] && EFFORT_LEVEL="$(enforce_effort "$SPEC_EFFORT")"
+    [ -n "${SPEC_CALLER:-}" ] && [ -z "$CALLER" ] && CALLER="$SPEC_CALLER"
+    [ -n "${SPEC_SESSION:-}" ] && [ -z "$SESSION_OVERRIDE" ] && SESSION_OVERRIDE="$SPEC_SESSION"
+    [ "${SPEC_NEW:-false}" = "true" ] && FORCE_NEW="true"
+  else
+    SPEC_TASK="$(cat "$SPEC_FILE")"
+  fi
+fi
+
+EFFORT_LEVEL="$(enforce_effort "$EFFORT_LEVEL")"
+EFFORT="model_reasoning_effort=\"${EFFORT_LEVEL}\""
+
+# Handle --status (real-time check whether GPT finished)
+if [ "$MODE" = "status" ]; then
+  WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+  [ -n "$WS_ARG" ] || { echo "用法: ask-sol --status <目录>" >&2; exit 2; }
+  WS="$(canonical_dir "$WS_ARG")"
+  python3 - "$WS" "$JSON_OUT" <<'PY'
+import json, os, sys
+ws, json_out = sys.argv[1], sys.argv[2] == "true"
+sf = os.path.join(ws, ".ask-sol", "status.json")
+if not os.path.exists(sf):
+    out = {"workspace": ws, "state": "idle", "alive": False, "message": "尚无运行记录"}
+    print(json.dumps(out, ensure_ascii=False, indent=2) if json_out else f"工作区: {ws}\n状态: idle (尚无运行记录)")
+    sys.exit(0)
+with open(sf, "r", encoding="utf-8") as f:
+    st = json.load(f)
+pid = st.get("pid")
+alive = False
+if pid:
+    try:
+        os.kill(int(pid), 0)
+        alive = True
+    except OSError:
+        alive = False
+if st.get("state") == "running" and not alive:
+    st["state"] = "stale_or_exited"
+st["alive"] = alive
+tail = []
+lp = st.get("log_path")
+if lp and os.path.exists(lp):
+    with open(lp, "r", encoding="utf-8", errors="replace") as lf:
+        tail = [l.rstrip("\n") for l in lf.readlines()[-8:]]
+st["log_tail"] = tail
+if json_out:
+    print(json.dumps(st, ensure_ascii=False, indent=2))
+else:
+    print(f"工作区: {ws}")
+    print(f"状态: {st.get('state')} (进程存活: {alive}) | 模型: {st.get('model')} | 版本: {st.get('version')}")
+    if st.get("dialog_file"):
+        print(f"对话记录: {st.get('dialog_file')}")
+    if tail:
+        print("--- 最新日志尾部 ---")
+        for l in tail:
+            print(l)
+PY
+  exit 0
+fi
+
+# Handle --cleanup
+if [ "$MODE" = "cleanup" ]; then
+  WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+  WS=""
+  [ -n "$WS_ARG" ] && WS="$(canonical_dir "$WS_ARG")"
+  CLEANED="$(auto_cleanup "$WS")"
+  if [ "$JSON_OUT" = "true" ]; then
+    python3 - "$WS" "$CLEANED" <<'PY'
+import json, sys
+print(json.dumps({"workspace": sys.argv[1], "cleaned_files": json.loads(sys.argv[2])}, ensure_ascii=False, indent=2))
+PY
+  else
+    echo "已清理老旧废弃文件: $CLEANED"
+  fi
+  exit 0
+fi
+
+# Handle --session-info
+if [ "$MODE" = "session-info" ]; then
+  WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+  [ -n "$WS_ARG" ] || { echo "用法: ask-sol --session-info <目录>" >&2; exit 2; }
+  WS="$(canonical_dir "$WS_ARG")"
+  SID="$(find_workspace_session "$WS" || true)"
+  if [ "$JSON_OUT" = "true" ]; then
+    python3 - "$WS" "$SID" <<'PY'
+import json, sys
+print(json.dumps({"workspace": sys.argv[1], "session_id": sys.argv[2], "has_session": bool(sys.argv[2])}, ensure_ascii=False, indent=2))
+PY
+  else
+    echo "工作区: $WS"
+    echo "绑定会话ID: ${SID:-<无，下次派活将自动新建>}"
+  fi
+  exit 0
+fi
+
+# Build attach flags (bash 3.2 set -u safe)
+ATTACH_ARGS=()
+for att in ${ATTACHMENTS[@]+"${ATTACHMENTS[@]}"}; do
+  [ -n "$att" ] && ATTACH_ARGS+=(-i "$att")
+done
+
+run_codex() {
+  local name="$1" ws="$2" model="$3" resumed="$4" display_prompt="$5"; shift 5
+  local out="$LOG-$name.md" err="$LOG-$name.log"
+  local start_ts end_ts dur ver="" dlg="" cleaned_json="[]"
+
+  # Auto-cleanup old/stale files before running
+  cleaned_json="$(auto_cleanup "$ws" || echo "[]")"
+
+  start_ts="$(date +%s)"
+  if [ -n "$ws" ] && [ -d "$ws" ] && [ "$name" != "check" ]; then
+    write_status "$ws" "running" "$name" "$model" "$out" "$err" "" "" "0"
+  fi
+
+  if ! "$CODEX" "$@" -o "$out" </dev/null >/dev/null 2>"$err"; then
+    end_ts="$(date +%s)"
+    dur="$((end_ts - start_ts))"
+    if [ -n "$ws" ] && [ -d "$ws" ] && [ "$name" != "check" ]; then
+      ver="$(next_version "$ws" "$BUMP_TYPE")"
+      dlg="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+      write_status "$ws" "failed" "$name" "$model" "$out" "$err" "$ver" "$dlg" "$dur"
+    fi
+    if [ "$JSON_OUT" = "true" ]; then
+      write_result_and_dialog "$ws" "$name" "$model" "" "$resumed" "$out" "$err" "$CALLER" "false" "true" "$display_prompt" "$ver" "$dur" "$cleaned_json"
+    else
+      write_result_and_dialog "$ws" "$name" "$model" "" "$resumed" "$out" "$err" "$CALLER" "false" "false" "$display_prompt" "$ver" "$dur" "$cleaned_json"
+      echo "Codex 运行失败，日志: $err" >&2; tail -n 20 "$err" >&2
+    fi
+    exit 1
+  fi
+
+  end_ts="$(date +%s)"
+  dur="$((end_ts - start_ts))"
+  local sid
+  sid="$(awk '/^session id:/{print $3; exit}' "$err" || true)"
+  if [ -n "$ws" ] && [ -n "$sid" ] && [ "$name" = "work" -o "$name" = "resume" ]; then
+    save_workspace_session "$ws" "$sid"
+  fi
+
+  if [ -n "$ws" ] && [ -d "$ws" ] && [ "$name" != "check" ]; then
+    ver="$(next_version "$ws" "$BUMP_TYPE")"
+    dlg="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+    write_status "$ws" "done" "$name" "$model" "$out" "$err" "$ver" "$dlg" "$dur"
+  fi
+
+  if [ "$JSON_OUT" = "true" ]; then
+    write_result_and_dialog "$ws" "$name" "$model" "$sid" "$resumed" "$out" "$err" "$CALLER" "true" "true" "$display_prompt" "$ver" "$dur" "$cleaned_json"
+  else
+    write_result_and_dialog "$ws" "$name" "$model" "$sid" "$resumed" "$out" "$err" "$CALLER" "true" "false" "$display_prompt" "$ver" "$dur" "$cleaned_json"
+    echo "模型: $model | 耗时: ${dur}s$([ -n "$ver" ] && echo " | 版本: $ver")"
+    echo "会话ID: $sid ($([ "$resumed" = "true" ] && echo "续接同工作区会话" || echo "新建会话"))"
+    [ -n "$dlg" ] && echo "对话记录: $dlg"
+    echo "过程日志: $err"
+    echo "----- GPT 的汇报 -----"
+    cat "$out"; echo
+  fi
+
+  # Post-run cleanup so retention count stays exact after creating the new dialog file
+  auto_cleanup "$ws" >/dev/null 2>&1 || true
+}
+
+case "$MODE" in
+  check)
+    [ -x "$CODEX" ] || { echo "没找到 Codex：请先装 ChatGPT 桌面版" >&2; exit 1; }
+    "$CODEX" login status </dev/null >/dev/null 2>&1 || \
+      { echo "Codex 未登录：打开 ChatGPT 桌面版登录" >&2; exit 1; }
+    MODEL="$MODEL_ASTRA"
+    TMPD="$(mktemp -d)"
+    run_codex check "" "$MODEL" "false" "只回复这一句：GPT 已接通" \
+      exec -m "$MODEL" -c 'model_reasoning_effort="medium"' -s read-only \
+      --skip-git-repo-check -C "$TMPD" "只回复这一句：GPT 已接通"
+    rm -rf "$TMPD" ;;
+
+  resume)
+    SID="${POS[0]:-${SESSION_OVERRIDE:-}}"
+    WS_ARG="${POS[1]:-${SPEC_WS:-}}"
+    TASK="${POS[2]:-${SPEC_TASK:-}}"
+    [ -n "$SID" ] && [ -n "$WS_ARG" ] && [ -n "$TASK" ] || { echo "参数不对，用法: ask-sol --resume <会话ID> <目录> \"追加\"" >&2; exit 2; }
+    WS="$(canonical_dir "$WS_ARG")"
+    MODEL="${MODEL_OVERRIDE:-$MODEL_ASTRA}"
+    cd "$WS"
+    run_codex resume "$WS" "$MODEL" "true" "$TASK" \
+      exec resume "$SID" -m "$MODEL" -c "$EFFORT" \
+      -c 'sandbox_mode="workspace-write"' -c 'approval_policy="never"' \
+      --skip-git-repo-check ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "$TASK
+
+$RULES" ;;
+
+  review)
+    WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+    EXTRA="${POS[1]:-${SPEC_TASK:-}}"
+    [ -n "$WS_ARG" ] || { echo "参数不对，用法: ask-sol --review <目录> [\"补充要求\"]" >&2; exit 2; }
+    WS="$(canonical_dir "$WS_ARG")"
+    MODEL="${MODEL_OVERRIDE:-$MODEL_SOL}"
+    cd "$WS"
+    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || \
+      { echo "不是 git 仓库，先 git init 并提交一次" >&2; exit 1; }
+    run_codex review "$WS" "$MODEL" "false" "$REVIEW_ASK ${EXTRA}" \
+      exec -m "$MODEL" -c "$EFFORT" -s read-only -C . \
+      ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "$REVIEW_ASK ${EXTRA}" ;;
+
+  image)
+    WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+    REQ="${POS[1]:-${SPEC_TASK:-}}"
+    [ -n "$WS_ARG" ] && [ -n "$REQ" ] || { echo "参数不对，用法: ask-sol --image <目录> \"画面要求\"" >&2; exit 2; }
+    WS="$(canonical_dir "$WS_ARG")"
+    MODEL="${MODEL_OVERRIDE:-$MODEL_SOL}"
+    mkdir -p "$WS/images"
+    run_codex image "$WS" "$MODEL" "false" "$REQ" \
+      exec -m "$MODEL" -c "$EFFORT" -s workspace-write --skip-git-repo-check -C "$WS" \
+      ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "用图片生成能力出图，每个画面 2 到 3 版，存进 ./images/，文件名用英文。
+中文交回每张图的路径和一句说明。画面要求：$REQ" ;;
+
+  research)
+    WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+    QUESTION="${POS[1]:-${SPEC_TASK:-}}"
+    [ -n "$WS_ARG" ] && [ -n "$QUESTION" ] || { echo "参数不对，用法: ask-sol --research <目录> \"问题\"" >&2; exit 2; }
+    WS="$(canonical_dir "$WS_ARG")"
+    MODEL="${MODEL_OVERRIDE:-$MODEL_SOL}"
+    run_codex research "$WS" "$MODEL" "false" "$QUESTION" \
+      exec -m "$MODEL" -c "$EFFORT" -s workspace-write --skip-git-repo-check -C "$WS" \
+      ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "上网查资料回答问题：多个来源互相核对，结论附网址，查不到就直说。
+中文交回，先写结论。问题：$QUESTION" ;;
+
+  work)
+    WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+    TASK="${POS[1]:-${SPEC_TASK:-}}"
+    [ -n "$WS_ARG" ] && [ -n "$TASK" ] || { echo "参数不对，用法: ask-sol <目录> \"任务\" (或 --spec <文件>)" >&2; exit 2; }
+    WS="$(canonical_dir "$WS_ARG")"
+    MODEL="${MODEL_OVERRIDE:-$MODEL_ASTRA}"
+
+    TARGET_SID=""
+    if [ "$FORCE_NEW" != "true" ]; then
+      if [ -n "$SESSION_OVERRIDE" ]; then
+        TARGET_SID="$SESSION_OVERRIDE"
+      else
+        TARGET_SID="$(find_workspace_session "$WS" || true)"
+      fi
+    fi
+
+    if [ -n "$TARGET_SID" ]; then
+      cd "$WS"
+      run_codex work "$WS" "$MODEL" "true" "$TASK" \
+        exec resume "$TARGET_SID" -m "$MODEL" -c "$EFFORT" \
+        -c 'sandbox_mode="workspace-write"' -c 'approval_policy="never"' \
+        --skip-git-repo-check ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "$TASK
+
+$RULES"
+    else
+      run_codex work "$WS" "$MODEL" "false" "$TASK" \
+        exec -m "$MODEL" -c "$EFFORT" -s workspace-write \
+        --skip-git-repo-check -C "$WS" ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "$TASK
+
+$RULES"
+    fi ;;
+esac

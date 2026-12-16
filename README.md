@@ -1,0 +1,43 @@
+# Suhan AI Toolkit
+
+面向人工智能算法、深度学习（PyTorch）、具身智能科研写作与多模型协作的个人 Skill 与插件合集。
+
+## 目录结构
+
+```text
+suhan-ai-toolkit/
+├── plugins/
+│   └── suhan-ai-team/            # 双模型科研协作插件 (v2.2.0)
+│       ├── plugin.json           # 插件清单
+│       ├── rules/AGENTS.md       # 总指挥与执行官协作规则
+│       ├── skills/gpt-prompt-architect/  # GPT-6.3-Astra 专用提示词编译器
+│       ├── scripts/ask-sol       # 派活与会话管理脚本
+│       ├── INTERFACES.md         # 跨 Skill 联动标准接口规范
+│       └── USER_GUIDE.md         # 使用手册
+└── skills/
+    ├── suhan-paper-writing/      # IEEE 视觉论文写作与审稿技能 (v2.0001 / v2.1)
+    └── suhan-paper-research/     # 普适科研文献深度调研与选题雷达技能 (v1.0002)
+```
+
+## 组件说明
+
+| 组件 | 类型 | 位置 | 核心能力 |
+|---|---|---|---|
+| **Suhan AI Team** | Plugin (`v2.2.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥 + GPT-6.3-Astra (`medium`/`high`/`xhigh`) 协作插件，支持共享项目会话续接、状态追踪、对话归档与标准 Skill 接口 |
+| **Suhan Paper Writing** | Skill (`v2.0001`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 基于「问题—机制—证据」的 IEEE 检测/分割论文撰写、反防御性写作检查、全量文献核验、双语同步与版本化交付 |
+| **Suhan Paper Research** | Skill (`v1.0002`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研（四源检索 `paper_scout.py` + 1–5 大类动态聚类 + 5 项硬性证据卡 + Research Gap 雷达，内置 VLN 21 篇精读预设库） |
+
+## 本地安装 / 恢复参考
+
+```bash
+# 1. 恢复 suhan-ai-team 插件与派活脚本
+mkdir -p ~/.gemini/config/plugins ~/.local/bin
+cp -R plugins/suhan-ai-team ~/.gemini/config/plugins/suhan-ai-team
+cp plugins/suhan-ai-team/scripts/ask-sol ~/.local/bin/ask-sol
+chmod +x ~/.local/bin/ask-sol
+
+# 2. 恢复两个科研 Skills
+mkdir -p ~/.gemini/config/skills
+cp -R skills/suhan-paper-writing ~/.gemini/config/skills/suhan-paper-writing
+cp -R skills/suhan-paper-research ~/.gemini/config/skills/suhan-paper-research
+```
