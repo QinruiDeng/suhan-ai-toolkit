@@ -1,4 +1,4 @@
 interface:
   display_name: "IEEE Vision Paper Writing v2.1"
   short_description: "Audit papers, verify Scholar citations, and clean old versions"
-  default_prompt: "Use $suhan-paper-writing to revise my IEEE vision paper with full-bibliography Google Scholar verification and recoverable cleanup after the validated update."
+  default_prompt: "Use $suhan-paper-writing to revise my IEEE vision paper with full-bibliography Google Scholar verification and archive superseded/obsolete files into the project's tmp/ folder after the validated update."

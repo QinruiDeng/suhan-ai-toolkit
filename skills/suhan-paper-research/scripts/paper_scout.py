@@ -17,6 +17,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -690,10 +691,19 @@ def bibtex(papers):
 
 
 VERSION = re.compile(r"v([1-9]\d*)\.(\d{4})")
-OUTPUT_NAME = re.compile(r"(?:survey_report_(v\d+\.\d{4})\.md|papers_(v\d+\.\d{4})\.json|references_(v\d+\.\d{4})\.bib)")
+OUTPUT_NAME = re.compile(
+    r"(?:survey_report_(v\d+\.\d{4})\.md|papers_(v\d+\.\d{4})\.json|references_(v\d+\.\d{4})\.bib|focus_direction_brief_(v\d+\.\d{4})\.md)"
+)
 
 
-def version_history(out):
+def default_tmp_dir(out):
+    resolved = out.resolve()
+    if resolved.name in {"paper_survey_outputs", "outputs", "survey_outputs"}:
+        return resolved.parent / "tmp" / "suhan-paper-research"
+    return resolved / "tmp" / "suhan-paper-research"
+
+
+def version_history(out, tmp_dir=None):
     versions = set()
     manifest = out / "versions.json"
     if manifest.exists():
@@ -708,13 +718,46 @@ def version_history(out):
             if not isinstance(version, str) or not VERSION.fullmatch(version):
                 raise ValueError("versions.json 中的版本号无效")
             versions.add(version)
-    for path in out.iterdir():
-        match = OUTPUT_NAME.fullmatch(path.name)
-        if match:
-            version = next(v for v in match.groups() if v)
-            if VERSION.fullmatch(version):
-                versions.add(version)
+    scan_dirs = [out]
+    if tmp_dir and tmp_dir.is_dir():
+        scan_dirs.append(tmp_dir)
+    for directory in scan_dirs:
+        for path in directory.iterdir():
+            match = OUTPUT_NAME.fullmatch(path.name)
+            if match:
+                version = next(v for v in match.groups() if v)
+                if VERSION.fullmatch(version):
+                    versions.add(version)
     return sorted(versions, key=lambda v: tuple(map(int, VERSION.fullmatch(v).groups())))
+
+
+def archive_previous_versions(out, keep_version, tmp_dir):
+    archived = []
+    candidates = []
+    for path in sorted(out.iterdir()):
+        if not path.is_file():
+            continue
+        match = OUTPUT_NAME.fullmatch(path.name)
+        if not match:
+            continue
+        version = next(v for v in match.groups() if v)
+        if version != keep_version:
+            candidates.append(path)
+    if not candidates:
+        return archived
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    for src in candidates:
+        dst = tmp_dir / src.name
+        if dst.exists():
+            stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
+            dst = tmp_dir / f"{src.stem}_{stamp}{src.suffix}"
+            idx = 1
+            while dst.exists():
+                dst = tmp_dir / f"{src.stem}_{stamp}_{idx}{src.suffix}"
+                idx += 1
+        shutil.move(str(src), str(dst))
+        archived.append((src, dst))
+    return archived
 
 
 def next_version(history, bump):
@@ -728,8 +771,9 @@ def json_text(value):
     return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
-def export(report, out, fmt, bump):
+def export(report, out, fmt, bump, tmp_dir=None, archive_old=True):
     out.mkdir(parents=True, exist_ok=True)
+    archive_dir = tmp_dir.resolve() if tmp_dir else default_tmp_dir(out)
     # Reserve a writer before allocating the version. Stage all files on the same
     # filesystem and publish the history last.
     lock = out / ".paper_scout.lock"
@@ -738,7 +782,7 @@ def export(report, out, fmt, bump):
     except FileExistsError:
         raise ValueError(f"输出目录存在写锁 {lock}，请在确认无写入进程后重试") from None
     try:
-        history = version_history(out)
+        history = version_history(out, archive_dir)
         version = next_version(history, bump)
         report["version"] = version
         files = {}
@@ -768,7 +812,8 @@ def export(report, out, fmt, bump):
                 if manifest.exists():
                     for path in artifacts:
                         path.unlink(missing_ok=True)
-        return version
+        archived = archive_previous_versions(out, version, archive_dir) if archive_old else []
+        return version, archived, archive_dir
     finally:
         lock.rmdir()
 
@@ -791,6 +836,8 @@ def main(argv=None):
                         help="逗号分隔，可选 arxiv,openalex,s2,crossref")
     parser.add_argument("--format", choices=("md", "json", "bib", "all"), default="all")
     parser.add_argument("--out", type=Path, default=Path("./outputs"))
+    parser.add_argument("--tmp-dir", type=Path, help="前代/老旧版本产物归档目录（默认归入项目 tmp/suhan-paper-research）")
+    parser.add_argument("--no-archive-old", action="store_true", help="禁用自动将前代版本产物移入项目 tmp/")
     parser.add_argument("--bump", choices=("minor", "major"), default="minor")
     parser.add_argument("--offline-input", type=Path, help="本地论文 JSON 列表或已导出的报告 JSON")
     args = parser.parse_args(argv)
@@ -841,12 +888,21 @@ def main(argv=None):
         report = dict(generated_at=clock.isoformat(timespec="seconds"), topic=topic or None, query=query or topic or None,
                       sources=sources, since=since, top=top, retrieved=len(rows), eligible=len(eligible),
                       warnings=warnings, taxonomy_summary=summary, contribution_note=CONTRIBUTION_NOTE, papers=papers)
-        version = export(report, args.out, args.format, args.bump)
+        version, archived, archive_dir = export(
+            report,
+            args.out,
+            args.format,
+            args.bump,
+            tmp_dir=args.tmp_dir,
+            archive_old=not args.no_archive_old,
+        )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     for warning in warnings:
         print(warning, file=sys.stderr)
     print(f"{version}  收录 {len(papers)} 篇  {args.out}")
+    if archived:
+        print(f"已将 {len(archived)} 个前代版本文件归档至 {archive_dir}")
     return 0
 
 

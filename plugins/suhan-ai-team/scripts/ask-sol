@@ -9,7 +9,7 @@
 #   ask-sol --research <目录> "问题"               上网查资料，结论附来源 (强制 gpt-6.3-astra，默认 high)
 #   ask-sol --check                                自检 (gpt-6.3-astra medium)
 #   ask-sol --status <目录>                        实时检测 GPT 是否已输出完毕及最新日志摘要
-#   ask-sol --cleanup <目录>                       手动触发一次老旧废弃文件清理
+#   ask-sol --cleanup <目录>                       手动将老旧/废弃/前代文件归档移入 <目录>/tmp/suhan-ai-team/
 #   ask-sol --session-info <目录>                  查询目录当前绑定的 Codex 会话 ID
 #
 # 高级选项与 Skill 联动接口:
@@ -31,7 +31,7 @@ APP=/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app
 MODEL_ASTRA="gpt-6.3-astra"
 MODEL_SOL="gpt-6.3-astra"
 EFFORT_LEVEL="${SOL_EFFORT:-high}"
-KEEP_VERSIONS="${ASK_SOL_KEEP_VERSIONS:-5}"
+KEEP_VERSIONS="${ASK_SOL_KEEP_VERSIONS:-1}"
 KEEP_LOGS="${ASK_SOL_LOG_KEEP:-30}"
 LOG_DIR="$HOME/.ask-sol"
 SESSIONS_FILE="$LOG_DIR/sessions.json"
@@ -40,6 +40,7 @@ mkdir -p "$LOG_DIR"
 
 RULES='规则：你是执行官 (GPT-6.3-Astra)，总指挥 (Gemini) 负责决策。只做任务写明的，不顺手加功能、不擅自改架构；接口已定死的不改。
 先读清上下文再动代码；改动后必须运行任务单指定的本地验证命令，失败先自主定位修复（最多 3 轮）再汇报。
+每次更新迭代产生的废弃文件、老旧文件与前代版本文件，统一移入项目根目录下的 tmp/ 文件夹（保留子目录或版本号便于追溯），严禁直接永久删除。
 任务里的事实、公式、数据或代码对不上时，先停下来如实指出，不要自作主张改方案。不装未要求依赖、不提交、不推送。
 最后用中文交回：结论先行、改了哪些文件、运行了什么验证命令及真实结果。'
 
@@ -135,55 +136,72 @@ ensure_git_exclude() {
     local ex="$ws/.git/info/exclude"
     touch "$ex"
     grep -qxF ".ask-sol/" "$ex" 2>/dev/null || echo ".ask-sol/" >> "$ex"
+    if [ -z "$(git -C "$ws" ls-files tmp 2>/dev/null || true)" ]; then
+      grep -qxF "tmp/" "$ex" 2>/dev/null || echo "tmp/" >> "$ex"
+    fi
   fi
 }
 
 auto_cleanup() {
   local ws="${1:-}"
   python3 - "$ws" "$LOG_DIR" "$KEEP_VERSIONS" "$KEEP_LOGS" <<'PY'
-import glob, json, os, sys
+import datetime, glob, json, os, shutil, sys
 ws, log_dir, keep_ver, keep_logs = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-deleted = []
+archived = []
 
-# 1. Clean stale temp files and old versioned dialog MDs inside workspace .ask-sol/
+def archive_file(src, dst_dir):
+    os.makedirs(dst_dir, exist_ok=True)
+    base = os.path.basename(src)
+    dst = os.path.join(dst_dir, base)
+    if os.path.exists(dst):
+        stem, ext = os.path.splitext(base)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        dst = os.path.join(dst_dir, f"{stem}_{stamp}{ext}")
+        idx = 1
+        while os.path.exists(dst):
+            dst = os.path.join(dst_dir, f"{stem}_{stamp}_{idx}{ext}")
+            idx += 1
+    shutil.move(src, dst)
+    archived.append({"from": src, "to": dst})
+
+# 1. Move stale temp files and superseded previous-generation dialog MDs into <workspace>/tmp/suhan-ai-team/
 if ws and os.path.isdir(os.path.join(ws, ".ask-sol")):
     ws_dir = os.path.join(ws, ".ask-sol")
+    ws_tmp_root = os.path.join(ws, "tmp", "suhan-ai-team")
     for tmpf in glob.glob(os.path.join(ws_dir, "*.tmp")):
         try:
-            os.remove(tmpf)
-            deleted.append(tmpf)
+            archive_file(tmpf, os.path.join(ws_tmp_root, "stale"))
         except OSError:
             pass
     dlg_dir = os.path.join(ws_dir, "dialogs")
     if os.path.isdir(dlg_dir):
         dlgs = sorted(
             glob.glob(os.path.join(dlg_dir, "dialog_v*.md")),
-            key=lambda p: os.path.getmtime(p),
+            key=lambda p: (os.path.getmtime(p), os.path.basename(p)),
             reverse=True,
         )
-        for old in dlgs[keep_ver:]:
+        for old in dlgs[max(keep_ver, 1):]:
             try:
-                os.remove(old)
-                deleted.append(old)
+                archive_file(old, os.path.join(ws_tmp_root, "dialogs"))
             except OSError:
                 pass
 
-# 2. Clean expired global run logs/reports in ~/.ask-sol/
+# 2. Archive expired global run logs/reports into ~/.ask-sol/tmp/ (never delete user data)
 if os.path.isdir(log_dir):
+    global_tmp = os.path.join(log_dir, "tmp")
     for ext in ("*.log", "*.md"):
         files = sorted(
             glob.glob(os.path.join(log_dir, "20*-" + ext)),
             key=lambda p: os.path.getmtime(p),
             reverse=True,
         )
-        for old in files[keep_logs:]:
+        for old in files[max(keep_logs, 1):]:
             try:
-                os.remove(old)
-                deleted.append(old)
+                archive_file(old, global_tmp)
             except OSError:
                 pass
 
-print(json.dumps(deleted, ensure_ascii=False))
+print(json.dumps(archived, ensure_ascii=False))
 PY
 }
 
@@ -302,7 +320,16 @@ if dialog_file:
             lines = lf.readlines()
             log_tail = "".join(lines[-20:]).strip()
     changed_md = "\n".join(f"- `{c}`" for c in changed) if changed else "- （无文件变更）"
-    cleaned_md = "\n".join(f"- `{c}`" for c in cleaned) if cleaned else "- （无过期旧文件需要清理）"
+    if cleaned:
+        cleaned_lines = []
+        for c in cleaned:
+            if isinstance(c, dict):
+                cleaned_lines.append(f"- `{c.get('from', '')}` → `{c.get('to', '')}`")
+            else:
+                cleaned_lines.append(f"- `{c}`")
+        cleaned_md = "\n".join(cleaned_lines)
+    else:
+        cleaned_md = "- （无老旧或前代文件需要移入 tmp/）"
     dlg_content = f"""# Suhan AI Team 对话记录 ({ver})
 
 ## 元信息
@@ -338,7 +365,7 @@ if dialog_file:
 
 ---
 
-## 四、本次自动清理的老旧废弃文件
+## 四、本次自动归档至项目 `tmp/` 的老旧/前代文件
 {cleaned_md}
 
 ---
@@ -369,6 +396,8 @@ payload = {
     "log_path": err_log,
     "result_file": result_file or None,
     "changed_files": changed,
+    "archive_dir": os.path.join(ws, "tmp", "suhan-ai-team") if ws else None,
+    "archived_files": cleaned,
     "cleaned_files": cleaned,
     "summary": summary,
 }
@@ -544,11 +573,18 @@ if [ "$MODE" = "cleanup" ]; then
   CLEANED="$(auto_cleanup "$WS")"
   if [ "$JSON_OUT" = "true" ]; then
     python3 - "$WS" "$CLEANED" <<'PY'
-import json, sys
-print(json.dumps({"workspace": sys.argv[1], "cleaned_files": json.loads(sys.argv[2])}, ensure_ascii=False, indent=2))
+import json, os, sys
+ws = sys.argv[1]
+items = json.loads(sys.argv[2])
+print(json.dumps({
+    "workspace": ws,
+    "archive_dir": os.path.join(ws, "tmp", "suhan-ai-team") if ws else None,
+    "archived_files": items,
+    "cleaned_files": items,
+}, ensure_ascii=False, indent=2))
 PY
   else
-    echo "已清理老旧废弃文件: $CLEANED"
+    echo "已将老旧/废弃/前代文件归档至项目 tmp/: $CLEANED"
   fi
   exit 0
 fi

@@ -1,11 +1,11 @@
 ---
 name: suhan-paper-writing
-description: Draft, revise, research, and audit IEEE-style detection and segmentation papers using problem–mechanism–evidence reasoning. Includes full-bibliography Google Scholar verification, bilingual manuscript synchronization, versioned Overleaf delivery, and recoverable cleanup after manuscript updates. Use for academic vision-paper writing and review, not generic translation or training execution.
+description: Draft, revise, research, and audit IEEE-style detection and segmentation papers using problem–mechanism–evidence reasoning. Includes full-bibliography Google Scholar verification, bilingual manuscript synchronization, versioned Overleaf delivery, and archiving obsolete/previous-generation files into the project's tmp/ folder after validated manuscript updates. Use for academic vision-paper writing and review, not generic translation or training execution.
 ---
 
-# Suhan Paper Writing (IEEE Vision Paper Writing v2.1)
+# Suhan Paper Writing (IEEE Vision Paper Writing v2.2)
 
-版本：2.1，2026-12-02。由 YOLO-DSF 论文及用户逐轮修改意见重构；变更见 [CHANGELOG.md](CHANGELOG.md)。
+版本：2.2，2026-12-17。由 YOLO-DSF 论文及用户逐轮修改意见重构；变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 每次调用先做
 
@@ -14,7 +14,7 @@ description: Draft, revise, research, and audit IEEE-style detection and segment
 3. 修改本项目时阅读 [YOLO-DSF 项目基准](references/project-profile.md)。这是截至本版的基准，不覆盖用户后来确认的数据、图或正文。换论文时迁移写作方法，不搬用番茄数值、模块或实验配置。
 4. 读取下表与任务有关的规则。先建立“问题—机制—证据—主张”的对应关系，再写文字。
 5. 每次论文检查或论文更新交付，核对全文全部实际参考文献的Google Scholar来源、引用元数据与出版状态，读取[调研与证据](references/research-scouting.md)。只更新skill、讨论规则或整理文件不触发论文核验。
-6. 每次论文更新完成并验证新版本后，按[版本与同步](references/release-workflow.md)清理已确认废弃的旧版论文、ZIP和构建缓存；保留唯一原稿与实验依据。用户选择仅更新后清理，不创建定时清理任务。
+6. 每次论文更新完成并验证新版本后，按[版本与同步](references/release-workflow.md)将已确认废弃、老旧和前代版本的论文PDF、中文稿、ZIP和构建缓存统一移入该项目目录下的 `tmp/` 文件夹（如 `<project>/tmp/suhan-paper-writing/`），不直接永久删除、不移入系统废纸篓；保留唯一原稿与实验依据。仅在更新迭代后执行，不创建定时清理任务。
 
 ## 核心写作约定
 
@@ -40,7 +40,7 @@ description: Draft, revise, research, and audit IEEE-style detection and segment
 | 参考论文与当前论文的组织迁移 | [案例与迁移边界](references/case-study-patterns.md) |
 | 架构图/模块图提示词、Python实验图 | [科研图表](references/scientific-figure-prompts.md) |
 | IEEE分页、裁图、表格版式 | [排版与Overleaf](references/page-layout.md) |
-| 更新后清理、交付、文件名、版本/源码备份 | [版本与同步](references/release-workflow.md) |
+| 更新后旧版归档至 `tmp/`、交付、文件名、版本/源码备份 | [版本与同步](references/release-workflow.md) |
 | 全文/逐句审查 | [验收清单](references/review-checklist.md) |
 
 ## 工作流程与证据边界

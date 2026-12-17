@@ -131,17 +131,17 @@ bash ~/.local/bin/ask-sol --session-info /path/to/project
 # 10. 实时检测 GPT 是否已输出完毕（告别空等）
 bash ~/.local/bin/ask-sol --status /path/to/project
 
-# 11. 手动清理老旧废弃对话版本与过期日志（平时每次派活也会自动触发）
+# 11. 手动将老旧/废弃/前代对话版本移入 <项目目录>/tmp/suhan-ai-team/（平时每次派活也会自动触发）
 bash ~/.local/bin/ask-sol --cleanup /path/to/project
 
 # 12. 重大版本升级（版本号从 v1.000x 升为 v2.0000）
 bash ~/.local/bin/ask-sol --bump major /path/to/project "大版本重构任务"
 ```
 
-### 自动对话留档与版本清理说明（v2.1 新增）
+### 自动对话留档与前代文件归档至 `tmp/` 说明（v2.3 更新）
 - **实时状态追踪**：派活开始即写入 `<项目目录>/.ask-sol/status.json`，后台超时通知（60–90 秒）一到，Gemini 会立刻用 `--status` 核验 GPT 是否已完成，不再干等。
-- **自动对话 MD 文件**：每次任务完成后自动生成 `<项目目录>/.ask-sol/dialogs/dialog_v1.0001.md`（依次递增 `v1.0002`…），完整记录总指挥任务单、GPT 汇报、变更文件、清理清单与日志摘要。
-- **自动清理老旧废弃文件**：每次调用 `ask-sol` 自动清理超出保留数量（默认保留最近 **5** 个版本，可用环境变量 `ASK_SOL_KEEP_VERSIONS` 修改）的旧版对话文件、`*.tmp` 临时文件及 `~/.ask-sol/` 中超期旧日志，绝不误删你的源码和实验数据。
+- **自动对话 MD 文件**：每次任务完成后自动生成 `<项目目录>/.ask-sol/dialogs/dialog_v1.0001.md`（依次递增 `v1.0002`…），完整记录总指挥任务单、GPT 汇报、变更文件、归档至 `tmp/` 的清单与日志摘要。
+- **老旧/废弃/前代文件统一移入项目 `tmp/`（不直接删除）**：每次更新迭代时，被替代的前代版本文件、老旧对话文件（默认活动目录仅保留最新 **1** 版，可用环境变量 `ASK_SOL_KEEP_VERSIONS` 调整）与废弃 `*.tmp` 文件会自动移入 **`<项目目录>/tmp/suhan-ai-team/`**（全局过期日志移入 `~/.ask-sol/tmp/`），绝不永久删除，也绝不误动你的源码、数据集和模型权重。
 
 ---
 

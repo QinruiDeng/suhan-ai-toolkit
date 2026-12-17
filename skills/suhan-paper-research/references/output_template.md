@@ -107,6 +107,7 @@ flowchart LR
 
 ---
 
-## 8. 待核验清单与产物索引
-- 列出本次仅基于摘要初提、或尚未查到 GitHub/数据集链接的论文，供后续调用 `ask-sol --research --model sol` 定向补齐。
-- 同步产出：`papers_v1.xxxx.json`、`references_v1.xxxx.bib`（可直接输入 `internal-paper-writing-v2-1`），以及独立决策卡 `focus_direction_brief_v1.xxxx.md`（按需）。
+## 8. 待核验清单、产物索引与前代归档记录
+- 列出本次仅基于摘要初提、或尚未查到 GitHub/数据集链接的论文，供后续调用 `ask-sol --research --effort high` 定向补齐。
+- 同步产出：`papers_v1.xxxx.json`、`references_v1.xxxx.bib`（可直接输入 `suhan-paper-writing`），以及独立决策卡 `focus_direction_brief_v1.xxxx.md`（按需）。
+- **前代与废弃文件归档**：本次更新迭代被替代的前代版本报告、BibTeX、JSON、决策卡及临时草稿均已移入 `<project>/tmp/suhan-paper-research/`（不永久删除），并在交付汇报中列出已归档文件清单。

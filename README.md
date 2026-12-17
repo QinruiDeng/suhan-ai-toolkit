@@ -24,9 +24,13 @@ suhan-ai-toolkit/
 
 | 组件 | 类型 | 位置 | 核心能力 |
 |---|---|---|---|
-| **Suhan AI Team** | Plugin (`v2.2.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥 + GPT-6.3-Astra (`medium`/`high`/`xhigh`) 协作插件，支持共享项目会话续接、状态追踪、对话归档与标准 Skill 接口 |
-| **Suhan Paper Writing** | Skill (`v2.0001`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 基于「问题—机制—证据」的 IEEE 检测/分割论文撰写、反防御性写作检查、全量文献核验、双语同步与版本化交付 |
-| **Suhan Paper Research** | Skill (`v1.0002`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研（四源检索 `paper_scout.py` + 1–5 大类动态聚类 + 5 项硬性证据卡 + Research Gap 雷达，内置 VLN 21 篇精读预设库） |
+| **Suhan AI Team** | Plugin (`v2.3.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥 + GPT-6.3-Astra (`medium`/`high`/`xhigh`) 协作插件，支持共享项目会话续接、状态追踪、对话归档、前代文件自动归档至项目 `tmp/` 与标准 Skill 接口 |
+| **Suhan Paper Writing** | Skill (`v2.2`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 基于「问题—机制—证据」的 IEEE 检测/分割论文撰写、反防御性写作检查、全量文献核验、双语同步与更新后旧版自动归档至项目 `tmp/` |
+| **Suhan Paper Research** | Skill (`v1.0003`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研（四源检索 `paper_scout.py` + 1–5 大类动态聚类 + 5 项硬性证据卡 + Research Gap 雷达 + 前代报告自动归档至项目 `tmp/`，内置 VLN 21 篇精读预设库） |
+
+## 统一版本迭代归档约定（`tmp/`）
+
+以上三个组件均遵循统一的**非破坏性迭代归档规范**：每次使用 Skill / 插件进行更新迭代并验证新版本产物后，所有被替代的**废弃文件、老旧文件与前代版本文件**统一移入**该项目目录内的 `tmp/` 文件夹**（按工具分子目录存放并防同名覆盖），不直接永久删除，也不移入系统废纸篓。
 | **Suhan PPT Skill** | Skill (`v1.0`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 电子科技大学（UESTC）科研汇报 100% 原生可编辑 PPTX 生成与模板编辑技能，内置成电蓝（默认）、银杏金 × 深蓝（电深全出血斜切封面）、学术红三套风格、17 种科研证据布局与零依赖 OOXML 硬审计 |
 
 ## 本地安装 / 恢复参考

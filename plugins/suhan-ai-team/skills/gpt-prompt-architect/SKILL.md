@@ -38,6 +38,7 @@ Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints 
 # Constraints
 - [肯定、直接的祈使句：架构边界、禁止触碰的文件/模块、依赖限制、要一并同步改动的同类位置]
 - [先探后改：面对陌生或多文件模块，先只读定位接口与依赖，再在内部列出紧凑子任务清单逐项实施]
+- [旧版归档：更新迭代产生的废弃文件、老旧文件与前代版本文件统一移入 `<项目目录>/tmp/`（保留子目录或版本号便于追溯），禁止直接永久删除]
 
 # Done When (Closed-Loop Verification)
 - [必须执行的本地验证命令，例如 pytest / 单 batch 前向反向 sanity check / 一致性校验脚本]
@@ -68,4 +69,4 @@ Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints 
 ## Step 5 交付、修复与 Skill 联动接口
 - **新 Prompt**：代码块给出成品，并标注建议的 `--effort medium|high|xhigh` 及 2–3 条补齐的隐含条件。
 - **修旧 Prompt**：先引用致错原句，再做最小修改，不破坏原本生效的规则。
-- **Skill 联动**：通过 `bash ~/.local/bin/ask-sol --spec <task.json|md> --effort medium|high|xhigh --json --caller <skill名>` 派发（脚本强制锁定 `gpt-6.3-astra` 且 `>= medium`），结果自动落盘至 `<项目目录>/.ask-sol/last-result.json` 与 `dialogs/dialog_v1.xxxx.md`。
+- **Skill 联动**：通过 `bash ~/.local/bin/ask-sol --spec <task.json|md> --effort medium|high|xhigh --json --caller <skill名>` 派发（脚本强制锁定 `gpt-6.3-astra` 且 `>= medium`），结果自动落盘至 `<项目目录>/.ask-sol/last-result.json` 与 `dialogs/dialog_v1.xxxx.md`，前代对话与废弃文件自动归档至 `<项目目录>/tmp/suhan-ai-team/`。

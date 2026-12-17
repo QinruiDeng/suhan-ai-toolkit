@@ -1,3 +1,8 @@
+# v2.2 — 2026-12-17
+
+- 按用户要求统一更新迭代的旧版归档位置：每次论文更新并验证交付后，将确认废弃、老旧及前代版本的旧PDF、中文稿、源码ZIP、重复解压目录与构建缓存统一移入**该项目目录下的 `tmp/` 文件夹**（例如 `<project>/tmp/suhan-paper-writing/YYYYMMDD-before-vX.Y/`，保留相对路径与哈希记录），不再移入操作系统废纸篓或项目外目录，禁止直接永久删除。
+- 同步更新 `SKILL.md`、`references/release-workflow.md`、`references/review-checklist.md` 与 `agents/openai.yaml`。
+
 # v2.1 — 2026-12-02
 
 - 按用户要求，每次论文检查/更新逐条核验全文实际引用的Google Scholar来源、引用元数据与正式出版状态，不限新增条目或预印本。

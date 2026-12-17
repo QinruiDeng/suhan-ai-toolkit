@@ -17,7 +17,7 @@
 | 科研配图/参考图 | `ask-sol --image <dir> "<prompt>"` | `gpt-6.3-astra`（默认 `high`） | 架构图概念稿、3D/具身场景参考图（存 `<dir>/images/`） |
 | 查询项目会话 | `ask-sol --session-info <dir>` | — | 查询该工作区当前绑定的 Codex 会话 ID |
 | 实时状态检测 | `ask-sol --status <dir>` | — | 检测 GPT 当前是否在跑、是否已完成及最新日志尾部 |
-| 手动清理旧版 | `ask-sol --cleanup <dir>` | — | 立即清理 `.ask-sol/dialogs/` 过期旧版与临时缓存 |
+| 手动归档旧版至 `tmp/` | `ask-sol --cleanup <dir>` | — | 立即将 `.ask-sol/dialogs/` 前代版本与废弃缓存移入 `<dir>/tmp/suhan-ai-team/`（不永久删除） |
 | 连通性自检 | `ask-sol --check` | `gpt-6.3-astra`（`medium`） | 检查 Codex CLI 与登录状态 |
 
 ### 通用联动参数（可任意组合）
@@ -63,7 +63,7 @@
 
 每次执行（除 `--check` 与 `--session-info`）都会：
 1. 若传了 `--json`，在 stdout 输出如下 JSON；
-2. 自动写入 `<workspace>/.ask-sol/last-result.json` 和 `<workspace>/.ask-sol/last-report.md`（若项目是 git 仓库，会自动将 `.ask-sol/` 加入 `.git/info/exclude`，**不污染 git status**）。
+2. 自动写入 `<workspace>/.ask-sol/last-result.json` 和 `<workspace>/.ask-sol/last-report.md`（若项目是 git 仓库，会自动将 `.ask-sol/` 及未跟踪的 `tmp/` 加入 `.git/info/exclude`，**不污染 git status**），并将被替代的前代对话与过期 `.tmp` 自动移入 `<workspace>/tmp/suhan-ai-team/`。
 
 ```json
 {
@@ -79,6 +79,8 @@
   "log_path": "/Users/suhan/.ask-sol/20261211-221500-work.log",
   "result_file": "/abs/path/to/project/.ask-sol/last-result.json",
   "changed_files": ["train.py", "results/ablation.csv"],
+  "archive_dir": "/abs/path/to/project/tmp/suhan-ai-team",
+  "archived_files": [{"from": "/abs/path/to/project/.ask-sol/dialogs/dialog_v1.0001.md", "to": "/abs/path/to/project/tmp/suhan-ai-team/dialogs/dialog_v1.0001.md"}],
   "summary": "GPT 的完整中文汇报正文..."
 }
 ```

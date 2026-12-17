@@ -1,4 +1,4 @@
-# Suhan AI Team (`suhan-ai-team` / `ask-sol`) v2.2.0
+# Suhan AI Team (`suhan-ai-team` / `ask-sol`) v2.3.0
 
 面向 **AI 算法 / 深度学习（PyTorch）/ 具身智能（Embodied AI）** 科研与工程研发的双模型协作 Antigravity 插件：由 **Gemini 4 Neon** 担任唯一总指挥（Leader），通过 `ask-sol` 强制调度 **GPT-6.3-Astra（Codex CLI，`>= medium`）** 落地执行，内置 **`gpt-prompt-architect`** 提示词编译器与标准化跨 Skill 联动接口。
 
@@ -63,10 +63,10 @@
 - **大任务 7 步不跳步**：`1. 理需求` → `2. 参考图（按需）` → `3. 搭框架定接口与验收` → `4. 停下来等用户拍板` → `5. 编译派活开工 & 总指挥亲自复查测试` → `6. 只读终审（只修【挡上线】，最多 2 轮）` → `7. 用人话交付`（几十行以内小改动由总指挥直接完成）。
 - **共享项目空间与会话自动续接（策略 A）**：默认按项目目录查找 `~/.ask-sol/sessions.json` 并自动扫描 `~/.codex/sessions/` 续接同目录 Codex 会话（兼容 Codex 桌面端已有对话）；加 `--new` 可强制开启干净会话，`--session-info <dir>` 可查询绑定会话。
 - **非阻塞实时状态监控**：派活即写 `<dir>/.ask-sol/status.json`，后台每 60–90 秒超时通知后通过 `--status <dir>` 检查进程存活与日志尾部，杜绝盲等。
-- **版本化对话归档与自动清理**：
-  - 每次执行自动生成 `<dir>/.ask-sol/dialogs/dialog_v1.xxxx.md`（支持 `--bump major` 升级至 `v2.0000`），记录任务单、GPT 汇报、变更文件与日志摘要。
-  - 每次调用自动清理 `.ask-sol/dialogs/` 超出保留上限的旧版（默认保留最近 **5** 版，可通过 `ASK_SOL_KEEP_VERSIONS` 配置）、`*.tmp` 及 `~/.ask-sol/` 过期日志（默认 `ASK_SOL_LOG_KEEP=30`），也可通过 `--cleanup <dir>` 手动触发；绝不触碰用户源码、数据集或模型权重。
-  - 若工作区是 Git 仓库，自动将 `.ask-sol/` 写入 `.git/info/exclude`，不污染 `git status`。
+- **版本化对话归档与前代文件统一移入项目 `tmp/`**：
+  - 每次执行自动生成 `<dir>/.ask-sol/dialogs/dialog_v1.xxxx.md`（支持 `--bump major` 升级至 `v2.0000`），记录任务单、GPT 汇报、变更文件、归档清单与日志摘要。
+  - 每次使用本插件进行更新迭代产生的**废弃文件、老旧文件与前代版本文件**，一律**移入该项目目录的 `tmp/` 文件夹**，**禁止直接永久删除**：`ask-sol` 默认在 `.ask-sol/dialogs/` 保留最新 **1** 版（可通过 `ASK_SOL_KEEP_VERSIONS` 调整），前代对话与过期 `.tmp` 自动移入 `<dir>/tmp/suhan-ai-team/`（全局过期日志移入 `~/.ask-sol/tmp/`），也可通过 `--cleanup <dir>` 手动触发；绝不触碰当前生效的用户源码、数据集或模型权重。
+  - 若工作区是 Git 仓库，自动将 `.ask-sol/` 与未跟踪的 `tmp/` 写入 `.git/info/exclude`，不污染 `git status`。
 
 ---
 
@@ -87,12 +87,12 @@
 
 ```text
 suhan-ai-team/
-├── plugin.json                            # 插件清单 (v2.2.0)
+├── plugin.json                            # 插件清单 (v2.3.0)
 ├── README.md                              # 本说明文档
 ├── USER_GUIDE.md                          # 日常使用说明书与科研场景示例
 ├── INTERFACES.md                          # 跨 Skill 联动标准 CLI / JSON 接口规范
 ├── rules/
-│   └── AGENTS.md                          # 总指挥团队规则、7 步流程与监控清理规矩
+│   └── AGENTS.md                          # 总指挥团队规则、7 步流程与 tmp/ 归档规矩
 ├── skills/
 │   └── gpt-prompt-architect/
 │       └── SKILL.md                       # Antigravity -> GPT-6.3-Astra 提示词编译技能
@@ -130,7 +130,7 @@ bash ~/.local/bin/ask-sol --image --effort high /path/to/project "架构图/场�
 # 跨 Skill 联动调用（任务单文件 + 附图 + JSON 返回）
 bash ~/.local/bin/ask-sol --spec task.json --attach fig1.png --effort high --caller suhan-paper-research --json
 
-# 会话查询 / 实时状态检测 / 手动清理旧版 / 升大版本号
+# 会话查询 / 实时状态检测 / 手动归档旧版至 tmp/ / 升大版本号
 bash ~/.local/bin/ask-sol --session-info /path/to/project
 bash ~/.local/bin/ask-sol --status /path/to/project
 bash ~/.local/bin/ask-sol --cleanup /path/to/project
