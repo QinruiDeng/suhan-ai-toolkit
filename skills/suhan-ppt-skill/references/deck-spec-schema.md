@@ -23,7 +23,7 @@
 }
 ```
 
-- `theme`：枚举 `"uestc-blue"`（默认，主色 `#004098`，主张色 `#004098`）、`"uestc-ginkgo"`（成电银杏金 × 深蓝，主色 `#0B2D5C`，金强调 `#C88A1E`，主张色 `#0B2D5C`）或 `"academic-red"`（主色 `#A61C1C`，主张色 `#A61C1C`）。
+- `theme`：无用户自有模板时从三套内置备选风格中显式选择——`"uestc-blue"`（成电蓝，主色 `#004098`）、`"uestc-ginkgo"`（成电银杏金 × 深蓝，主色 `#0B2D5C`，金强调 `#C88A1E`）或 `"academic-red"`（学术红，主色 `#A61C1C`）。若用户提供了自己的 `.pptx` 模板，则直接基于用户模板修改，不强制套用内置 `theme`。
 - `slides`：有序数组，每页包含必填字段 `layout`（枚举 `C01`–`C04`、`L01`–`L17`），其余字段按页型定义。
 
 ## 2. 结构页 Schema（`C01`–`C04`）
@@ -85,7 +85,7 @@
   "title": "核心方法：双视角特征交互框架",
   "en_kicker": "02 / METHODOLOGY",
   "claim": "横线下唯一加粗核心主张句（将自动登记入 role-contract.json）",
-  "source": "来源：完整论文名称",
+  "source": "Reference: Author, A., et al. (Year). Full Paper Title. Venue.",
   "notes": "",
   "panels": [],
   "bullets": [],
@@ -157,7 +157,8 @@
 
 ```json
 {
-  "theme": "uestc-blue",
+  "theme": "user-template",
+  "claim_color": "0B2D5C",
   "body_slides": [4, 5],
   "roles": [
     {
@@ -165,18 +166,19 @@
       "role": "claim",
       "text": "第 4 页横线下唯一主张句全文",
       "bold": true,
-      "color": "004098"
+      "color": "0B2D5C"
     },
     {
       "slide": 5,
       "role": "claim",
       "text": "第 5 页横线下唯一主张句全文",
       "bold": true,
-      "color": "004098"
+      "color": "0B2D5C"
     }
   ]
 }
 ```
+- 使用内置备选主题（`uestc-blue` / `uestc-ginkgo` / `academic-red`）时，`audit_roles.py` 自动匹配其主色（可省略 `claim_color`）；基于用户自有模板修改时，将 `theme` 设为 `"user-template"` 并通过 `claim_color` 指定模板主强调色（6 位十六进制，不带 `#`）。
 
 ## 5. `edits.json` 契约（供 `edit_template.py` 非破坏式修改已有 `.pptx`）
 

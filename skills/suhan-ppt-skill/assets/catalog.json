@@ -10,13 +10,15 @@
     "accent_color": "#0068B7"
   },
   "engine": "self-contained python-pptx + OOXML (no external ppt-master required)",
-  "default_theme": "uestc-blue",
+  "template_policy": "user-template-first",
+  "default_theme": null,
   "content_defaults": {
     "duration": null,
     "slide_count": null,
     "outline": null,
     "research_direction": null,
     "include_profile": false,
+    "include_metric_notes": true,
     "include_notes": false
   },
   "shared_cover_policy": "Both uestc-blue and academic-red share the official UESTC cover (C01) and ending (C04) design.",
@@ -32,7 +34,7 @@
   "templates": [
     {
       "id": "uestc-blue",
-      "label": "成电蓝（默认）",
+      "label": "成电蓝（内置备选）",
       "starter": "templates/uestc-blue-starter.pptx",
       "layout_library": "templates/uestc-blue-layouts.pptx",
       "layout_overview": "templates/uestc-blue-layouts-overview.png",
@@ -43,7 +45,7 @@
     },
     {
       "id": "academic-red",
-      "label": "学术红（可选）",
+      "label": "学术红（内置备选）",
       "starter": "templates/academic-red-layouts.pptx",
       "layout_library": "templates/academic-red-layouts.pptx",
       "layout_overview": "templates/academic-red-layouts-overview.png",
@@ -54,7 +56,7 @@
     },
     {
       "id": "uestc-ginkgo",
-      "label": "成电银杏金 × 深蓝（现代科研风）",
+      "label": "成电银杏金 × 深蓝（内置备选）",
       "starter": "templates/uestc-ginkgo-layouts.pptx",
       "layout_library": "templates/uestc-ginkgo-layouts.pptx",
       "layout_overview": "templates/uestc-ginkgo-layouts-overview.png",

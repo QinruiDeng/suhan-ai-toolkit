@@ -55,7 +55,13 @@ def audit(args):
                 text = "".join(t.text or "" for t in paragraph.findall(".//a:t", NS)).strip()
                 if not text:
                     continue
-                if text.startswith("来源") or re.match(r"^source\s*[:：]", text, re.I):
+                if re.match(r"^reference\s*[:：]", text, re.I):
+                    sources += 1
+                    ref_body = re.sub(r"^reference\s*[:：]\s*", "", text, flags=re.I).strip()
+                    if (not text.startswith("Reference: ") or not ref_body
+                            or (args.expected_source and args.expected_source not in ref_body)):
+                        issue("source_issues", text)
+                elif text.startswith("来源") or re.match(r"^source\s*[:：]", text, re.I):
                     sources += 1
                     title = text[3:].strip()
                     if (not text.startswith("来源：") or not title or LOCATOR.search(title)

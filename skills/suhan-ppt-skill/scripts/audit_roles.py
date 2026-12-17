@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import posixpath
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
@@ -26,7 +27,11 @@ def read_slides(deck):
 def audit(deck, contract):
     pages = dict(enumerate(read_slides(deck), 1))
     body = contract["body_slides"]
-    color = COLORS.get(contract["theme"])
+    color = COLORS.get(contract.get("theme"))
+    if not color:
+        custom = str(contract.get("claim_color", "")).lstrip("#").upper()
+        if re.fullmatch(r"[0-9A-F]{6}", custom):
+            color = custom
     claims = [r for r in contract["roles"] if r["role"] == "claim"]
     problems = []
 
