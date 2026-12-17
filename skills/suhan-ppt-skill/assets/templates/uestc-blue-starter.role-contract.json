@@ -1,0 +1,23 @@
+{
+  "theme": "uestc-blue",
+  "body_slides": [
+    4,
+    5
+  ],
+  "roles": [
+    {
+      "slide": 4,
+      "role": "claim",
+      "text": "两组采用相同的[测试样本]和[评价指标]，仅改变[关键模块]。",
+      "bold": true,
+      "color": "004098"
+    },
+    {
+      "slide": 5,
+      "role": "claim",
+      "text": "将[输入 A]与[输入 B]按[对应关系]配对后，可在同一样本上检验两者的贡献。",
+      "bold": true,
+      "color": "004098"
+    }
+  ]
+}

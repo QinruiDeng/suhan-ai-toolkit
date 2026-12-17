@@ -1,0 +1,713 @@
+{
+  "schema_version": 1,
+  "theme": "uestc-ginkgo",
+  "title": "[科研汇报题目]",
+  "subtitle": "[Research Presentation Title]",
+  "meta": {
+    "report_type": "学术汇报",
+    "presenter": "[汇报人]",
+    "advisor": "[指导老师]",
+    "school": "电子科技大学 · [学院名称]",
+    "date": "[YYYY 年 MM 月]"
+  },
+  "default_source": "",
+  "include_page_numbers": true,
+  "slides": [
+    {
+      "layout": "C01"
+    },
+    {
+      "layout": "C02",
+      "items": [
+        {
+          "num": "01",
+          "title": "研究问题与对照方案",
+          "en": "Research Questions and Comparisons"
+        },
+        {
+          "num": "02",
+          "title": "方法设计与验证",
+          "en": "Methods and Validation"
+        },
+        {
+          "num": "03",
+          "title": "结果分析与适用边界",
+          "en": "Results and Limitations"
+        },
+        {
+          "num": "04",
+          "title": "后续计划",
+          "en": "Research Plan"
+        }
+      ]
+    },
+    {
+      "layout": "C03",
+      "section_num": "01",
+      "title": "研究问题与对照方案",
+      "subtitle": "RESEARCH QUESTIONS AND COMPARISONS"
+    },
+    {
+      "layout": "L01",
+      "section_num": "01",
+      "title": "研究问题",
+      "en_kicker": "RESEARCH QUESTIONS AND COMPARISONS",
+      "claim": "本研究考察[实验因素]如何影响[目标指标]，并检验这一影响能否跨场景复现。",
+      "left_title": "研究问题",
+      "left_subtitle": "RESEARCH QUESTIONS",
+      "items": [
+        {
+          "num": "01",
+          "title": "研究对象",
+          "desc": "哪些[样本特征]可能影响测量结果？"
+        },
+        {
+          "num": "02",
+          "title": "对照条件",
+          "desc": "如何在[固定条件]下单独改变[实验因素]？"
+        },
+        {
+          "num": "03",
+          "title": "评价标准",
+          "desc": "多大的[指标差值]具有实际意义？"
+        },
+        {
+          "num": "04",
+          "title": "适用范围",
+          "desc": "换用[新场景]后，差异是否仍然存在？"
+        }
+      ]
+    },
+    {
+      "layout": "L02",
+      "section_num": "01",
+      "title": "样本分布与研究缺口",
+      "en_kicker": "RESEARCH QUESTIONS AND COMPARISONS",
+      "claim": "现有样本集中在[常见条件]，对[目标场景]的覆盖仍需核实。",
+      "panels": [
+        {
+          "heading": "实际需求",
+          "bullets": [
+            "目标场景中的[关键特征]"
+          ],
+          "caption": "[目标场景示例]"
+        },
+        {
+          "heading": "已有数据",
+          "bullets": [
+            "已有样本的[覆盖范围]"
+          ],
+          "caption": "[样本分布图]"
+        },
+        {
+          "heading": "证据缺口",
+          "bullets": [
+            "缺少对照的[样本类型]"
+          ],
+          "caption": "[未覆盖条件示例]"
+        }
+      ],
+      "footer_banner": "优先补充[缺失样本]，再比较两种方案在目标场景中的表现。",
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L03",
+      "section_num": "01",
+      "title": "基线方案与改进方案",
+      "en_kicker": "RESEARCH QUESTIONS AND COMPARISONS",
+      "claim": "两组采用相同的[测试样本]和[评价指标]，仅改变[关键模块]。",
+      "panels": [
+        {
+          "heading": "基线方案",
+          "bullets": [
+            "原始设置采用[基线模块]。"
+          ],
+          "caption": "[基线方案示意图]"
+        },
+        {
+          "heading": "改进方案",
+          "bullets": [
+            "用[新模块]替换原模块，其余设置保持不变。"
+          ],
+          "caption": "[改进方案示意图]",
+          "highlight": true
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L04",
+      "section_num": "01",
+      "title": "误差来源与影响",
+      "en_kicker": "RESEARCH QUESTIONS AND COMPARISONS",
+      "claim": "当[输入条件]发生变化时，[中间变量]可能改变最终的测量误差。",
+      "center_panel": {
+        "heading": "待检验的作用机制",
+        "bullets": [],
+        "caption": "[输入条件与误差的关系图]"
+      },
+      "panels": [
+        {
+          "heading": "应用影响",
+          "bullets": [
+            "[受影响的场景]",
+            "[允许的误差范围]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "验证依据",
+          "bullets": [
+            "[可观察的变量]",
+            "[区分机制的实验]"
+          ],
+          "caption": null
+        }
+      ]
+    },
+    {
+      "layout": "L05",
+      "section_num": "02",
+      "title": "研究目标与任务分解",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "要判断[方法]能否降低误差，需要先建立可复现的基线。",
+      "top_banner": "研究目标是在[资源约束]下将[误差指标]控制在[目标范围]内。",
+      "panels": [
+        {
+          "heading": "任务一　复现基线",
+          "bullets": [
+            "固定[测试条件]",
+            "记录[基线误差]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "任务二　隔离变量",
+          "bullets": [
+            "替换[目标模块]",
+            "测量[误差变化]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "任务三　验证边界",
+          "bullets": [
+            "引入[新条件]",
+            "比较[分组结果]"
+          ],
+          "caption": null
+        }
+      ],
+      "footer_banner": "基线是否稳定？哪个模块带来变化？在哪些条件下可以复现？"
+    },
+    {
+      "layout": "L06",
+      "section_num": "02",
+      "title": "双输入方法框架",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "将[输入 A]与[输入 B]按[对应关系]配对后，可在同一样本上检验两者的贡献。",
+      "left_panels": [
+        {
+          "heading": "输入 A",
+          "bullets": [
+            "[观测数据]",
+            "[采集条件]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "输入 B",
+          "bullets": [
+            "[辅助信息]",
+            "[匹配条件]"
+          ],
+          "caption": null
+        }
+      ],
+      "center_panel": {
+        "heading": "核心方法",
+        "bullets": [
+          "按[配对规则]合并两路输入。"
+        ],
+        "caption": "[双输入处理流程图]",
+        "dashed": true
+      },
+      "right_panels": [
+        {
+          "heading": "模型输出",
+          "bullets": [
+            "[预测结果]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "配对比较",
+          "bullets": [
+            "[指标差值]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "结果解释",
+          "bullets": [
+            "[适用条件]"
+          ],
+          "caption": null,
+          "highlight": true
+        }
+      ]
+    },
+    {
+      "layout": "L07",
+      "section_num": "02",
+      "title": "实验条件与主要结果",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "在[固定预算]下，两组的[主要指标]相差[差值]。",
+      "top_panels": [
+        {
+          "heading": "数据划分",
+          "bullets": [
+            "[独立测试集及样本量]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "资源约束",
+          "bullets": [
+            "[硬件环境与运行预算]"
+          ],
+          "caption": null
+        }
+      ],
+      "main_panel": {
+        "heading": "配对实验结果",
+        "bullets": [],
+        "caption": "[相同预算下的指标对比图]"
+      },
+      "right_panels": [
+        {
+          "heading": "主要结果",
+          "bullets": [
+            "[组间差值及单位]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "不确定性",
+          "bullets": [
+            "[区间估计与重复次数]"
+          ],
+          "caption": null
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L08",
+      "section_num": "02",
+      "title": "分组结果与差异",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "按[分组变量]拆分后，两种方案的差异主要出现在[目标组]。",
+      "left_panel": {
+        "heading": "分组策略",
+        "bullets": [
+          "[分组依据]",
+          "[分组阈值]",
+          "[各组样本量]"
+        ],
+        "caption": null
+      },
+      "center_panels": [
+        {
+          "heading": "条件 A",
+          "bullets": [],
+          "caption": "[A 组结果图]"
+        },
+        {
+          "heading": "条件 B",
+          "bullets": [],
+          "caption": "[B 组结果图]"
+        },
+        {
+          "heading": "条件 C",
+          "bullets": [],
+          "caption": "[C 组结果图]"
+        },
+        {
+          "heading": "条件 D",
+          "bullets": [],
+          "caption": "[D 组结果图]"
+        }
+      ],
+      "right_panels": [
+        {
+          "heading": "组间差异",
+          "bullets": [
+            "[差异最大的组别]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "可能解释",
+          "bullets": [
+            "[组别特有的条件]"
+          ],
+          "caption": null
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L09",
+      "section_num": "02",
+      "title": "误差控制方法",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "分别控制采样、标注、训练和评估环节的误差，有助于定位[波动来源]。",
+      "center_title": "误差控制",
+      "panels": [
+        {
+          "heading": "采样",
+          "bullets": [
+            "按[样本特征]分层抽取样本。"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "标注",
+          "bullets": [
+            "复核[分歧样本]的标注。"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "训练",
+          "bullets": [
+            "在[相同设置]下重复训练。"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "评估",
+          "bullets": [
+            "用[统一规则]计算误差。"
+          ],
+          "caption": null
+        }
+      ]
+    },
+    {
+      "layout": "L10",
+      "section_num": "02",
+      "title": "相同预算下的性能比较",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "在相同的[运行预算]下，[方案名称]的[指标]与基线相差[差值]。",
+      "left_panel": {
+        "heading": "比较条件",
+        "bullets": [
+          "固定[测试集]",
+          "统一[计算预算]",
+          "报告[重复次数]"
+        ],
+        "caption": null
+      },
+      "main_panel": {
+        "heading": "方法对照表",
+        "bullets": [],
+        "caption": "[指标定义与统计口径]"
+      },
+      "table": {
+        "headers": [
+          "方法",
+          "主要指标",
+          "耗时（ms）",
+          "内存（MB）"
+        ],
+        "rows": [
+          [
+            "基线方案",
+            "[基线指标]",
+            "[基线耗时]",
+            "[基线峰值]"
+          ],
+          [
+            "仅用输入 A",
+            "[A指标]",
+            "[A耗时]",
+            "[A峰值]"
+          ],
+          [
+            "仅用输入 B",
+            "[B指标]",
+            "[B耗时]",
+            "[B峰值]"
+          ],
+          [
+            "双输入方案",
+            "[双输入指标]",
+            "[双输入耗时]",
+            "[双输入峰值]"
+          ]
+        ],
+        "highlight_rows": [
+          3
+        ]
+      },
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L11",
+      "section_num": "02",
+      "title": "实验实施流程",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "先固定测试集和评价标准，再用同一批样本比较各方案。",
+      "flow_steps": [
+        {
+          "step": "STEP 1",
+          "title": "划分样本",
+          "desc": "保留[独立测试集]"
+        },
+        {
+          "step": "STEP 2",
+          "title": "复现基线",
+          "desc": "记录[基线结果]"
+        },
+        {
+          "step": "STEP 3",
+          "title": "替换模块",
+          "desc": "仅改变[实验因素]"
+        },
+        {
+          "step": "STEP 4",
+          "title": "配对评估",
+          "desc": "计算[组间差值]"
+        }
+      ]
+    },
+    {
+      "layout": "L12",
+      "section_num": "02",
+      "title": "技术改动与验证依据",
+      "en_kicker": "METHODS AND VALIDATION",
+      "claim": "分别移除[模块 A]和[模块 B]，可以检验各自对[指标]的影响。",
+      "left_panels": [
+        {
+          "heading": "模块 A",
+          "bullets": [
+            "[改动的处理步骤]",
+            "[模块 A 控制变量]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "模块 B",
+          "bullets": [
+            "[改动的计算方式]",
+            "[模块 B 控制变量]"
+          ],
+          "caption": null
+        }
+      ],
+      "right_panels": [
+        {
+          "heading": "移除模块 A",
+          "bullets": [],
+          "caption": "[模块 A 消融对照图]"
+        },
+        {
+          "heading": "移除模块 B",
+          "bullets": [],
+          "caption": "[模块 B 消融对照图]"
+        }
+      ]
+    },
+    {
+      "layout": "L13",
+      "section_num": "03",
+      "title": "模块交互与消融实验",
+      "en_kicker": "RESULTS AND LIMITATIONS",
+      "claim": "比较四种模块组合，可以检验[模块 A]的作用是否依赖[模块 B]。",
+      "left_panel": {
+        "heading": "模块连接方式",
+        "bullets": [],
+        "caption": "[模块 A 与 B 的连接图]"
+      },
+      "right_panels": [
+        {
+          "heading": "均不使用",
+          "bullets": [],
+          "caption": "[1 组结果]"
+        },
+        {
+          "heading": "仅用 A",
+          "bullets": [],
+          "caption": "[2 组结果]"
+        },
+        {
+          "heading": "仅用 B",
+          "bullets": [],
+          "caption": "[3 组结果]"
+        },
+        {
+          "heading": "同时使用",
+          "bullets": [],
+          "caption": "[4 组结果]"
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L14",
+      "section_num": "03",
+      "title": "参数敏感性",
+      "en_kicker": "RESULTS AND LIMITATIONS",
+      "claim": "在[参数区间]内，[目标指标]的波动幅度为[幅度]。",
+      "top_banner": "各组使用相同的横轴范围与评价尺度。",
+      "panels": [
+        {
+          "heading": "低负载",
+          "bullets": [],
+          "caption": "[低负载响应曲线]"
+        },
+        {
+          "heading": "中负载",
+          "bullets": [],
+          "caption": "[中负载响应曲线]"
+        },
+        {
+          "heading": "高负载",
+          "bullets": [],
+          "caption": "[高负载响应曲线]"
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L15",
+      "section_num": "03",
+      "title": "性能收益与运行成本",
+      "en_kicker": "RESULTS AND LIMITATIONS",
+      "claim": "能否采用[方案]，取决于指标改善能否抵消新增的运行成本。",
+      "top_panels": [
+        {
+          "heading": "性能",
+          "bullets": [],
+          "caption": "[指标变化]"
+        },
+        {
+          "heading": "时间",
+          "bullets": [],
+          "caption": "[耗时分布]"
+        },
+        {
+          "heading": "资源",
+          "bullets": [],
+          "caption": "[内存占用]"
+        }
+      ],
+      "left_panel": {
+        "heading": "收益与成本的关系",
+        "bullets": [],
+        "caption": "[不同运行预算下的性能曲线]"
+      },
+      "right_panels": [
+        {
+          "heading": "可接受的成本",
+          "bullets": [
+            "[资源预算上限]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "最低收益要求",
+          "bullets": [
+            "[指标改善下限]"
+          ],
+          "caption": null
+        }
+      ],
+      "footer_banner": "当[成本条件]与[性能条件]同时满足时，采用[候选方案]。",
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L16",
+      "section_num": "03",
+      "title": "证据缺口与结论边界",
+      "en_kicker": "RESULTS AND LIMITATIONS",
+      "claim": "现有实验只覆盖[已测条件]，尚不能判断结果能否推广到[新条件]。",
+      "panels": [
+        {
+          "heading": "实验依据",
+          "bullets": [
+            "研究在[设备与数据集]上测得[指标结果]。"
+          ],
+          "caption": null,
+          "tag": "已验证"
+        },
+        {
+          "heading": "证据缺口",
+          "bullets": [
+            "实验未在[新设备]上复测，无法排除[设备差异]的影响。"
+          ],
+          "caption": null,
+          "tag": "尚未验证"
+        },
+        {
+          "heading": "结论边界",
+          "bullets": [
+            "当前判断限于[已测设备]，跨设备表现仍需独立验证。"
+          ],
+          "caption": null,
+          "tag": "适用范围"
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L17",
+      "section_num": "04",
+      "title": "研究计划与里程碑",
+      "en_kicker": "RESEARCH PLAN",
+      "claim": "完成[基线复现]后再开展对照实验，预计在[目标月份]完成独立验证。",
+      "timeline": {
+        "months": [
+          "[第1月]",
+          "[第2月]",
+          "[第3月]",
+          "[第4月]",
+          "[第5月]",
+          "[第6月]"
+        ],
+        "tasks": [
+          {
+            "name": "文献与样本整理",
+            "start": 0,
+            "span": 2
+          },
+          {
+            "name": "基线复现",
+            "start": 1,
+            "span": 1
+          },
+          {
+            "name": "对照实验",
+            "start": 2,
+            "span": 2
+          },
+          {
+            "name": "独立验证",
+            "start": 4,
+            "span": 1
+          },
+          {
+            "name": "论文整理与汇报",
+            "start": 4,
+            "span": 2
+          }
+        ]
+      }
+    },
+    {
+      "layout": "C04"
+    }
+  ]
+}

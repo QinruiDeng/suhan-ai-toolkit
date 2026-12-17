@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "skill_name": "suhan-ppt-skill",
+  "institution": {
+    "name_zh": "电子科技大学",
+    "name_en": "University of Electronic Science and Technology of China",
+    "abbr": "UESTC",
+    "primary_color": "#004098",
+    "deep_color": "#1D4E89",
+    "accent_color": "#0068B7"
+  },
+  "engine": "self-contained python-pptx + OOXML (no external ppt-master required)",
+  "default_theme": "uestc-blue",
+  "content_defaults": {
+    "duration": null,
+    "slide_count": null,
+    "outline": null,
+    "research_direction": null,
+    "include_profile": false,
+    "include_notes": false
+  },
+  "shared_cover_policy": "Both uestc-blue and academic-red share the official UESTC cover (C01) and ending (C04) design.",
+  "brand_assets": {
+    "emblem": "uestc/uestc_emblem.png",
+    "logo_horizontal": "uestc/uestc_logo_horizontal.png",
+    "sias_campus": "uestc/sias_campus.jpg",
+    "cover_bg": "uestc/cover_bg.jpg",
+    "ending_bg": "uestc/ending_bg.png",
+    "cover_bg_ginkgo": "uestc/cover_bg_ginkgo.jpg",
+    "ending_bg_ginkgo": "uestc/ending_bg_ginkgo.jpg"
+  },
+  "templates": [
+    {
+      "id": "uestc-blue",
+      "label": "成电蓝（默认）",
+      "starter": "templates/uestc-blue-starter.pptx",
+      "layout_library": "templates/uestc-blue-layouts.pptx",
+      "layout_overview": "templates/uestc-blue-layouts-overview.png",
+      "layout_reference": "references/academic-layouts.md",
+      "primary_hex": "004098",
+      "claim_color_hex": "004098",
+      "claim_bold": true
+    },
+    {
+      "id": "academic-red",
+      "label": "学术红（可选）",
+      "starter": "templates/academic-red-layouts.pptx",
+      "layout_library": "templates/academic-red-layouts.pptx",
+      "layout_overview": "templates/academic-red-layouts-overview.png",
+      "layout_reference": "references/academic-layouts.md",
+      "primary_hex": "A61C1C",
+      "claim_color_hex": "A61C1C",
+      "claim_bold": true
+    },
+    {
+      "id": "uestc-ginkgo",
+      "label": "成电银杏金 × 深蓝（现代科研风）",
+      "starter": "templates/uestc-ginkgo-layouts.pptx",
+      "layout_library": "templates/uestc-ginkgo-layouts.pptx",
+      "layout_overview": "templates/uestc-ginkgo-layouts-overview.png",
+      "layout_reference": "references/academic-layouts.md",
+      "primary_hex": "0B2D5C",
+      "accent_hex": "C88A1E",
+      "claim_color_hex": "0B2D5C",
+      "claim_bold": true
+    }
+  ],
+  "profile": {
+    "enabled_by_default": false,
+    "guidance": "references/profile.md"
+  },
+  "success_cases": []
+}

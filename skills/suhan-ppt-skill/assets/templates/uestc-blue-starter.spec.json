@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "theme": "uestc-blue",
+  "title": "[科研汇报题目]",
+  "subtitle": "[Research Presentation Title]",
+  "meta": {
+    "report_type": "学术汇报",
+    "presenter": "[汇报人]",
+    "advisor": "[指导老师]",
+    "school": "电子科技大学 · [学院名称]",
+    "date": "[YYYY 年 MM 月]"
+  },
+  "default_source": "",
+  "include_page_numbers": true,
+  "slides": [
+    {
+      "layout": "C01"
+    },
+    {
+      "layout": "C02",
+      "items": [
+        {
+          "num": "01",
+          "title": "方案比较与方法设计",
+          "en": "Comparison and Method Design"
+        },
+        {
+          "num": "02",
+          "title": "方案比较",
+          "en": "Comparison"
+        },
+        {
+          "num": "03",
+          "title": "方法设计",
+          "en": "Method Design"
+        }
+      ]
+    },
+    {
+      "layout": "C03",
+      "section_num": "01",
+      "title": "方案比较与方法设计",
+      "subtitle": "COMPARISON AND METHOD DESIGN"
+    },
+    {
+      "layout": "L03",
+      "section_num": "02",
+      "title": "基线方案与改进方案",
+      "en_kicker": "COMPARISON",
+      "claim": "两组采用相同的[测试样本]和[评价指标]，仅改变[关键模块]。",
+      "panels": [
+        {
+          "heading": "基线方案",
+          "bullets": [
+            "原始设置采用[基线模块]。"
+          ],
+          "caption": "[基线方案示意图]"
+        },
+        {
+          "heading": "改进方案",
+          "bullets": [
+            "用[新模块]替换原模块，其余设置保持不变。"
+          ],
+          "caption": "[改进方案示意图]",
+          "highlight": true
+        }
+      ],
+      "source": "来源：[论文完整名称]"
+    },
+    {
+      "layout": "L06",
+      "section_num": "03",
+      "title": "双输入方法框架",
+      "en_kicker": "METHOD DESIGN",
+      "claim": "将[输入 A]与[输入 B]按[对应关系]配对后，可在同一样本上检验两者的贡献。",
+      "left_panels": [
+        {
+          "heading": "输入 A",
+          "bullets": [
+            "[观测数据]",
+            "[采集条件]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "输入 B",
+          "bullets": [
+            "[辅助信息]",
+            "[匹配条件]"
+          ],
+          "caption": null
+        }
+      ],
+      "center_panel": {
+        "heading": "核心方法",
+        "bullets": [
+          "按[配对规则]合并两路输入。"
+        ],
+        "caption": "[双输入处理流程图]",
+        "dashed": true
+      },
+      "right_panels": [
+        {
+          "heading": "模型输出",
+          "bullets": [
+            "[预测结果]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "配对比较",
+          "bullets": [
+            "[指标差值]"
+          ],
+          "caption": null
+        },
+        {
+          "heading": "结果解释",
+          "bullets": [
+            "[适用条件]"
+          ],
+          "caption": null,
+          "highlight": true
+        }
+      ]
+    },
+    {
+      "layout": "C04"
+    }
+  ]
+}

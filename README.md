@@ -16,7 +16,8 @@ suhan-ai-toolkit/
 │       └── USER_GUIDE.md         # 使用手册
 └── skills/
     ├── suhan-paper-writing/      # IEEE 视觉论文写作与审稿技能 (v2.0001 / v2.1)
-    └── suhan-paper-research/     # 普适科研文献深度调研与选题雷达技能 (v1.0002)
+    ├── suhan-paper-research/     # 普适科研文献深度调研与选题雷达技能 (v1.0002)
+    └── suhan-ppt-skill/          # 电子科技大学科研论文汇报 PPTX 技能（成电蓝 / 银杏金 / 学术红三套模板）
 ```
 
 ## 组件说明
@@ -26,6 +27,7 @@ suhan-ai-toolkit/
 | **Suhan AI Team** | Plugin (`v2.2.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥 + GPT-6.3-Astra (`medium`/`high`/`xhigh`) 协作插件，支持共享项目会话续接、状态追踪、对话归档与标准 Skill 接口 |
 | **Suhan Paper Writing** | Skill (`v2.0001`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 基于「问题—机制—证据」的 IEEE 检测/分割论文撰写、反防御性写作检查、全量文献核验、双语同步与版本化交付 |
 | **Suhan Paper Research** | Skill (`v1.0002`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研（四源检索 `paper_scout.py` + 1–5 大类动态聚类 + 5 项硬性证据卡 + Research Gap 雷达，内置 VLN 21 篇精读预设库） |
+| **Suhan PPT Skill** | Skill (`v1.0`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 电子科技大学（UESTC）科研汇报 100% 原生可编辑 PPTX 生成与模板编辑技能，内置成电蓝（默认）、银杏金 × 深蓝（电深全出血斜切封面）、学术红三套风格、17 种科研证据布局与零依赖 OOXML 硬审计 |
 
 ## 本地安装 / 恢复参考
 
@@ -36,8 +38,12 @@ cp -R plugins/suhan-ai-team ~/.gemini/config/plugins/suhan-ai-team
 cp plugins/suhan-ai-team/scripts/ask-sol ~/.local/bin/ask-sol
 chmod +x ~/.local/bin/ask-sol
 
-# 2. 恢复两个科研 Skills
+# 2. 恢复科研 Skills
 mkdir -p ~/.gemini/config/skills
 cp -R skills/suhan-paper-writing ~/.gemini/config/skills/suhan-paper-writing
 cp -R skills/suhan-paper-research ~/.gemini/config/skills/suhan-paper-research
+cp -R skills/suhan-ppt-skill ~/.gemini/config/skills/suhan-ppt-skill
+
+# 3. 安装 suhan-ppt-skill 轻量依赖
+pip install python-pptx Pillow
 ```
