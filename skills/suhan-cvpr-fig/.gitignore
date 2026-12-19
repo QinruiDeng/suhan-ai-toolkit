@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+.ask-sol/
+tmp/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
