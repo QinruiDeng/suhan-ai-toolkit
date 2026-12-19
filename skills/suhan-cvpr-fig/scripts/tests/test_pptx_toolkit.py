@@ -20,7 +20,7 @@ import pptx_toolkit as kit
 sys.path.pop(0)
 
 AUDIT_KEYS = set("ok mode pptx_path slide_count width_in height_in aspect_ratio sp_count "
-                 "cxn_count pic_count text_run_count max_pic_area_ratio errors warnings".split())
+                 "cxn_count pic_count text_run_count max_pic_area_ratio fonts_found errors warnings".split())
 RENDER_KEYS = set("ok mode pptx_path preview_path renderer width height error".split())
 
 
@@ -80,7 +80,8 @@ class AuditTests(Files):
 
     @staticmethod
     def editable():
-        runs = '<a:r><a:t>label</a:t></a:r>' * 2 + '<a:r><a:t> </a:t></a:r>'
+        runs = ('<a:r><a:rPr><a:latin typeface="Times New Roman"/></a:rPr><a:t>label</a:t></a:r>' * 2
+                + '<a:r><a:t> </a:t></a:r>')
         return f'<p:sp><p:spPr/><p:txBody><a:p>{runs}</a:p></p:txBody></p:sp>' * 8
 
     def test_audit_without_site_packages(self):
@@ -168,7 +169,7 @@ class EditableFigureTests(Files):
             node = kit.add_rounded_box(slide, x, y, 1.75, 1, "#FFEDCC",
                                        dash="dot" if index == 0 else None)
             kit.add_rich_text(node, [
-                dict(text=label, font="Arial", size_pt=13, bold=True, color_hex="#802010"),
+                dict(text=label, font="Times New Roman", size_pt=13, bold=True, color_hex="#802010"),
                 dict(text="X", italic=True, newline=True),
                 dict(text=str(index), sub=True), dict(text="2", sup=True)])
         kit.add_badge_circle(slide, 7.1, 3, 0.4, "⊕")
@@ -254,6 +255,19 @@ class EditableFigureTests(Files):
         self.assertLess(rgb.crop((425, 250, 435, 350)).convert("L").getextrema()[0], 100)
         self.assertLess(rgb.crop((100, 5, 900, 65)).convert("L").getextrema()[0], 80)
         self.assertLess(rgb.crop((210, 175, 365, 215)).convert("L").getextrema()[0], 100)
+
+    def test_audit_enforces_times_new_roman(self):
+        deck, slide = self.build()
+        deck.save(self.deck)
+        ok_res = self.cli("audit", self.deck)
+        self.assertEqual(ok_res["fonts_found"], ["Times New Roman"])
+        kit.add_rich_text(slide, [dict(text="bad font", font="Arial", size_pt=11)],
+                          x=0.5, y=0.5, w=2.0, h=0.4)
+        deck.save(self.deck)
+        bad_res = self.cli("audit", self.deck, ok=False)
+        self.assertTrue(any("Arial" in e for e in bad_res["errors"]))
+        override_res = self.cli("audit", self.deck, "--allowed-fonts", "Times New Roman,Arial")
+        self.assertTrue(override_res["ok"])
 
 
 if __name__ == "__main__":

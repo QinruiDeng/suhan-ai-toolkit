@@ -26,7 +26,7 @@ description: >-
 ## 1. 铁律（开工前必守）
 
 1. **论文与代码 100% 忠实（零幻觉模块）**：图中出现的每一个模块名、符号、损失函数、输入输出、张量维度与连接关系，必须来自用户当前提供的论文（`.tex`/`.pdf`/`.md`）或代码（`forward()` / `model.py` / config）。**严禁**凭空编造原文没有的分支、模块或伪学术名词。
-2. **LingyanSci 顶会美学底线**：纯白画布 `#FFFFFF`、低饱和粉彩语义分区、扁平 2D 或轻 2.5D 等距体块、正交/平滑清晰箭头、行内算子徽章（`⊕`/`⊙`/`⊗`/`©`）、具象数据缩略图（拒绝全篇纯白框套字）。完整规范见 [LingyanSci 顶会视觉语法](references/lingyansci-style-grammar.md)。
+2. **LingyanSci 顶会美学 + 强制 `Times New Roman` 学术字体**：纯白画布 `#FFFFFF`、低饱和粉彩语义分区、扁平 2D 或轻 2.5D 等距体块、正交/平滑清晰箭头、行内算子徽章（`⊕`/`⊙`/`⊗`/`©`）、具象数据缩略图（拒绝全篇纯白框套字）；**全图文字强制统一采用 `Times New Roman`（面板标题与模块主名使用 `Times New Roman` 加粗版，正文注释使用常规版，数学变量使用斜体版）**，无论是 GPT Image 2.5 生图 Prompt 还是 Phase 4 可编辑 PPTX 均严格强制执行（`pptx_toolkit.py audit` 默认硬拦截非 `Times New Roman` 字体）。完整规范见 [LingyanSci 顶会视觉语法](references/lingyansci-style-grammar.md)。
 3. **先读图再下结论，绝不盲交**：每次 `generate_figure.py` 产出 PNG 后，Gemini **必须**用 `read_file` 实际查看生成原图并逐条对照 [CVPR 7 维视觉质检标准](references/cvpr-audit-rubric.md) 打分。只跑完脚本不看图视为未完成。
 4. **能局部 `edit` 不轻易重画**：当整体构图、布局和主要流程已正确，仅存在局部拼写错误、个别箭头错位、局部配色或细节瑕疵时，**优先使用 `edit` 子命令**（传入上一轮原图 + 局部定点修正指令），充分利用 `gpt-image-2.5-sunburst` 的高保真一致性保住已画好的部分；仅当整体拓扑错乱、布局坍塌或画幅选错时才改用 `generate` 重画。
 5. **版本化与 `tmp/` 归档**：所有迭代图片、Prompt 与元数据自动按 `v1.0001` 递增落盘，旧版草稿自动移入 `<out_dir>/tmp/fig-iterations/`，绝不覆盖丢失历史版本。
@@ -141,11 +141,11 @@ description: >-
 当最后一轮 PNG 定稿后（除非用户明确说明仅需 PNG 跳过 PPTX），按 [原生可编辑 PPTX 重构规范](references/editable-pptx-export.md) 执行：
 
 1. **派发 GPT-6.3-Astra（`--effort high`）**：通过 `bash ~/.local/bin/ask-sol --effort high --spec <pptx_task.md> --caller suhan-cvpr-fig <work_dir>`（在任务单 `# Context` 中传入终版 PNG 与 Prompt 的绝对路径）调度 Astra，调用 `scripts/pptx_toolkit.py` 裁剪少量真实摄影/3D 缩略图，并用 `python-pptx` 原生形状、折线箭头、真上下标构建 `<out_dir>/<slug>_v1.xxxx.pptx`（顺手修正位图中任何极微小的字形或符号残瑕）。
-2. **零依赖 OOXML 防伪造硬审计**：
+2. **零依赖 OOXML 防伪造与字体硬审计**：
    ```bash
    python3 <SKILL_ROOT>/scripts/pptx_toolkit.py audit <out_dir>/<slug>_v1.xxxx.pptx --expected-aspect <aspect> --json
    ```
-   确认 `ok: true`（单张嵌入图片面积占比 `< 45%`，原生形状与可编辑文本段达标，严禁整张 PNG 贴片糊弄）。
+   确认 `ok: true`（单张嵌入图片面积占比 `< 45%`，原生形状与可编辑文本段达标，**且全页文本强制显式为 `Times New Roman` 常规/加粗/斜体，拦截 `Arial`/主题继承字体**，严禁整张 PNG 贴片糊弄）。
 3. **渲染真实 PPTX 预览并由 Gemini 视觉终检**：
    ```bash
    python3 <SKILL_ROOT>/scripts/pptx_toolkit.py render <out_dir>/<slug>_v1.xxxx.pptx --out <out_dir>/<slug>_v1.xxxx_pptx_preview.png --json

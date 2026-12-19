@@ -13,7 +13,7 @@
 ```text
 [1. ROLE & STYLE ANCHOR]
 Create a publication-ready CVPR / ICLR top-conference computer vision paper architecture diagram on a pure solid white background (#FFFFFF).
-Visual style: clean flat 2D scientific vector illustration with subtle 2.5D isometric stacked slabs only for feature tensors (inspired by top-tier CVPR 2025 / ICLR Best Paper figures). Low-saturation pastel color coding with crisp 1.5px dark charcoal outlines (#2B2F36), clean sans-serif typography (Helvetica/Arial), balanced whitespace, zero heavy drop shadows, zero glossy 3D effects, zero decorative background grids.
+Visual style: clean flat 2D scientific vector illustration with subtle 2.5D isometric stacked slabs only for feature tensors (inspired by top-tier CVPR 2025 / ICLR Best Paper figures). Low-saturation pastel color coding with crisp 1.5px dark charcoal outlines (#2B2F36), strict academic Times New Roman serif typography (Times New Roman Bold for panel headers, stage banners, and module titles; Times New Roman Regular for descriptions and legends; Times New Roman Italic for mathematical variables), balanced whitespace, zero heavy drop shadows, zero glossy 3D effects, zero decorative background grids.
 
 [2. CANVAS & PANEL LAYOUT]
 Wide horizontal layout (aspect ratio 2:1), reading strictly from left to right.
@@ -69,7 +69,7 @@ PRESERVE UNCHANGED (CRITICAL):
 Keep the overall layout, pure white background (#FFFFFF), panel proportions, color palette, typography style, and ALL correctly rendered blocks, thumbnails, and arrows completely unchanged unless explicitly listed in EDITS below.
 
 EXACT EDITS TO APPLY:
-1. [TEXT FIX - Top-left Panel (a)]: Fix the misspelled label currently reading "<错误文字>" inside the pastel blue box so it reads exactly "<正确文字>" in the same clean sans-serif font, centered cleanly with no overlap.
+1. [TEXT FIX - Top-left Panel (a)]: Fix the misspelled label currently reading "<错误文字>" inside the pastel blue box so it reads exactly "<正确文字>" in the same crisp Times New Roman Bold serif font, centered cleanly with no overlap.
 2. [ARROW FIX - Center of Panel (a)]: Reroute the solid black arrow from "<Module X>" so it cleanly enters the left side of the circled "+" operator instead of crossing over the text label.
 3. [ADD / REMOVE - Panel (b) bottom]: Remove the hallucinated extra box labeled "<多余框>"; extend the dashed red supervision arrow directly to "<Loss Label>".
 4. [MARGIN FIX]: Add slight clean white outer padding on the right edge so the label "<边缘文字>" is fully inside the canvas with comfortable margin.

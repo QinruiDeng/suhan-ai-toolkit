@@ -46,7 +46,7 @@ bash ~/.local/bin/ask-sol --effort high \
 - **画幅对齐**：按母版图精确宽高比建单页纯白画布（如 `13.333 in × 8.333 in` 对应 `1.6:1`，或 `13.333 in × 6.667 in` 对应 `2:1`）。
 - **真可编辑底线**：所有标题、阶段虚线框、模块圆角卡片、算子圆圈、正交实线/虚线箭头、公式上下标（使用 `sub=True`/`sup=True` 写真 OOXML baseline）、图例全部用原生 `python-pptx` 对象构建；**严禁**把整张母版 PNG 或大块区域截图直接贴入 PPTX。
 - **具象缩略图裁剪**：仅对母版中的真实摄影/地图/3D 场景小图使用 `pptx_toolkit.py crop` 裁至 `<out_dir>/crops/` 后用 `add_cropped_image` 嵌入对应占位框，保证单图占比远低于 20%。
-- **文字零溢出与零叠字**：字号层次清晰（面板标题 15–18pt 加粗、模块主名 10–12pt 加粗、细节与公式 8.5–10pt、图例 9.5–10.5pt），全英文默认 `Arial` / `Helvetica`，所有框留足内边距、不截断、箭头绝不压字。
+- **强制 `Times New Roman` 字体与零溢出**：**全页每一个文本框与形状内的全部文字 run 必须显式设置为 `Times New Roman`**（面板标题、阶段标题与模块主名使用 **`Times New Roman` 加粗版（`bold=True`）**，常规标签与图例使用常规版（`bold=False`），数学变量字母使用斜体版（`italic=True`）），**严禁使用 `Arial`、`Helvetica`、`Calibri` 或未显式声明的主题继承字体**（`pptx_toolkit.py audit` 默认强制校验 `Times New Roman`，违规直接判 FAIL）。字号层次清晰（面板标题 15–18pt 加粗、模块主名 10–12pt 加粗、细节与公式 8.5–10pt、图例 9.5–10.5pt），所有框留足内边距、不截断、箭头绝不压字。
 - **旧版归档**：若目录已有旧版 `<slug>_v*.pptx`，先移入 `<out_dir>/tmp/fig-iterations/`，绝不永久删除。
 
 # Done When (Closed-Loop Verification)

@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 EMU = 914400
+DEFAULT_FONT = "Times New Roman"
 NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -113,7 +114,7 @@ def add_rich_text(shape_or_slide, runs, *, x=None, y=None, w=None, h=None,
             continue
         run = para.add_run()
         run.text = str(spec["text"])
-        run.font.name = spec.get("font", "Arial")
+        run.font.name = spec.get("font", DEFAULT_FONT)
         run.font.size = Pt(spec.get("size_pt", 14))
         run.font.bold = spec.get("bold", False)
         run.font.italic = spec.get("italic", False)
@@ -262,12 +263,18 @@ def _items(tree, sx=1, sy=1, ox=0, oy=0):
 
 
 def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
-          min_shapes=8, min_text_runs=12):
+          min_shapes=8, min_text_runs=12, allowed_fonts=(DEFAULT_FONT,)):
+    if isinstance(allowed_fonts, str):
+        allowed_fonts = tuple(f.strip() for f in allowed_fonts.split(",") if f.strip())
+    allowed_set = set(allowed_fonts) if allowed_fonts else set()
+    enforce_fonts = bool(allowed_set) and "*" not in allowed_set
     result = dict(ok=False, mode="audit", pptx_path=str(pptx_path), slide_count=0,
                   width_in=None, height_in=None, aspect_ratio=None, sp_count=0,
                   cxn_count=0, pic_count=0, text_run_count=0, max_pic_area_ratio=0,
-                  errors=[], warnings=[])
+                  fonts_found=[], errors=[], warnings=[])
     errors = result["errors"]
+    fonts_found = set()
+    bad_fonts = set()
     try:
         with zipfile.ZipFile(pptx_path) as package:
             width, height, slides = _presentation(package)
@@ -293,8 +300,21 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
                                           f"exceeds {max_image_area_ratio}")
                     else:
                         result["sp_count" if kind == "sp" else "cxn_count"] += 1
-                        runs = shape.findall("p:txBody/a:p/a:r/a:t", NS)
-                        result["text_run_count"] += sum(bool((t.text or "").strip()) for t in runs)
+                        for run in shape.findall("p:txBody/a:p/a:r", NS):
+                            text = run.findtext("a:t", "", NS)
+                            if not text.strip():
+                                continue
+                            result["text_run_count"] += 1
+                            face = _attr(run.find("a:rPr", NS), "a:latin", "typeface", "").strip()
+                            fonts_found.add(face or "<inherited>")
+                            if enforce_fonts and (not face or face.startswith("+") or face not in allowed_set):
+                                bad_fonts.add((page, face or "<inherited>"))
+            result["fonts_found"] = sorted(fonts_found)
+            for page, face in sorted(bad_fonts):
+                errors.append(
+                    f"Slide {page}: disallowed or unexplicit font '{face}' "
+                    f"(allowed: {sorted(allowed_set)})"
+                )
             for key, minimum in (("sp_count", min_shapes), ("text_run_count", min_text_runs)):
                 if result[key] < minimum:
                     errors.append(f"{key} {result[key]} < {minimum}")
@@ -330,12 +350,13 @@ def _text_html(body, scale, w, h):
             if not text:
                 continue
             props = run.find("a:rPr", NS)
-            font = re.sub(r"[^\w .-]", "", _attr(props, "a:latin", "typeface", "Arial"))
+            font = re.sub(r"[^\w .-]", "", _attr(props, "a:latin", "typeface", DEFAULT_FONT))
             px = int(_attr(run, "a:rPr", "sz", 1400)) / 100 * 12700 * scale
             shift = int(_attr(run, "a:rPr", "baseline", 0)) / 100000
             bold = _attr(run, "a:rPr", "b") in ("1", "true")
             italic = _attr(run, "a:rPr", "i") in ("1", "true")
-            style = (f"font-family:'{font}',sans-serif;color:{_color(props, '#111111')};"
+            style = (f"font-family:'{font}','Times New Roman','Arial Unicode MS',serif;"
+                     f"color:{_color(props, '#111111')};"
                      f"font-size:{px * (0.65 if shift else 1)}px;"
                      f"font-weight:{700 if bold else 400};"
                      f"font-style:{'italic' if italic else 'normal'};"
@@ -543,6 +564,8 @@ def main(argv=None):
     check.add_argument("--max-image-area-ratio", type=float, default=0.45)
     check.add_argument("--min-shapes", type=int, default=8)
     check.add_argument("--min-text-runs", type=int, default=12)
+    check.add_argument("--allowed-fonts", default=DEFAULT_FONT,
+                       help="Comma-separated allowed Latin fonts (default 'Times New Roman'; '*' to disable)")
     preview = commands.add_parser("render", help="Render the first saved slide to PNG")
     preview.add_argument("pptx_path")
     preview.add_argument("--out", required=True)
