@@ -28,7 +28,7 @@ suhan-ai-toolkit/
 | **Suhan AI Team** | Plugin (`v2.3.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥 + GPT-6.3-Astra (`medium`/`high`/`xhigh`) 协作插件，支持共享项目会话续接、状态追踪、对话归档、前代文件自动归档至项目 `tmp/` 与标准 Skill 接口 |
 | **Suhan Paper Writing** | Skill (`v2.2`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 基于「问题—机制—证据」的 IEEE 检测/分割论文撰写、反防御性写作检查、全量文献核验、双语同步与更新后旧版自动归档至项目 `tmp/` |
 | **Suhan Paper Research** | Skill (`v1.0003`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研（四源检索 `paper_scout.py` + 1–5 大类动态聚类 + 5 项硬性证据卡 + Research Gap 雷达 + 前代报告自动归档至项目 `tmp/`，内置 VLN 21 篇精读预设库） |
-| **Suhan PPT Skill** | Skill (`v1.1`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 科研汇报 100% 原生可编辑 PPTX 技能：**用户自有模板优先**直接非破坏式修改（不设默认极简成电蓝），内置 UESTC 三套备选风格、论文溯源术语、纯黑 CVPR 三线表、指标备注、Google Scholar `Times New Roman` 参考文献、零依赖 OOXML 硬审计与前代迭代自动归档至项目 `tmp/` |
+| **Suhan PPT Skill** | Skill (`v1.2`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 科研汇报 100% 原生可编辑 PPTX 技能：**用户自有模板优先**直接非破坏式修改（不设默认极简成电蓝），内置 UESTC 三套备选风格、论文溯源术语、纯黑 CVPR 三线表、指标备注、Google Scholar `Times New Roman` 参考文献、**联动 `suhan-cvpr-fig` 嵌入顶会级原生可编辑主图/模块图**、零依赖 OOXML 硬审计与前代迭代自动归档至项目 `tmp/` |
 | **Suhan CVPR Fig** | Skill (`v1.0`) | [skills/suhan-cvpr-fig](skills/suhan-cvpr-fig) | CVPR/ICLR/NeurIPS 顶会论文主图与模块图全链路闭环技能：Gemini 读论文/源码 + 在线检索 `fig.lingyansci.com` 同领域参考图定蓝图 → GPT Image 2.5 (`sunburst`/`flare`) 生图与多轮局部 `edit` 精修 → Gemini 7 维视觉质检 → GPT-6.3-Astra 重构 **100% 原生可编辑 `.pptx`**（含 OOXML 防伪审计、真实渲染终检与 `tmp/fig-iterations/` 归档） |
 
 ## 统一版本迭代归档约定（`tmp/`）

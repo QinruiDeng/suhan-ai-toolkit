@@ -23,7 +23,7 @@
 
 1. **用户模板优先 + 非破坏式编辑**：默认尊重并直接修改用户自带 `.pptx` 模板，不强行重置视觉风格；无模板时提供三套 UESTC 官方视觉备选模板（内置矢量校徽、书法横标与电深实景大楼，零个人隐私残留）。
 2. **组会汇报精炼规范与论文术语溯源**：默认不插入纯装饰性章节过渡页，正文左对齐、去第一人称与 AI 申报书腔；**全部专有名词严格来源于论文原文**并在小字结合任务场景自然解释（禁用 `"直白："` 标签）；页面涉及评测指标时自动在演讲者备注（`notes_slide`）写入指标定义。
-3. **100% 原生可编辑图形 + 纯黑 CVPR 三线表**：流程图、架构图、奖励公式与条形图全部用原生 PowerPoint 形状/连接线与真上下标绘制（可联动 `suhan-paper-graph`），关键数据表格采用经典纯黑 CVPR Booktabs 三线表（零竖线、零彩色底纹）。
+3. **100% 原生可编辑图形 + `suhan-cvpr-fig` 联动 + 纯黑 CVPR 三线表**：流程图、架构图、奖励公式与条形图全部用原生 PowerPoint 形状/连接线与真上下标绘制；需要高密度顶会方法主图或模块图时，可直接联动 [`suhan-cvpr-fig`](../suhan-cvpr-fig) 完成 `fig.lingyansci.com` 参考构图 + GPT Image 2.5 精修 + GPT-6.3-Astra 原生可编辑 PPTX 重构并合入汇报页；关键数据表格采用经典纯黑 CVPR Booktabs 三线表（零竖线、零彩色底纹）。
 4. **严格中英文混排、Google Scholar 参考文献与零依赖 OOXML 硬审计**：中文微软雅黑，非封面英文/数字显式拆分为 `Times New Roman`，页脚参考文献统一为纯 `Times New Roman` 的 `Reference: Author et al. (Year). Title. Venue.`；`audit_pptx.py` 与 `audit_roles.py` 仅用 Python 标准库直拆 OOXML，支持用户自定义模板主色校验。
 5. **跨平台预览与项目 `tmp/` 迭代归档**：支持 `LibreOffice` 或 OOXML + Headless Chrome 导出 1600×900 逐页 PNG 与 3 列总览图；每次迭代替换的旧版 `.pptx`、规格、审计与预览文件统一归档至当前项目目录下的 `tmp/` 文件夹，保持活跃目录整洁且不丢历史。
 

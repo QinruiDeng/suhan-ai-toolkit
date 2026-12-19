@@ -18,6 +18,7 @@
 - 严格遵守 `content_reuse: false` 与 `sets_task_defaults: false`，绝不将历史案例的主题、页数、时长、数字带入新任务。
 
 ### Phase 3 · 基于用户模板修改或构建原生 PPTX
+- **顶会架构图/模块图按需联动 `suhan-cvpr-fig`**：若当前汇报涉及自研方法、PyTorch 代码或缺少清晰方法主图/模块图，先按 [cvpr-fig-bridge.md](cvpr-fig-bridge.md) 调用 `suhan-cvpr-fig` 产出终版 PNG 与 GPT-6.3-Astra 重构的 100% 原生可编辑 `.pptx`，优先以 Mode A 原生融合落位至当前汇报页内容区（快捷场景可用 Mode B 等比插入 `L10`/`L06`/`L14`）。
 - **基于用户自有模板修改与扩展（首选）**：以用户当次提供的最新 `.pptx` 为唯一视觉母版（严禁覆盖原文件，严禁擅自重置为内置默认风格）：
   - 若为纯文字替换或保留页精选，写 `edits.json` 后运行：
     ```bash

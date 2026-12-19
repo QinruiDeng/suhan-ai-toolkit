@@ -1,6 +1,6 @@
 ---
 name: suhan-ppt-skill
-description: 为科研论文汇报、组会、开题与答辩制作或修改 100% 原生可编辑 PPTX。严格遵循“用户自有模板优先”原则，直接在用户提供的 .pptx 模板上非破坏式修改与扩展（无需默认覆盖为极简成电蓝），并内置电子科技大学（UESTC）三套备选风格、17 种科研证据布局、论文溯源术语规范、纯黑 CVPR 三线表与项目 tmp/ 迭代归档标准。当用户提及 suhan ppt skill、成电 PPT、电子科大汇报 PPT、论文汇报 PPTX、组会/答辩 PPT 或基于自己模板修改汇报 PPT 时使用。
+description: 为科研论文汇报、组会、开题与答辩制作或修改 100% 原生可编辑 PPTX。严格遵循“用户自有模板优先”原则，直接在用户提供的 .pptx 模板上非破坏式修改与扩展（无需默认覆盖为极简成电蓝），并内置电子科技大学（UESTC）三套备选风格、17 种科研证据布局、论文溯源术语规范、纯黑 CVPR 三线表、suhan-cvpr-fig 顶会原生可编辑架构图联动与项目 tmp/ 迭代归档标准。当用户提及 suhan ppt skill、成电 PPT、电子科大汇报 PPT、论文汇报 PPTX、组会/答辩 PPT 或基于自己模板修改汇报 PPT 时使用。
 ---
 
 # suhan-ppt-skill（电子科技大学科研论文汇报 PPT Skill）
@@ -20,7 +20,7 @@ description: 为科研论文汇报、组会、开题与答辩制作或修改 100
 ## 2. 科研内容与视觉硬规范
 
 - **论证质量与术语溯源底线**：制作前必读 [科研内容质量标准](references/content-quality.md)。每页只承载一个核心判断；**PPT 中出现的全部专有名词与核心术语必须严格来源于对应论文原文**（严禁生造伪学术黑话或申报书式套话），并在小字中结合具体研究任务场景自然解释清楚（严禁使用 `"直白："` 等生硬前缀）；正文采用客观学术语态，**严禁出现“我在……/我方/我计划”等第一人称表述**；“研究不足”与痛点归因须严格区分基线自身复现证据与后续年份文献，不提前混用；逐条通过**“替换论文名后这句话是否照样成立”**反水货检查。
-- **证据优先、100% 原生可编辑与 CVPR 纯黑三线表**：原论文图、实验对比图与动态演示（GIF 等比最大化并排）优先承担证据；以双图展示为主的页面优先采用**“左图 + 右图 + 底部 1 行左对齐总结”**的极简结构，删去两侧文字墙与顶部冗余条件卡；**所有流程图、方法架构图、奖励公式与对比条形图必须用原生可编辑 PowerPoint 形状/表格/连接线与 `<a:rPr baseline>` 真上下标绘制**（必要时按 [paper-graph 联动规范](references/paper-graph-bridge.md) 调用 `suhan-paper-graph` Mode B 原生精雕，禁止拍扁成不可编辑 PNG）；关键数据页优先“图 + 表互补”，表格默认采用**经典纯黑 CVPR Booktabs 三线表**（顶底 `1.5 pt #000000`、表头中线 `0.75 pt #000000`、零竖线、零彩色底纹）。
+- **证据优先、100% 原生可编辑与 CVPR 纯黑三线表**：原论文图、实验对比图与动态演示（GIF 等比最大化并排）优先承担证据；以双图展示为主的页面优先采用**“左图 + 右图 + 底部 1 行左对齐总结”**的极简结构，删去两侧文字墙与顶部冗余条件卡；**所有流程图、方法架构图、奖励公式与对比条形图必须用原生可编辑 PowerPoint 形状/表格/连接线与 `<a:rPr baseline>` 真上下标绘制**（需要顶会级复杂方法主图或模块图时，按 [suhan-cvpr-fig 联动规范](references/cvpr-fig-bridge.md) 调用 `suhan-cvpr-fig` 完成生图闭环并由 GPT-6.3-Astra 重构为 100% 原生可编辑 PPTX 嵌入，禁止拍扁成不可编辑 PNG）；关键数据页优先“图 + 表互补”，表格默认采用**经典纯黑 CVPR Booktabs 三线表**（顶底 `1.5 pt #000000`、表头中线 `0.75 pt #000000`、零竖线、零彩色底纹）。
 - **中英文与排版铁律**：详见 [视觉与排版规范](references/visual-style.md)。**所有正文说明、卡片文字、图注与总结条一律左对齐**（严禁在窄框中多行居中）；中文默认统一使用**微软雅黑（`Microsoft YaHei`）**，**非封面英文与数字一律显式拆分为 `Times New Roman`**；主张句显式设置 `bold=True` 与主题强调色；投屏正文最小 `14pt`（推荐 `15–18pt`）、页脚参考文献 `10.5–12pt`；**严禁用省略号 `...` 硬截断句子**，超长时优先提炼改写或拆页。
 - **参考文献规范（Google Scholar · 纯 `Times New Roman`）**：需要引用的页面页脚统一使用 `Reference: ` + 标准英文 Google Scholar 引文格式（`Author et al. (Year). Title. Venue.`，≤ 235 字符），**整段显式设置 `lang="en-US"` 与 `Times New Roman`**，确保标点与字母均为标准西文衬线体（无需引用的页面留空，不机械强加）。
 - **版本迭代归档至项目 `tmp/` 目录**：每次在同一项目文件夹内进行 PPT 更新迭代时，凡是被新版本替代的废弃老旧文件（旧版 `.pptx`、旧版 `deck_spec*.json`、`audit*.json`、`role-*.json`、旧版 `preview*/`、旧版临时脚本与废弃配图），**必须统一移入该项目目录下的 `tmp/` 文件夹**，保持项目根目录整洁、仅保留当前最新成品与活跃脚本（严禁散落一堆旧版本，也不随意永久删毁）。
@@ -32,7 +32,8 @@ description: 为科研论文汇报、组会、开题与答辩制作或修改 100
 
 1. **读材料与定大纲**：读取当前论文/笔记/要求；产出逐页“页面判断—原图/表证据—布局 `Lxx`—拆页评估”大纲（草稿阶段严禁提前写最终 `.pptx`），非委托模式下与用户对齐。
 2. **标杆对照（若已归档 Golden Case）**：检查 `assets/catalog.json` 中是否登记认可成品；若有，开工前必须实际打开其 `overview.png` 与关键单页对照，但严禁复用旧内容（`content_reuse: false`）。
-3. **基于模板修改或新建构建 `.pptx`**：
+3. **基于模板修改或新建构建 `.pptx`（按需联动 `suhan-cvpr-fig`）**：
+   - **顶会架构图/模块图按需前置生成**：若汇报缺少高清方法主图或模块细节图（如自研算法、PyTorch 代码或开题/答辩），先按 [suhan-cvpr-fig 联动规范](references/cvpr-fig-bridge.md) 联动 `suhan-cvpr-fig` 产出终检通过的原生可编辑 `.pptx`（优先 Mode A 原生融合，快捷场景可选 Mode B 等比嵌入）。
    - **已有用户模板（首选）**：直接以用户提供的 `.pptx` 为底版另存编辑（局部改字/选页用 `scripts/edit_template.py <user_template.pptx> edits.json -o output/<deck>.pptx`；多页重排与原生图表绘制直接基于该模板母版与配色扩展，不覆盖原模板，也不重置为内置风格）。
    - **无用户模板（备选新建）**：按 [JSON 规格契约](references/deck-spec-schema.md) 写出 `deck_spec.json` 与 `role-contract.json`，执行：
      ```bash
@@ -58,5 +59,5 @@ description: 为科研论文汇报、组会、开题与答辩制作或修改 100
 - 17 种学术布局：[references/academic-layouts.md](references/academic-layouts.md)
 - 科研论证标准：[references/content-quality.md](references/content-quality.md)
 - 规格与契约 Schema：[references/deck-spec-schema.md](references/deck-spec-schema.md)
-- 架构图联动：[references/paper-graph-bridge.md](references/paper-graph-bridge.md)
+- 顶会架构图联动（`suhan-cvpr-fig`）：[references/cvpr-fig-bridge.md](references/cvpr-fig-bridge.md)
 - 个人介绍分支（默认关闭）：[references/profile.md](references/profile.md)
