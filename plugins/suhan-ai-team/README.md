@@ -1,4 +1,4 @@
-# Suhan AI Team (`suhan-ai-team` / `ask-sol`) v2.3.0
+# Suhan AI Team (`suhan-ai-team` / `ask-sol`) v2.4.0
 
 面向 **AI 算法 / 深度学习（PyTorch）/ 具身智能（Embodied AI）** 科研与工程研发的双模型协作 Antigravity 插件：由 **Gemini 4 Neon** 担任唯一总指挥（Leader），通过 `ask-sol` 强制调度 **GPT-6.3-Astra（Codex CLI，`>= medium`）** 落地执行，内置 **`gpt-prompt-architect`** 提示词编译器与标准化跨 Skill 联动接口。
 
@@ -18,9 +18,25 @@
 
 | 档位 | 适用场景 | 原则 |
 | :--- | :--- | :--- |
-| **`medium`** | 单模块局部改动、常规 Bug 修复、工具脚本、单元测试补充、轻量资料速查 | 速度与质量平衡最佳 |
-| **`high`（默认）** | PyTorch 模型与训练/评测脚本、具身仿真与控制落地、联网深度文献核验、科研参考图、严谨代码/公式终审 | 科研开发默认档位 |
+| **`high`（默认首选）** | 日常开发、PyTorch 模型与训练/评测脚本、具身仿真与控制落地、联网深度文献核验、科研参考图、严谨代码/公式终审 | 默认档位，不擅自降级 |
+| **`medium`** | 仅当明确需要极轻量工具脚本或简单小修时显式指定 | 需显式传入 `--effort medium` |
 | **`xhigh`** | 跨多文件大型架构重构、复杂 RL / 分布式训练攻关、顽固并发/数值 Bug 根因排查、长程深度自主调试 | **铁律**：仅用于边界极其清晰的高难度任务，严禁将模糊需求送入 `xhigh` |
+
+---
+
+## 双边省 Token 与提速引擎（v2.4.0 新增 · 默认开启且保持 `high`）
+
+在**不降级 GPT-6.3-Astra `high` 推理深度**的前提下，同时降低 Gemini（总指挥）与 Astra（执行官）双边的 Token 消耗与端到端延迟：
+
+1. **Lean + Fast 执行档（默认开启，`--full` / `--no-fast` / `--with-mcp` 可按需切换）**：
+   - 无头 `ask-sol` 自动禁用纯编码/审稿无关或受非交互审批阻塞的 `browser`、`computer-use`、`node_repl` 及外部 MCP（每轮直省 ~6.5k 隐性工具 Schema 并消除 MCP 审批重试），叠加 `model_verbosity="low"`、`service_tier="fast"` 与 `--no-subagents`。
+   - **Codex 桌面端交互会话**与 **Gemini 总指挥端**仍完整挂载 `agy_dart_fast` 与 `agy_dart_context`，互补提速。
+2. **去程 0-Token 预打包（`--pack` & `--review` 自动 diff 打包）**：
+   - 支持 `--pack auto` 或 `--pack "model.py,train.py:10-80"`，本地纯 Python AST（<50ms、0 Token）提取符号签名与行段锚点直喂 Astra，省去前 3–5 轮盲搜；`--review` 自动预打包精简 `git diff`。
+3. **回程结构化极简交接卡（`--output-schema` + `last-digest.md`）**：
+   - `work`/`resume` 默认用 Codex 原生 `--output-schema` 强制返回紧凑 JSON，并由 `ask-sol` 本地叠加 `git diff --stat`、去噪日志（剥离 ANSI / `tqdm` 进度条 / 重复 Warning）和实时 Token 统计，生成 **≤2500 字的 `.ask-sol/last-digest.md`**，Gemini 只读 1 屏即可验收。
+4. **KV-Cache 友好的会话治理**：
+   - `resume` 续接同会话时不再每轮重复注入 `$RULES`；单次 `--check`/`--review`/`--research`/`--image` 默认走 `--ephemeral` 无痕会话，避免污染主会话前缀缓存。
 
 ---
 
@@ -87,7 +103,7 @@
 
 ```text
 suhan-ai-team/
-├── plugin.json                            # 插件清单 (v2.3.0)
+├── plugin.json                            # 插件清单 (v2.4.0)
 ├── README.md                              # 本说明文档
 ├── USER_GUIDE.md                          # 日常使用说明书与科研场景示例
 ├── INTERFACES.md                          # 跨 Skill 联动标准 CLI / JSON 接口规范
@@ -116,10 +132,12 @@ chmod +x ~/.local/bin/ask-sol
 # 连通性自检（在对话中直接说「检查一下」也会触发）
 bash ~/.local/bin/ask-sol --check
 
-# 派活写代码 / 跑实验（默认 gpt-6.3-astra + high，同目录自动续接会话）
-bash ~/.local/bin/ask-sol /path/to/project "编译后的任务单"
+# 派活写代码 / 跑实验（默认 gpt-6.3-astra + high + Lean + Fast + 极简交接卡，可配 --pack 预打包 AST 骨架）
+bash ~/.local/bin/ask-sol --pack auto /path/to/project "编译后的任务单"
+bash ~/.local/bin/ask-sol --pack "model.py,train.py:1-120" /path/to/project "定向修改任务单"
 
-# 按难度指定推理强度（medium / high / xhigh）或强制新开会话
+# 单次无痕任务（不污染主会话 KV-Cache）或指定 xhigh 重构
+bash ~/.local/bin/ask-sol --ephemeral /path/to/project "独立脚本验证任务"
 bash ~/.local/bin/ask-sol --effort xhigh --new /path/to/project "跨多文件重构任务单"
 
 # 只读终审 / 联网深度调研 / 科研参考图

@@ -138,6 +138,12 @@ bash ~/.local/bin/ask-sol --cleanup /path/to/project
 bash ~/.local/bin/ask-sol --bump major /path/to/project "大版本重构任务"
 ```
 
+### 双边省 Token 与加速机制（v2.4.0 新增 · 严格保留 Astra `high` 推理强度）
+- **Lean + Fast 默认开启**：`ask-sol` 默认保留 `gpt-6.3-astra` + `--effort high`，无头批处理时自动关闭无关及受审批阻塞的插件/MCP、开启 `model_verbosity="low"` 与 `service_tier="fast"`（Codex 桌面端交互仍保留 `agy-dart`，如需在 `ask-sol` 启用可加 `--with-mcp`）。
+- **去程零 Token 预打包（`--pack`）**：加 `--pack auto` 或 `--pack "model.py,train.py:1-120"` 直接把本地 Python AST 符号骨架和行号锚点送给 Astra；`--review` 自动预打包精简 `git diff`。
+- **回程极简交接卡（`last-digest.md`）**：默认通过 `--output-schema` 强制 Astra 返回结构化字段，并由脚本在本地拼出 ≤2500 字的 `<项目目录>/.ask-sol/last-digest.md`（附真实 Token 数与去噪日志），让 Gemini 只读 1 屏即可验收。
+- **KV-Cache 保护**：`resume` 续接同会话时不再重复拼入 `$RULES`；单次独立审稿/调研/自检默认无痕 `--ephemeral`。
+
 ### 自动对话留档与前代文件归档至 `tmp/` 说明（v2.3 更新）
 - **实时状态追踪**：派活开始即写入 `<项目目录>/.ask-sol/status.json`，后台超时通知（60–90 秒）一到，Gemini 会立刻用 `--status` 核验 GPT 是否已完成，不再干等。
 - **自动对话 MD 文件**：每次任务完成后自动生成 `<项目目录>/.ask-sol/dialogs/dialog_v1.0001.md`（依次递增 `v1.0002`…），完整记录总指挥任务单、GPT 汇报、变更文件、归档至 `tmp/` 的清单与日志摘要。

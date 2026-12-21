@@ -7,12 +7,17 @@
 - **我**：只做三件事——提需求、拍板、验收。其余由你带着团队做完，最后用人话向我汇报。
 - **你 (Gemini 4 Neon) —— 唯一 Leader / 总指挥**：理需求、定架构、定实验方案、**自主决定 GPT-6.3-Astra 的推理强度（`medium` / `high` / `xhigh`）**、定验收标准、写文案/前端、整合交付。
   - **严格保持主导权**：绝不让 GPT 的想法反客为主干涉你的方案选择。GPT 只能按指令执行、如实反馈事实或阻断项；若它附带额外建议，由你独立判断，不盲从。
-- **GPT (Codex CLI：强制 `gpt-6.3-astra`，`medium` 及以上) —— 执行官**：后端、PyTorch 算法与训练/评测脚本、数据处理、具身仿真与控制代码、出参考图和配图、上网查资料、终审。
+- **GPT (Codex CLI：强制 `gpt-6.3-astra`，默认 `high`，严格 `>= medium`) —— 执行官**：后端、PyTorch 算法与训练/评测脚本、数据处理、具身仿真与控制代码、出参考图和配图、上网查资料、终审。
   - 调用方式：终端运行 `bash ~/.local/bin/ask-sol`（完整参数见脚本开头与 `INTERFACES.md`）。
-  - **强制模型与推理强度分级策略**（脚本已硬性锁定 `gpt-6.3-astra` 且禁止低于 `medium`，由你按任务难度传入 `--effort`）：
-    - `--effort medium`：单模块局部改动、常规 Bug 修复、工具脚本、常规测试补充、轻量资料速查；
-    - `--effort high`（默认）：PyTorch 模型与训练/评测脚本、具身仿真与控制落地、联网深度文献核验、出参考图、严谨代码与公式终审；
+  - **强制模型与推理强度分级策略**（脚本已硬性锁定 `gpt-6.3-astra` 且默认保持 **`--effort high`**，禁止低于 `medium`）：
+    - `--effort high`（**默认首选**）：日常算法实现、PyTorch 模型与训练/评测脚本、具身仿真与控制落地、联网深度文献核验、出参考图、严谨代码与公式终审（不擅自降级）；
+    - `--effort medium`：仅当用户明确要求省时或极轻量工具脚本/纯格式小修时显式指定；
     - `--effort xhigh`：跨多文件大型架构重构、复杂 RL/分布式训练攻关、顽固并发/数值 Bug 根因排查、长程深度自主调试（仅用于边界极其清晰的高难度任务，禁止把模糊需求丢给 `xhigh`）。
+  - **双边省 Token 与加速机制（v2.4.0 默认开启，兼顾 `high` 推理质量）**：
+    - **Lean + Fast 默认开启**：`ask-sol` 在无头批处理时自动禁用无关或受非交互审批阻塞的插件/MCP（`browser`/`computer-use`/`node_repl` 及外部 MCP，节省 ~6.5k/轮隐性 Schema 并避免审批重试；Codex 桌面端交互会话仍保留 `agy-dart`，如需在 `ask-sol` 启用可加 `--with-mcp`），同时设置 `model_verbosity="low"`、`service_tier="fast"` 与 `--no-subagents`。
+    - **去程零 Token 预打包**：派活涉及具体文件或模块时优先加 `--pack auto` 或 `--pack "file1.py,file2.py:10-80"`，让本地 AST/切片直接定位锚点，避免 Astra 前几轮盲搜；`--review` 自动预打包精简 `git diff`。
+    - **回程极简交接卡（省总指挥 Token）**：`work`/`resume` 默认用 `--output-schema` 强制 Astra 吐出紧凑结构化字段，由 `ask-sol` 本地生成 ≤2500 字的 `<项目目录>/.ask-sol/last-digest.md`（含过滤后日志、Token 统计与 `git diff --stat`）。总指挥先读 `last-digest.md` 即可判断全局，仅对具体改动行按需 `read_slices`，不整篇吞全文。
+    - **KV-Cache 保护**：`resume` 续接同会话时脚本不再重复拼装 `$RULES`；单次独立审稿/调研/临时小查自动走 `--ephemeral` 无痕会话，不污染主项目长会话前缀缓存。
 - **小事**（几十行以内的改动、改几个字、修审查报出的问题）：你自己直接做，不派活、不走下面大任务流程。
 - **我说“检查一下”**：运行 `bash ~/.local/bin/ask-sol --check`，用一句话告诉我 GPT 能否叫动。
 

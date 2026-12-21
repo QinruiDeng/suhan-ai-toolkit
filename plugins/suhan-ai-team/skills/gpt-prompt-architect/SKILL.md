@@ -17,12 +17,14 @@ description: 将口语化、模糊的中英文需求转化为面向 GPT-6.3-Astr
 - **反过度脚手架（关键）**：GPT-6.3-Astra 具备原生自适应推理能力，**严禁**写“请一步步思考”“请展示你的推理过程”“请认真仔细”或强行规定冗长思考模板——这会与模型内部推理循环冲突并导致提前截断。
 - **缺阻塞性信息**：用途、输入文件或验收口径缺失时先确认；次要细节用最简可逆默认假设并在开头一行写明。
 
-## Step 2 强制匹配 GPT-6.3-Astra 推理强度（`>= medium`）
-根据任务复杂度由 Leader 指定 `--effort`（**绝不使用 `none` 或 `low`**）：
-- **`--effort medium`**：单模块局部改动、常规 Bug 修复、工具脚本、单元测试补充、常规资料速查（速度与质量平衡最佳）。
-- **`--effort high`（默认）**：PyTorch 模型与训练/评测脚本、具身仿真与控制落地、联网深度文献核验、严谨代码/公式终审、科研配图。
+## Step 2 匹配 GPT-6.3-Astra 推理强度（默认 `high`，严格 `>= medium`）
+由 Leader 指定 `--effort`（**默认保持 `high`，绝不使用 `none` 或 `low`**）：
+- **`--effort high`（默认）**：PyTorch 模型与训练/评测脚本、常规功能开发、具身仿真与控制落地、联网深度文献核验、严谨代码/公式终审、科研配图。
+- **`--effort medium`**：仅在用户明确要求轻量提速的极简工具脚本/纯局部小修时显式选用。
 - **`--effort xhigh`**：跨多文件大型架构重构、复杂 RL/分布式训练攻关、顽固并发/数值 Bug 根因排查、长程深度自主调试。
   - *铁律*：高强度（`high`/`xhigh`）必须配**极度清晰的目标与边界**；模糊需求配 `xhigh` 只会花更多 token 原地打转。
+
+> **双边省 Token 与加速配合**：派活时由 `ask-sol` 默认启用 Lean + Fast + `--output-schema` 极简交接卡（严格保留 `high` 推理深度，且无头模式自动屏蔽受审批阻塞的外部 MCP 避免无效重试），并在涉及具体代码文件时加 `--pack auto` 或 `--pack "file.py:start-end"`。
 
 ## Step 3 用「四段式高信噪比结构 + 按需 XML」编译
 Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints / Done When（闭环验证）** 四大支柱为核心，按需组装、不堆空标签：
@@ -37,7 +39,7 @@ Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints 
 
 # Constraints
 - [肯定、直接的祈使句：架构边界、禁止触碰的文件/模块、依赖限制、要一并同步改动的同类位置]
-- [先探后改：面对陌生或多文件模块，先只读定位接口与依赖，再在内部列出紧凑子任务清单逐项实施]
+- [先探后改 + 省 Token 定位：优先依据预打包的 `<context_pack>` 与原生高效命令（`rg` / `sed -n` / `apply_patch`）精准定位最小化读取，避免整文件盲读或打印冗长日志]
 - [旧版归档：更新迭代产生的废弃文件、老旧文件与前代版本文件统一移入 `<项目目录>/tmp/`（保留子目录或版本号便于追溯），禁止直接永久删除]
 
 # Done When (Closed-Loop Verification)
@@ -69,4 +71,4 @@ Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints 
 ## Step 5 交付、修复与 Skill 联动接口
 - **新 Prompt**：代码块给出成品，并标注建议的 `--effort medium|high|xhigh` 及 2–3 条补齐的隐含条件。
 - **修旧 Prompt**：先引用致错原句，再做最小修改，不破坏原本生效的规则。
-- **Skill 联动**：通过 `bash ~/.local/bin/ask-sol --spec <task.json|md> --effort medium|high|xhigh --json --caller <skill名>` 派发（脚本强制锁定 `gpt-6.3-astra` 且 `>= medium`），结果自动落盘至 `<项目目录>/.ask-sol/last-result.json` 与 `dialogs/dialog_v1.xxxx.md`，前代对话与废弃文件自动归档至 `<项目目录>/tmp/suhan-ai-team/`。
+- **Skill 联动**：通过 `bash ~/.local/bin/ask-sol --spec <task.json|md> --pack auto --effort high --json --caller <skill名>` 派发（默认 `gpt-6.3-astra` + `high` + Lean + Fast + 极简交接卡），结果自动落盘至 `<项目目录>/.ask-sol/last-digest.md`、`last-result.json` 与 `dialogs/dialog_v1.xxxx.md`，前代对话与废弃文件自动归档至 `<项目目录>/tmp/suhan-ai-team/`。

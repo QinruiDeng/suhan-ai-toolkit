@@ -22,10 +22,16 @@
 
 ### 通用联动参数（可任意组合）
 - `-m, --model astra|<model>`：保留向后兼容；脚本强制锁定使用 `gpt-6.3-astra`。
-- `--effort medium|high|xhigh`：由 Leader (Gemini) 按任务复杂度指定推理强度（默认 `high`；传入 `low`/`none` 会自动提升为 `medium`）。
-- `--new`：强制为当前项目目录开启全新 Codex 会话（默认策略 A 会自动续接同目录已有会话）。
+- `--effort medium|high|xhigh`：推理强度（默认 `high`；传入 `low`/`none` 会自动提升为 `medium`）。
+- `--pack <auto|路径列表>`：去程 0-Token 本地 AST 符号骨架/行段预打包（支持 `auto` 或 `a.py,b.py:10-80`），减少 Astra 前期探索轮次。
+- `--lean` / `--full`：默认开启 Lean 模式（无头批处理时临时关闭 `browser`/`computer-use`/`node_repl` 与外部 MCP，叠加 `model_verbosity="low"`；如需加载 `agy_dart` MCP 可加 `--with-mcp`）。
+- `--fast` / `--no-fast`：默认开启 `service_tier="fast"` 加速输出（保持 `--effort high` 不降级）。
+- `--compact` / `--verbose`：默认开启 `--output-schema` 结构化极简回传与 `<=2500` 字 `last-digest.md`（节省 Gemini 端上下文）。
+- `--ephemeral` / `--persist`：单次无痕模式（`--review`/`--research`/`--image`/`--check` 默认无痕，不污染主会话 KV-Cache）。
+- `--allow-subagents`：允许 Codex 内部拉起 subagent（默认 `--no-subagents` 控成本）。
+- `--new`：强制为当前项目目录开启全新 Codex 会话（默认策略 A 会自动续接同目录已有会话，且 `resume` 时不再重复注入 `$RULES`）。
 - `--session <session_id>`：显式指定要续接的会话 ID。
-- `--spec <file.json|file.md>`：从任务单文件读取输入，避免命令行转义问题。
+- `--spec <file.json|file.md>`：从任务单文件读取输入，避免命令行转义问题（JSON 支持 `"pack"` / `"ephemeral"` / `"lean"` / `"compact"` 字段）。
 - `-i, --attach <img_path>`：附加图片给 GPT（可重复传入多次，适用于论文公式截图、实验曲线、报错截图、PDF 页面图）。
 - `--json`：向 stdout 输出标准 JSON 结果，供下游 Skill / 脚本直接解析。
 - `--caller <skill_name>`：记录调用方 Skill 名称，写入 `last-result.json` 便于追踪。
@@ -63,7 +69,7 @@
 
 每次执行（除 `--check` 与 `--session-info`）都会：
 1. 若传了 `--json`，在 stdout 输出如下 JSON；
-2. 自动写入 `<workspace>/.ask-sol/last-result.json` 和 `<workspace>/.ask-sol/last-report.md`（若项目是 git 仓库，会自动将 `.ask-sol/` 及未跟踪的 `tmp/` 加入 `.git/info/exclude`，**不污染 git status**），并将被替代的前代对话与过期 `.tmp` 自动移入 `<workspace>/tmp/suhan-ai-team/`。
+2. 自动写入 `<workspace>/.ask-sol/last-digest.md`（≤2500 字极简交接卡，供总指挥单次读取）、`<workspace>/.ask-sol/last-result.json`（含 `tokens_used`、`structured_report`）和 `<workspace>/.ask-sol/last-report.md`（若项目是 git 仓库，会自动将 `.ask-sol/` 及未跟踪的 `tmp/` 加入 `.git/info/exclude`，**不污染 git status**），并将被替代的前代对话与过期 `.tmp` 自动移入 `<workspace>/tmp/suhan-ai-team/`。
 
 ```json
 {
