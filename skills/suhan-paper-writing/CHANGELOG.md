@@ -1,3 +1,21 @@
+# v3.1 — 2026-12-28
+
+基于 **FlightGPT (EMNLP 2025, UAV VLN)**、**INSID3 (CVPR 2026 Oral, 免训练语义分割)** 与 **DiffusionNFT (ICLR 2026 Oral, 扩散强化学习)** 三场跨领域顶会盲测及用户评审反馈完成精准增强。旧版 v3.0 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.0-backup/`。
+
+- **解决单栏/双栏篇幅过薄问题（会刊校准全长预算 + 自动薄稿告警）**：
+  - 在 `templates/master-macro-template.md` 与 `references/venue-profiles.md` 中确立六大会刊正文英文实词预算（单栏 ICLR/NeurIPS 8–9 页推荐 **4,800–6,800 词**、`<3,800` 词告警；单栏 ECCV 14 页推荐 **5,200–7,500 词**；双栏 CVPR/ICCV/ICML/ACL/EMNLP 8 页推荐 **4,500–6,200 词**、`<3,600` 词告警；IEEE TPAMI 12 页推荐 **6,000–8,500 词**），明确如何在零数字编造下通过形式推导、反例边界与假设驱动对照达成饱满顶会体量。
+  - 升级 `scripts/validate_paper_structure.py` 新增严格正文词数统计 `count_prose_words()`、JSON 输出字段（`word_count`、`section_word_counts`、`venue_word_budget`、`imitation_report_checked`）、10 种 `--venue` 取值（新增 `iccv`/`eccv`/`emnlp`）、单/双栏薄稿告警与 ACL/EMNLP 表题在表下检查。
+- **强制交付可追溯《三篇小模板仿写对应报告》(`exemplar_imitation_report.md`)**：
+  - 新增标准模板 `templates/exemplar-imitation-report-template.md`，升级 `templates/micro-exemplar-schema.json` 至 v3.1（兼容 `"3.0"`/`"3.1"`，新增每节可选 `word_count` 与每篇可选 `main_body_pages` / `total_word_count`），升级 `scripts/exemplar_scout.py` 自动计算每节正文词数与全文词数并在共识中取中位数。
+  - 在 `references/exemplar-imitation-protocol.md`（新增步骤⑥）、`references/quality-rubric-and-redteam.md` 与 `scripts/validate_paper_structure.py --imitation-report` 中将 `exemplar_imitation_report.md` 固化为 Stage 5 必检件（自动校验 `[E1/E2/E3]`、六大板块、逐段映射表、篇幅对比与原创复核）。
+- **修复多框架嵌套仓与多数据集仓的 Stage-0 静态剖析缺陷 (`scripts/repo_analyzer.py`)**：
+  - 新增第三方/嵌套框架子仓检测 `detect_vendored_dirs()`（输出 `vendored_dirs_detected`，自动识别 `LLaMA-Factory`、`open-r1*`、`third_party`、`vendor` 等），实施“项目自有文件优先遍历 + 第三方预算封顶 + `0.15×` 权重降权”，彻底解决 FlightGPT 被嵌套框架淹没导致领域误判为通用 RL 的问题。
+  - 净化 `existing_experiments.result_files`（剔除第三方及 `data_examples/`、`evaluation/*/mapping.json`、`example.json` 等非结果文件）；自动扫描非第三方 `datasets/*.py` 词干补全 `datasets_detected`（成功检出 INSID3 全部 9 个跨域分割数据集）并过滤绝对路径杂项。
+- **写作规范精细化与本机 `pdflatex` 渲染验收门控**：
+  - 在 `references/section-playbooks/method-visual-math.md` 与 `references/anti-defensive-writing.md` 新增“工程瑕疵与边缘实现隔离原则”（代码小缺陷下沉至 Implementation Details / Appendix，保持 Method 主叙事聚焦范式与数学）；在 `experiments-viz-planner.md` 新增协议态“可证伪科学假设分组”指引。
+  - 在 `SKILL.md` 与 `references/release-and-archive.md` 固化本机 `pdflatex` + `bibtex` 双遍编译与 PDF 逐页视觉核查门控。
+- **跨三方向全量回归验收**：纯标准库 `unittest` 扩展至 **62 项**全部通过；在 FlightGPT（9 页双栏 PDF，4,903 词，盲测综合 **89.5/100**）、INSID3 CVPR 2026 Oral（8 页双栏 PDF，4,899 词，盲测综合 **92/100**）与 DiffusionNFT Round 2 三套真实代码仓/初稿上完成端到端回归验证。
+
 # v3.0 — 2026-12-28
 
 彻底重构 `suhan-paper-writing`：由单一 IEEE 视觉检测/分割项目规范升级为**全领域通用的 SOTA 顶会 / 顶刊论文写作 Skill**（支持 CVPR/ICCV/ECCV、NeurIPS、ICLR、ICML、ACL/EMNLP、IEEE TPAMI/Transactions）。旧版 v2.2 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v2.2-backup/`。

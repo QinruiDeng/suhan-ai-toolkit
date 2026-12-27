@@ -1,4 +1,4 @@
 interface:
-  display_name: "Universal SOTA Paper Writing v3.0"
-  short_description: "1-Master + 3-Exemplar top-venue paper writing with code analysis, research pain points, visual-math planning, and red-team audit"
-  default_prompt: "Use $suhan-paper-writing to analyze my codebase, scout or load 3 same-direction top-venue exemplar papers, run suhan-paper-research for real pain points and Related Work, plan Method equations/figures and Experiment visualization gaps, draft a top-venue paper with a concrete Conclusion closing-sentence limitation, and archive superseded outputs into project tmp/."
+  display_name: "Universal SOTA Paper Writing v3.1"
+  short_description: "1-Master + 3-Exemplar top-venue paper writing with vendored-aware code analysis, full-length venue budgets, traceable imitation reports, visual-math planning, pdflatex verification, and red-team audit"
+  default_prompt: "Use $suhan-paper-writing to analyze my codebase, scout or load 3 same-direction top-venue exemplar papers, run suhan-paper-research for real pain points and Related Work, plan Method equations/figures and Experiment visualization gaps, draft a full-length venue-calibrated top-venue paper with a paragraph-level exemplar_imitation_report.md and concrete Conclusion closing-sentence limitation, verify via validate_paper_structure.py and local pdflatex, and archive superseded outputs into project tmp/."

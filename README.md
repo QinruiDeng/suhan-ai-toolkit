@@ -15,7 +15,7 @@ suhan-ai-toolkit/
 │       ├── INTERFACES.md         # 跨 Skill 联动标准接口规范
 │       └── USER_GUIDE.md         # 使用手册
 └── skills/
-    ├── suhan-paper-writing/      # 通用 SOTA 顶会/顶刊论文写作技能 (v3.0：1 母模板 + 3 同向小模板 DNA 引擎)
+    ├── suhan-paper-writing/      # 通用 SOTA 顶会/顶刊论文写作技能 (v3.1：1 母模板 + 3 同向小模板 + 逐段仿写报告 + 全长预算)
     ├── suhan-paper-research/     # 普适科研文献深度调研、红队审查与全开源落地技能 (v1.0004)
     ├── suhan-ppt-skill/          # 科研论文汇报 PPTX 技能（用户自有模板优先 + 三套 UESTC 备选模板）
     └── suhan-cvpr-fig/           # CVPR/ICLR/NeurIPS 论文主图与模块图闭环绘制 + 原生可编辑 PPTX 重构技能
@@ -26,7 +26,7 @@ suhan-ai-toolkit/
 | 组件 | 类型 | 位置 | 核心能力 |
 |---|---|---|---|
 | **Suhan AI Team** | Plugin (`v2.5.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥同时并发调度单个或多个 GPT-6.3-Astra（默认 `high`），支持 `--fleet` 并发舰队、`--worktree` Git 强隔离与 `--merge` 安全合并、双边省 Token 加速引擎、项目 `tmp/` 归档与标准 Skill 接口 |
-| **Suhan Paper Writing** | Skill (`v3.0`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 通用 SOTA 顶会/顶刊论文写作技能（CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/IEEE）：代码仓静态剖析定方向（`repo_analyzer.py`）→ 自动抽取或导入 3 篇同向顶会小模板 DNA 零抄袭仿写（`exemplar_scout.py` + `master-macro-template.md`）→ 联动 `suhan-paper-research` 真实痛点与 Related Work → Method Top-Down 自主公式与图文规划（含 `suhan-cvpr-fig` Fact Sheet）→ Experiment 盘点与 9 类补图建议 → Conclusion 末句具体 Limitation 硬门控（`validate_paper_structure.py`）、双语同步与项目 `tmp/` 归档 |
+| **Suhan Paper Writing** | Skill (`v3.1`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 通用 SOTA 顶会/顶刊论文写作技能（CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE）：支持第三方框架降权与多数据集检测的代码仓剖析（`repo_analyzer.py`）→ 自动抽取或导入 3 篇同向顶会小模板 DNA 零抄袭仿写（`exemplar_scout.py` + `master-macro-template.md`）→ **必交逐段《三篇小模板仿写对应报告》(`exemplar_imitation_report.md`) 与会刊全长篇幅预算** → 联动 `suhan-paper-research` 真实痛点与 Related Work → Method Top-Down 自主公式与图文规划（含 `suhan-cvpr-fig` Fact Sheet）→ Experiment 盘点与 9 类补图建议 → Conclusion 末句具体 Limitation 硬门控（`validate_paper_structure.py --imitation-report`）、本机 `pdflatex` 实编渲染验收、双语同步与项目 `tmp/` 归档 |
 | **Suhan Paper Research** | Skill (`v1.0004`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研与双路并发红队审查（四源检索 `paper_scout.py` + 顶会/预印本硬隔离 + 源码逐仓一票否决筛查 + 本地复现日志离线定量诊断 + 硬件可行性与先证伪后重训闸门 + 零断链交付审计 `audit_workspace_deliverables.py` + 前代自动归档 `tmp/`，内置 VLN 21 篇预设库） |
 | **Suhan PPT Skill** | Skill (`v1.2`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 科研汇报 100% 原生可编辑 PPTX 技能：**用户自有模板优先**直接非破坏式修改（不设默认极简成电蓝），内置 UESTC 三套备选风格、论文溯源术语、纯黑 CVPR 三线表、指标备注、Google Scholar `Times New Roman` 参考文献、**联动 `suhan-cvpr-fig` 嵌入顶会级原生可编辑主图/模块图**、零依赖 OOXML 硬审计与前代迭代自动归档至项目 `tmp/` |
 | **Suhan CVPR Fig** | Skill (`v1.0`) | [skills/suhan-cvpr-fig](skills/suhan-cvpr-fig) | CVPR/ICLR/NeurIPS 顶会论文主图与模块图全链路闭环技能：Gemini 读论文/源码 + 在线检索 `fig.lingyansci.com` 同领域参考图定蓝图 → GPT Image 2.5 (`sunburst`/`flare`) 生图与多轮局部 `edit` 精修 → Gemini 7 维视觉质检 → GPT-6.3-Astra 重构 **100% 原生可编辑 `.pptx`**（含 OOXML 防伪审计、真实渲染终检与 `tmp/fig-iterations/` 归档） |
