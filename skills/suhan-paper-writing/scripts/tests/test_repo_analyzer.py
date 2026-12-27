@@ -93,7 +93,7 @@ def unrelated():
     def test_weighted_core_and_scorers(self):
         for path in ("train_sd3.py", "trainer.py", "scripts/run.py", "models/net.py", "core/run.py",
                      "config/base.py", "solver_ode.py", "agent.py", "policy_net.py"):
-            self.assertEqual(analyzer.path_weight(path), 3)
+            self.assertEqual(analyzer.path_weight(path), 1.5)
         for path in ("scripts/evaluation.py", "clip_scorer.py", "tests/run.py", "metric.py", "utils.py"):
             self.assertEqual(analyzer.path_weight(path), 0.5)
         for i in range(7):
@@ -230,16 +230,102 @@ def unrelated():
         self.assertEqual(data["inferred_domain"]["primary_area"], "General Deep Learning")
         self.assertEqual(len(analyzer.analyze(self.root)["architecture_graph"]["model_classes"]), 1)
 
+    def test_vendored_detection_depth_names_and_package_markers(self):
+        expected = ["LLaMA-Factory", "src/Open-R1-tools", "src/third_party", "VeNdOr"]
+        for folder in expected + ["one/two/transformers", "src/mytransformers"]:
+            self.put(folder + "/module.py", "")
+        for index, marker in enumerate(("setup.py", "setup.cfg", "pyproject.toml", ".git")):
+            folder = f"pkg{index}"
+            self.put(f"{folder}/{marker}", "")
+            self.put(f"{folder}/LICENSE.md", "")
+            expected.append(folder)
+        self.put("setup.py", "")
+        self.put("LICENSE", "")
+        self.put("src/setup.py", "")
+        self.put("assets/LICENSE", "")
+        self.put("nested/.git/config", "")
+        self.put("nested/license.txt", "")
+        expected.append("nested")
+        self.assertEqual(analyzer.detect_vendored_dirs(self.root), sorted(expected))
+        self.assertEqual(analyzer.path_weight("nested/train.py", expected), 0.15)
+        self.assertEqual(analyzer.path_weight("src/Open-R1-tools/core/run.py"), 0.15)
+        self.assertEqual(analyzer.path_weight("one/two/transformers/model.py"), 1)
+
+    def test_project_first_budget_and_task_priority(self):
+        for i in range(305):
+            self.put(f"LLaMA-Factory/examples/template{i}.yaml", "model: llama")
+        for i in range(12):
+            self.put(f"LLaMA-Factory/src/a{i}.py", "import llm, reasoning")
+        task = self.put("open-r1-multimodal/src/grpo_jsonl_citynav.py", "import llm")
+        owned = [self.put(p, "import drone, vln, uav, waypoint") for p in
+                 ("eval.py", "gsamllavanav/z.py", "navgym/agent.py")]
+        for limit, expected in ((2, 2), (3, 3), (4, 4), (9, 6), (400, 123)):
+            paths = list(analyzer.files(self.root, None, max_files=limit))
+            self.assertEqual(len(paths), expected)
+            self.assertEqual(paths[:3], owned[:limit])
+            if limit > 3:
+                self.assertEqual(paths[3], task)
+        sheet = analyzer.analyze(self.root, max_files=9)
+        self.assertEqual(sheet["inferred_domain"]["primary_area"], "Embodied AI / Robotics / VLN / VLA")
+        self.assertIn("eval.py", sheet["existing_experiments"]["eval_scripts"])
+
+    def test_navigation_phrases_and_framework_prefixes(self):
+        for keyword in ("UAV", "drone", "VLN", "CityNav", "waypoint", "NavGym", "aerial navigation",
+                        "vision-and-language navigation", "R2R", "AirSim", "Habitat", "ManiSkill", "sim2real"):
+            with self.subTest(keyword=keyword):
+                self.put("README.md", keyword)
+                domain = analyzer.analyze(self.root)["inferred_domain"]
+                self.assertEqual(domain["primary_area"], "Embodied AI / Robotics / VLN / VLA")
+        for prefix in ("thirdparty external extern submodules deps llamafactory open_r1 transformers diffusers "
+                       "mmcv mmdetection mmsegmentation verl megatron deepspeed detectron2 accelerate peft "
+                       "trl vllm sglang ultralytics").split():
+            self.assertEqual(analyzer.path_weight(f"src/{prefix.upper()}-fork/train.py"), 0.15)
+
+    def test_vendored_architecture_and_loss_noise_is_bounded(self):
+        code = "class Encoder(nn.Module):\n    def forward(self, x): return x\ndef model_loss(x): return x"
+        self.put("z/core.py", code)
+        for i in range(12):
+            self.put(f"external/pkg{i}.py", code)
+        sheet = analyzer.analyze(self.root)
+        graph = sheet["architecture_graph"]
+        for items, owned in ((graph["model_classes"], ["Encoder"]),
+                             (graph["pipeline_stages"], ["Encoder", "forward"]),
+                             (sheet["losses_and_math_candidates"], ["model_loss"])):
+            self.assertEqual([item["name"] for item in items[:len(owned)]], owned)
+            self.assertEqual([item["file"] for item in items[:len(owned)]], ["z/core.py"] * len(owned))
+            secondary = items[len(owned):]
+            self.assertEqual(len(secondary), 5)
+            self.assertTrue(all(item["file"].startswith("external/") for item in secondary))
+
+    def test_result_exclusions_and_dataset_stems(self):
+        for path in ("vendor/log.csv", "evaluation/mapping.json", "data_examples/results.jsonl",
+                     "data_jsonl/eval.json", "examples/output.csv", "src/deps/metrics.log"):
+            self.put(path, '{"accuracy": 1}')
+        for name in ("mapping", "example", "sample", "demo", "schema", "package", "tsconfig"):
+            self.put(f"results/{name}.json", '{"loss": 1}')
+        self.put("evaluation/scores.json", '{"loss": 1}')
+        for name in ("__init__ base utils common transforms registry builder sampler collate dataset datasets "
+                     "misc helpers factory loader dataloader wrapper config constants types ISAID paco_part").split():
+            self.put(f"src/datasets/{name}.py", "")
+        self.put("dataset/isaid.py", "")
+        self.put("dataset/lung.py", "")
+        self.put("vendor/datasets/noise.py", "import MNIST")
+        self.put("config.yaml", "dataset: /data/shz/run/rec.yaml\ndataset: rec.yml\ndataset_name: settings.json\n"
+                                "data_set: ISAiD\ndataset: relative/config.yaml\ndataset: MyData")
+        exp = analyzer.analyze(self.root)["existing_experiments"]
+        self.assertEqual(exp["result_files"], ["evaluation/scores.json"])
+        self.assertCountEqual(exp["datasets_detected"], ["isaid", "paco_part", "lung", "MyData"])
+
     def test_cli_contract_and_errors(self):
         cmd = [sys.executable, "-B", str(SCRIPTS / "repo_analyzer.py"), str(self.root)]
         subprocess.run(cmd, cwd=self.root, check=True)
         path = self.root / "repo_fact_sheet.json"
         subprocess.run(cmd, cwd=self.root, check=True)
         data = json.loads(path.read_text())
-        self.assertEqual(data["schema_version"], "3.0")
+        self.assertEqual(data["schema_version"], "3.1")
         self.assertEqual(set(data), {"schema_version", "repo_root", "project_name", "inferred_domain",
                                      "architecture_graph", "losses_and_math_candidates", "figure_candidates",
-                                     "existing_experiments", "viz_gap_signals"})
+                                     "existing_experiments", "viz_gap_signals", "vendored_dirs_detected"})
         self.assertFalse(data["existing_experiments"]["configs"])
         self.assertEqual(subprocess.run(cmd + ["--max-files", "0"], capture_output=True).returncode, 2)
 

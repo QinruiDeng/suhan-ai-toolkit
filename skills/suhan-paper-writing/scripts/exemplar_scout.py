@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from statistics import median
 import subprocess
 import sys
 import time
@@ -17,7 +18,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, brace_group, clean_heading,
-                                      prose, sections, strip_comments)
+                                      count_prose_words, prose, sections, strip_comments)
 
 
 API = {
@@ -197,7 +198,7 @@ def rank(rows, exclusions, venues, target, since):
 
 def fetch(source, params):
     request = urllib.request.Request(API[source] + "?" + urlencode(params),
-                                     headers={"User-Agent": "PaperWritingExemplarScout/3.0"})
+                                     headers={"User-Agent": "PaperWritingExemplarScout/3.1"})
     for attempt in range(3):
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
@@ -272,6 +273,7 @@ def empty_density():
 
 def empty_section():
     return {
+        "word_count": 0,
         "paragraph_count": 0,
         "rhetorical_moves": [],
         "transition_patterns": [],
@@ -325,6 +327,7 @@ def density(body):
     fig_tab_refs = len(FIG_TAB_REF.findall(clean_body))
     scale = (10.0 / sentences) if sentences else 0.0
     return {
+        "word_count": count_prose_words(body),
         "paragraph_count": paragraphs,
         "density_metrics": {
             "sentences_per_paragraph": round(sentences / paragraphs, 2) if paragraphs else 0.0,
@@ -353,9 +356,7 @@ def section_dna(text=None):
         body = next((b for title, b in blocks if re.fullmatch(pattern, title)), None)
         entry = empty_section()
         if body is not None:
-            stats = density(body)
-            entry["paragraph_count"] = stats["paragraph_count"]
-            entry["density_metrics"] = stats["density_metrics"]
+            entry.update(density(body))
         dna[key] = entry
     return dna
 
@@ -492,11 +493,12 @@ def validate_section_dna(value):
                     "display_equations_per_10_sentences", "figure_table_refs_per_10_sentences")
     for section in SCHEMA_SECTIONS:
         entry = value[section]
-        if not isinstance(entry, dict) or set(entry) != {"paragraph_count", "rhetorical_moves", "transition_patterns",
-                                                         "density_metrics", "special_devices"}:
+        if not isinstance(entry, dict) or set(entry) | {"word_count"} != set(empty_section()):
             raise ValueError(f"offline section_dna.{section} has invalid fields")
-        if not isinstance(entry["paragraph_count"], int) or isinstance(entry["paragraph_count"], bool) or entry["paragraph_count"] < 0:
-            raise ValueError(f"offline section_dna.{section}.paragraph_count must be a non-negative integer")
+        for field in ("paragraph_count", "word_count"):
+            count = entry.get(field, 0)
+            if type(count) is not int or count < 0:
+                raise ValueError(f"offline section_dna.{section}.{field} must be a non-negative integer")
         if not isinstance(entry["rhetorical_moves"], list) or any(item not in SCHEMA_MOVES for item in entry["rhetorical_moves"]):
             raise ValueError(f"offline section_dna.{section}.rhetorical_moves contains an invalid value")
         if not isinstance(entry["transition_patterns"], list) or len(set(entry["transition_patterns"])) != len(entry["transition_patterns"]):
@@ -514,6 +516,7 @@ def validate_section_dna(value):
                for name in metric_names):
             raise ValueError(f"offline section_dna.{section}.density_metrics contains an invalid value")
         result[section] = {
+            "word_count": entry.get("word_count", 0),
             "paragraph_count": entry["paragraph_count"],
             "rhetorical_moves": list(entry["rhetorical_moves"]),
             "transition_patterns": list(entry["transition_patterns"]),
@@ -606,6 +609,7 @@ def to_schema_exemplar(row, index):
     if year_int is None or url is None or source_type is None:
         print(f"warning: exemplar {ex_id} is missing year or url. Manual or retrieval completion is required.",
               file=sys.stderr)
+    dna = validate_section_dna(row["section_dna"]) if row.get("section_dna") else section_dna()
     return {
         "id": ex_id,
         "title": str(row.get("title") or f"Exemplar {index + 1}").strip(),
@@ -614,27 +618,25 @@ def to_schema_exemplar(row, index):
         "url": url,
         "source_type": source_type,
         "why_direction_matched": str(row.get("why_direction_matched") or "Pending full-text direction verification by agent.").strip(),
-        "section_dna": validate_section_dna(row["section_dna"]) if row.get("section_dna") else section_dna(),
+        "section_dna": dna,
+        "total_word_count": sum(section["word_count"] for section in dna.values()),
     }
 
 
 def synthesize_contract(exemplars):
-    section_keys = ("abstract", "introduction", "related_work", "method", "experiments", "conclusion")
     consensus = {}
-    for sk in section_keys:
+    for sk in SCHEMA_SECTIONS:
         if not exemplars:
             consensus[sk] = empty_section()
             continue
-        pcounts = sorted(int(e["section_dna"][sk]["paragraph_count"]) for e in exemplars)
-        mid = len(pcounts) // 2
-        med_p = pcounts[mid] if len(pcounts) % 2 else (pcounts[mid - 1] + pcounts[mid]) // 2
+        entries = [e["section_dna"][sk] for e in exemplars]
         dm = {}
         for mk in ("sentences_per_paragraph", "citation_groups_per_10_sentences",
                    "display_equations_per_10_sentences", "figure_table_refs_per_10_sentences"):
-            vals = sorted(float(e["section_dna"][sk]["density_metrics"][mk]) for e in exemplars)
-            dm[mk] = round(vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2.0, 2)
+            dm[mk] = round(median(float(entry["density_metrics"][mk]) for entry in entries), 2)
         consensus[sk] = {
-            "paragraph_count": med_p,
+            "paragraph_count": int(median(entry["paragraph_count"] for entry in entries)),
+            "word_count": int(median(entry.get("word_count", 0) for entry in entries)),
             "rhetorical_moves": [],
             "transition_patterns": [],
             "density_metrics": dm,
@@ -673,13 +675,13 @@ def main(argv=None):
             if "section_dna" not in row:
                 row["section_dna"] = section_dna()
         args.out.mkdir(parents=True, exist_ok=True)
-        cand_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=exclusions,
+        cand_report = dict(schema_version="3.1", selection_mode=mode, excluded_blind_targets=exclusions,
                            target_venue=args.target_venue, exemplars=candidates,
                            synthesized_style_contract=synthesize_contract(candidates[:args.count]))
         (args.out / "exemplar_candidates.json").write_text(
             json.dumps(cand_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         schema_exemplars = [to_schema_exemplar(r, i) for i, r in enumerate(candidates[:args.count])]
-        dna_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=exclusions,
+        dna_report = dict(schema_version="3.1", selection_mode=mode, excluded_blind_targets=exclusions,
                           target_venue=args.target_venue, exemplars=schema_exemplars,
                           synthesized_style_contract=synthesize_contract(schema_exemplars))
         (args.out / "exemplar_dna_skeleton.json").write_text(

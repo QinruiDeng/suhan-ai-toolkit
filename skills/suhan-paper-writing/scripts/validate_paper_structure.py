@@ -99,7 +99,16 @@ DISPLAY = re.compile(r'\\begin\s*\{(?:equation|align(?:at)?|gather|multline|disp
 CITATION = r'\\(?:[cC]ite[a-zA-Z]*|parencite|textcite|autocite|nocite)\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]+)\}'
 REFERENCE = r'\\(?:ref|eqref|autoref|pageref|[cC]ref|[vV]ref)\*?\s*\{([^}]+)\}'
 LIMIT_ERROR = 'Conclusion final sentence must explicitly state a concrete limitation'
-VENUES = ('auto', 'cvpr', 'iclr', 'neurips', 'icml', 'acl', 'ieee')
+VENUES = ('auto', 'cvpr', 'iccv', 'eccv', 'iclr', 'neurips', 'icml', 'acl', 'emnlp', 'ieee')
+
+
+def venue_word_budget(venue):
+    low, high = {
+        'iclr': (4800, 6800), 'neurips': (4800, 6800), 'eccv': (5200, 7500),
+        'acl': (4500, 6000), 'emnlp': (4500, 6000), 'ieee': (6000, 8500),
+    }.get(venue, (4500, 6200))
+    threshold = 3800 if venue in ('iclr', 'neurips', 'eccv') else 3600
+    return dict(min_warning=threshold, recommended_min=low, recommended_max=high)
 
 
 def clean_heading(title):
@@ -168,6 +177,28 @@ def prose(text):
     text = re.sub(REFERENCE, '1', text)
     text = re.sub(r'\\[a-zA-Z]+\*?|[{}~$*_\\]', ' ', text)
     return ' '.join(text.split())
+
+
+PROSE_WORD = re.compile(r"\b[A-Za-z]+(?:[-'][A-Za-z]+)*\b|[\u3400-\u4dbf\u4e00-\u9fff]")
+NON_PROSE_ENV = re.compile(
+    r'\\begin\s*\{((?:figure|table|tabularx?|equation|align(?:ed|at)?|gather|multline|eqnarray|'
+    r'displaymath|math|algorithm(?:ic)?|comment)\*?)\}.*?\\end\s*\{\1\}', re.S)
+
+
+def count_prose_words(text):
+    """Count visible prose, keeping the text inside inline formatting commands."""
+    text = strip_comments(text)
+    text = re.split(r'\\begin\s*\{document\}', text, maxsplit=1)[-1]
+    text = NON_PROSE_ENV.sub(' ', text)
+    text = BACK_MATTER.split(text, maxsplit=1)[0]
+    text = re.split(r'^#{1,6}\s+(?:references|bibliography|appendix|参考文献|附录)\s*$',
+                    text, maxsplit=1, flags=re.I | re.M)[0]
+    text = re.sub(r'^[ \t]*(?:#{1,6}[ \t]+.*|\|.*\|[ \t]*)$', ' ', text, flags=re.M)
+    text = re.sub(r'\\\$|\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$|\$[^$]*\$', ' ', text, flags=re.S)
+    # A bold run-in heading at the start of a paragraph is not part of its prose.
+    text = re.sub(r'^[ \t]*\\textbf\{[^{}\n]*[.?!。？！]\}', ' ', text, flags=re.M)
+    text = remove_arguments(text, r'title|author|date|affiliation|input|include|includegraphics|vspace|hspace')
+    return len(PROSE_WORD.findall(prose(text)))
 
 
 def sentences(text):
@@ -339,16 +370,90 @@ def audit_method(method, warnings):
         warnings.append('Method has no figure reference')
 
 
+def markdown_rows(text):
+    """Yield header and data cells for pipe tables with a Markdown delimiter row."""
+    previous, header = [], []
+    for line in text.splitlines():
+        if '|' not in line:
+            previous, header = [], []
+            continue
+        cells = [cell.strip() for cell in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
+        if len(cells) >= 2 and all(re.fullmatch(r':?-+:?', cell) for cell in cells):
+            header = previous if len(previous) == len(cells) else []
+        elif header and len(cells) == len(header):
+            yield header, cells
+        previous = cells
+
+
+def audit_imitation_report(path, errors, warnings):
+    try:
+        report = Path(path).read_text(encoding='utf-8-sig').strip()
+    except (OSError, UnicodeError) as exc:
+        errors.append(f'Cannot read imitation report {path}: {exc}')
+        return
+    if not report:
+        errors.append('Imitation report is empty')
+        return
+    for tag in ('E1', 'E2', 'E3'):
+        if not re.search(rf'(?<![a-z0-9]){tag}(?![a-z0-9])', report, re.I):
+            errors.append(f'Imitation report missing exemplar {tag}')
+    titles = re.findall(r'^[ \t]*#{1,6}[ \t]+(.+)$', report, re.M)
+    labels = list(titles)
+    mapping = missing_words = False
+    for header, cells in markdown_rows(report):
+        labels.append(cells[0])
+        for column, cell in zip(header, cells):
+            if (re.search(r'(?<![a-z0-9])P[_ -]?\d+(?![a-z0-9])|第\s*\d+\s*段', cell, re.I)
+                    or (re.search(r'段号|段落|paragraph', column, re.I) and cell.isdigit())):
+                mapping = True
+            if (re.search(r'词数|英文词|字数|words?\b|word_count', column, re.I)
+                    and re.search(r'未提供|未载', cell)
+                    and not re.search(r'初稿|本文|本稿|\bdraft\b', column + ' ' + cells[0], re.I)):
+                missing_words = True
+    for name, pattern in SECTIONS.items():
+        if name == 'abstract':
+            pattern += '|题摘'
+        if not any(re.search(rf'(?<![a-z])(?:{pattern})(?![a-z])', label, re.I) for label in labels):
+            errors.append(f'Imitation report missing section: {name}')
+    if not mapping:
+        errors.append('Imitation report missing Markdown paragraph mapping table with paragraph IDs')
+    if not any(re.search(r'篇幅|体量|词数|密度|全篇对标|length|word count|density', t, re.I) for t in titles):
+        errors.append('Imitation report missing length/density comparison section')
+    if not any(re.search(r'原创|零抄袭|独立性|originality|plagiarism', t, re.I) for t in titles):
+        errors.append('Imitation report missing originality/zero-plagiarism review section')
+    if missing_words:
+        warnings.append('Imitation report: exemplar word counts unavailable (未提供/未载)')
+
+
 def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
-             venue: str = 'auto', blueprint: Path | None = None) -> tuple[list[str], list[str]]:
+             venue: str = 'auto', blueprint: Path | None = None,
+             imitation_report: Path | None = None) -> tuple[list[str], list[str]]:
+    errors, warnings, _ = _validate(path, scope, bib, venue, blueprint, imitation_report)
+    return errors, warnings
+
+
+def _validate(path, scope, bib, venue, blueprint, imitation_report):
     raw = path.read_text(encoding='utf-8')
     tex = path.suffix.lower() == '.tex'
     text = strip_comments(raw) if tex else raw
     errors, warnings = [], []
-    if scope == 'paper':
-        blocks = list(sections(text))
-        for name, pattern in SECTIONS.items():
-            bodies = [body for title, body in blocks if re.fullmatch(pattern, title, re.I)]
+    if venue == 'auto' and re.search(r'\\documentclass(?:\[[^\]]*\])?\{IEEEtran\}', text, re.I):
+        venue = 'ieee'
+    budget = venue_word_budget(venue)
+    total = count_prose_words(text)
+    counts = {}
+    if imitation_report is not None:
+        audit_imitation_report(imitation_report, errors, warnings)
+    if scope == 'paper' and total < budget['min_warning']:
+        warnings.append(f'{venue.upper()}: short paper ({total} words < {budget["min_warning"]}). '
+                        f'Recommended full-length range: {budget["recommended_min"]}-{budget["recommended_max"]} words.')
+    blocks = list(sections(text))
+    for name, pattern in SECTIONS.items():
+        bodies = [body for title, body in blocks if re.fullmatch(pattern, title, re.I)]
+        key = {'related work': 'related_work', 'methodology': 'method'}.get(name, name)
+        if bodies or scope == 'paper':
+            counts[key] = sum(count_prose_words(body) for body in bodies)
+        if scope == 'paper':
             if not bodies:
                 errors.append(f'missing required section: {name}')
             elif name == 'introduction':
@@ -359,6 +464,9 @@ def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
                 audit_experiments(bodies[0], warnings)
             elif name == 'conclusion' and not concrete_limitation(final_sentence(bodies[-1])):
                 errors.append(LIMIT_ERROR)
+    for title, body in blocks:
+        if title in ('limitations', '局限性'):
+            counts[title] = count_prose_words(body)
     for m in PLACEHOLDER.finditer(text):
         errors.append(f'line {line_no(text, m.start())}: unfinished placeholder {m.group()!r}')
     audit_style(text, warnings)
@@ -395,8 +503,15 @@ def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
             floats.update(defined_labels(match[2]))
         for key in sorted(floats - refs):
             warnings.append(f'unreferenced figure/table label: {key}')
-    if venue == 'auto' and re.search(r'\\documentclass(?:\[[^\]]*\])?\{IEEEtran\}', text, re.I):
-        venue = 'ieee'
+    if venue in ('acl', 'emnlp'):
+        visible = re.sub(r'\\begin\s*\{comment\}.*?\\end\s*\{comment\}',
+                         lambda m: ' ' * len(m[0]), text, flags=re.S)
+        for table in re.finditer(r'\\begin\s*\{(table\*?)\}(.*?)\\end\s*\{\1\}', visible, re.S):
+            caption = re.search(r'\\caption\b', table[2])
+            tabular = re.search(r'\\begin\s*\{tabular', table[2])
+            if caption and tabular and caption.start() < tabular.start():
+                warnings.append(f'ACL/EMNLP: table caption above tabular at line {line_no(text, table.start())}. '
+                                'Place the caption below the table.')
     if venue == 'ieee' and re.search(r'\\begin\{align\*?\}', text):
         warnings.append('IEEE: check align numbering and spacing against the selected template')
     for command in ('newpage', 'clearpage', 'cleardoublepage', 'pagebreak', 'onecolumn', 'twocolumn', 'FloatBarrier'):
@@ -419,7 +534,8 @@ def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
             errors.append(f'missing blueprint figure/table label: {key}')
         for key in sorted(core - cited):
             errors.append(f'missing blueprint core citation: {key}')
-    return errors, warnings
+    return errors, warnings, dict(word_count=total, section_word_counts=counts, venue_word_budget=budget,
+                                  imitation_report_checked=imitation_report is not None)
 
 
 def main() -> int:
@@ -429,25 +545,27 @@ def main() -> int:
     ap.add_argument('--bib', type=Path)
     ap.add_argument('--venue', choices=VENUES, default='auto')
     ap.add_argument('--blueprint', type=Path)
+    ap.add_argument('--imitation-report', type=Path)
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args()
     for p in (args.draft, args.bib, args.blueprint):
         if p is not None and not p.is_file():
             ap.error(f'file not found: {p}')
     try:
-        errors, warnings = validate(args.draft, args.scope, args.bib, args.venue, args.blueprint)
+        errors, warnings, stats = _validate(args.draft, args.scope, args.bib, args.venue,
+                                            args.blueprint, args.imitation_report)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
     if args.json:
-        print(json.dumps(dict(schema_version='3.0', draft=str(args.draft), scope=args.scope, venue=args.venue,
+        print(json.dumps(dict(schema_version='3.1', draft=str(args.draft), scope=args.scope, venue=args.venue,
                               errors=errors, warnings=warnings, error_count=len(errors),
-                              warning_count=len(warnings)), ensure_ascii=False))
+                              warning_count=len(warnings), **stats), ensure_ascii=False))
     else:
         print(f'Read-only paper structure report: {args.draft}')
         for level, items in (('error', errors), ('warning', warnings)):
             for item in items:
                 print(f'{level}: {item}')
-        print(f'Summary: {len(errors)} error(s), {len(warnings)} warning(s)')
+        print(f'Summary: {len(errors)} error(s), {len(warnings)} warning(s). Word count: {stats["word_count"]}')
         print('Source checks only. Scientific validity and rendered layout need separate inspection.')
     return int(bool(errors))
 
