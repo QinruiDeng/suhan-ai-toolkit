@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "suhan-paper-writing v3.0 · 三篇同向论文的结构与风格记录",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "selection_mode", "excluded_blind_targets", "target_venue",
+    "exemplars", "synthesized_style_contract"
+  ],
+  "properties": {
+    "schema_version": { "const": "3.0" },
+    "selection_mode": { "enum": ["auto_scouted", "user_provided", "hybrid"] },
+    "excluded_blind_targets": {
+      "description": "盲测排除标识，合并版本与别名后去重。无盲测时为空数组。",
+      "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/text" }
+    },
+    "target_venue": { "$ref": "#/$defs/text" },
+    "exemplars": {
+      "type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true,
+      "description": "另按协议检查 id 和论文身份唯一，排除同一工作的不同版本。",
+      "items": { "$ref": "#/$defs/exemplar" }
+    },
+    "synthesized_style_contract": {
+      "type": "object", "additionalProperties": false,
+      "required": ["section_consensus", "anti_plagiarism_guardrails"],
+      "properties": {
+        "section_consensus": {
+          "description": "逐节取三篇段数及密度的中位数，功能与手法须至少两篇支持。无共识的列表留空。",
+          "$ref": "#/$defs/sections"
+        },
+        "anti_plagiarism_guardrails": {
+          "type": "object", "additionalProperties": false,
+          "required": ["abstract_patterns_only", "independent_terminology", "independent_evidence", "overlap_review_required"],
+          "properties": {
+            "abstract_patterns_only": { "const": true },
+            "independent_terminology": { "const": true },
+            "independent_evidence": { "const": true },
+            "overlap_review_required": { "const": true }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "count": { "type": "integer", "minimum": 0 },
+    "exemplar": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "venue", "year", "url", "source_type", "why_direction_matched", "section_dna"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^\\S+$" },
+        "title": { "$ref": "#/$defs/text" },
+        "venue": { "$ref": "#/$defs/text" },
+        "year": { "type": "integer", "minimum": 1900, "maximum": 9999 },
+        "url": {
+          "description": "可追溯的论文页、源文件链接或本地文件 URI。",
+          "type": "string", "format": "uri", "pattern": "^(https?://[^/\\s]|file:///[^/\\s])\\S*$"
+        },
+        "source_type": { "enum": ["pdf", "arxiv", "tex"] },
+        "why_direction_matched": {
+          "description": "用自己的话说明任务、机制或评估的匹配依据。",
+          "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"
+        },
+        "section_dna": { "$ref": "#/$defs/sections" }
+      }
+    },
+    "sections": {
+      "type": "object", "additionalProperties": false,
+      "required": ["abstract", "introduction", "related_work", "method", "experiments", "conclusion"],
+      "properties": {
+        "abstract": { "$ref": "#/$defs/section" },
+        "introduction": { "$ref": "#/$defs/section" },
+        "related_work": { "$ref": "#/$defs/section" },
+        "method": { "$ref": "#/$defs/section" },
+        "experiments": { "$ref": "#/$defs/section" },
+        "conclusion": { "$ref": "#/$defs/section" }
+      }
+    },
+    "section": {
+      "type": "object", "additionalProperties": false,
+      "required": ["paragraph_count", "rhetorical_moves", "transition_patterns", "density_metrics", "special_devices"],
+      "properties": {
+        "paragraph_count": { "$ref": "#/$defs/count" },
+        "rhetorical_moves": {
+          "description": "按出现顺序记录功能，允许重复。",
+          "type": "array", "items": { "$ref": "#/$defs/move" }
+        },
+        "transition_patterns": {
+          "description": "只接受封闭语法。每个功能节点后恰有一个 [SLOT]，节点之间用 ASCII 箭头分隔，禁止自然语言。",
+          "type": "array", "uniqueItems": true,
+          "items": { "$ref": "#/$defs/transition" }
+        },
+        "density_metrics": { "$ref": "#/$defs/density" },
+        "special_devices": {
+          "type": "array", "uniqueItems": true,
+          "items": {
+            "enum": ["question", "contrast_pair", "running_example", "contribution_list", "overview_figure", "algorithm", "definition", "theorem", "proof", "inline_result", "failure_case", "summary_table", "cross_reference"]
+          }
+        }
+      }
+    },
+    "move": {
+      "enum": ["context", "task", "prior_work", "comparison", "gap", "hypothesis", "motivation", "overview", "mechanism", "contribution", "formulation", "assumption", "derivation", "proof", "training", "inference", "protocol", "baseline", "metric", "result", "analysis", "ablation", "cost", "failure", "implication", "limitation", "outlook", "summary"]
+    },
+    "transition": {
+      "type": "string",
+      "pattern": "^(?:CONTEXT|CLAIM|GAP|CAUSE|CONTRAST|QUESTION|ACTION|EVIDENCE|RESULT|SCOPE|LIMIT)\\[SLOT\\](?: -> (?:CONTEXT|CLAIM|GAP|CAUSE|CONTRAST|QUESTION|ACTION|EVIDENCE|RESULT|SCOPE|LIMIT)\\[SLOT\\]){1,3}$",
+      "not": { "pattern": "[\\r\\n\\u2028\\u2029]" },
+      "examples": ["GAP[SLOT] -> ACTION[SLOT]", "CLAIM[SLOT] -> EVIDENCE[SLOT] -> LIMIT[SLOT]"]
+    },
+    "density": {
+      "type": "object", "additionalProperties": false,
+      "description": "按节统计。每段句数、每十句引用组数、独立公式数与图表指称数。无正文时全部为零。",
+      "required": ["sentences_per_paragraph", "citation_groups_per_10_sentences", "display_equations_per_10_sentences", "figure_table_refs_per_10_sentences"],
+      "properties": {
+        "sentences_per_paragraph": { "type": "number", "minimum": 0 },
+        "citation_groups_per_10_sentences": { "type": "number", "minimum": 0 },
+        "display_equations_per_10_sentences": { "type": "number", "minimum": 0 },
+        "figure_table_refs_per_10_sentences": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}
