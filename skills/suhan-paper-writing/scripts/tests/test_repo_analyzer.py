@@ -73,7 +73,93 @@ def unrelated():
                 self.assertTrue(d["primary_area"].startswith(area), d)
                 self.assertEqual(d["evidence_files"], ["README.md"])
                 self.assertTrue(d["keywords"])
-                self.assertTrue(0 < d["confidence"] <= 1)
+                self.assertIn(d["confidence"], {"high", "medium", "low"})
+
+    def test_weighted_core_and_scorers(self):
+        for path in ("train_sd3.py", "trainer.py", "scripts/run.py", "models/net.py", "core/run.py",
+                     "config/base.py", "solver_ode.py", "agent.py", "policy_net.py"):
+            self.assertEqual(analyzer.path_weight(path), 3)
+        for path in ("scripts/evaluation.py", "clip_scorer.py", "tests/run.py", "metric.py", "utils.py"):
+            self.assertEqual(analyzer.path_weight(path), 0.5)
+        for i in range(7):
+            self.put(f"clip_scorer_{i}.py", "import vlm, multimodal, clip")
+        self.put("scripts/train_sd3.py", "import rectified_flow, grpo")
+        domain = analyzer.analyze(self.root)["inferred_domain"]
+        self.assertEqual(domain["primary_area"], "Generative / Diffusion / Flow")
+        self.assertIn("RL / Control", domain["subtopics"])
+        self.assertIn("sd3", domain["keywords"])
+        self.assertIn("rectified flow", domain["keywords"])
+
+    def test_configs_dataset_directories_and_excluded_results(self):
+        configs = ["config/base.py", "config/nft.py", "src/configs/net.py", "conf/a.py",
+                   "run_config.py", "params.ini", "params.cfg", "configs/metrics.json"]
+        for name in configs:
+            self.put(name, "")
+        for folder in ("dataset", "datasets", "data", "test_cases", "tests", "assets", "examples"):
+            self.put(f"src/{folder}/test_metadata.jsonl", "")
+            self.put(f"src/{folder}/scores.csv", "")
+        for folder in ("dataset/geneval", "dataset/ocr", "datasets/pickscore", "datasets/drawbench",
+                       "dataset/.hidden", "dataset/__pycache__", "dataset/ocr/nested"):
+            (self.root / folder).mkdir(parents=True, exist_ok=True)
+        self.put("dataset/geneval/train_metadata.jsonl", "")
+        self.put("results/eval.jsonl", "")
+        exp = analyzer.analyze(self.root)["existing_experiments"]
+        self.assertCountEqual(exp["configs"], configs)
+        self.assertEqual(exp["result_files"], ["results/eval.jsonl"])
+        self.assertEqual(exp["datasets_detected"], ["drawbench", "geneval", "ocr", "pickscore"])
+
+    def test_inline_training_math_grouped_by_scope(self):
+        names = ("policy_loss", "positive_x0_loss", "negative_x0_loss", "kl_div_loss", "advantages",
+                 "positive_prediction", "implicit_negative_prediction", "objective", "reward", "ema",
+                 "gate", "attn", "score", "velocity")
+        source = "def main(x):\n" + "".join(f"    {name} = x * x\n" for name in names)
+        source += """    policy_loss += x
+    def inner():
+        kl: float = x.mean()
+    def get_image_transform():
+        return cross_entropy(x)
+"""
+        self.put("scripts/train_dit.py", source)
+        found = analyzer.analyze(self.root)["losses_and_math_candidates"]
+        self.assertEqual([c["name"] for c in found], ["main", "inner"])
+        self.assertEqual(found[0]["recommended_presentation"], "numbered_equation")
+        self.assertEqual(found[0]["kind"], "loss")
+        self.assertCountEqual(found[0]["rationale"].split(": ")[1].split(", "), names)
+        self.assertIn("kl", found[1]["rationale"])
+
+    def test_helpers_never_numbered(self):
+        helpers = ("__init__", "get_image_transform", "resize", "normalize", "preprocess", "collate",
+                   "load_weights", "save", "plot_scores", "log_metrics")
+        self.put("train.py", "".join(f"def {name}(x):\n    loss = F.cross_entropy(x)\n" for name in helpers))
+        for c in analyzer.analyze(self.root)["losses_and_math_candidates"]:
+            self.assertEqual(c["recommended_presentation"], "prose_only")
+
+    def test_visualization_contract_and_evidence(self):
+        sources = {"pareto_efficiency": "results/pareto.csv", "ablation_breakdown": "config/ablation.yaml",
+                   "feature_or_attention_viz": "scripts/attention_maps.py", "failure_case_analysis": "failures.py",
+                   "sensitivity_curve": "run_sweep.sh", "scaling_or_convergence": "logs/convergence.jsonl",
+                   "qualitative_comparison": "qualitative.py"}
+        self.put("README.md", "Plan: ablation, scaling and qualitative comparisons.")
+        self.put("dataset/pareto.csv", "latency,accuracy")
+        self.put("pipeline.py", "def decode(x): return x / config.scaling_factor")
+        missing = analyzer.analyze(self.root)["viz_gap_signals"]
+        self.assertCountEqual([g["category"] for g in missing], sources.keys())
+        for g in missing:
+            self.assertEqual(g["status"], "missing_recommended")
+            self.assertTrue(g["rationale"] and g["required_data"])
+        for name in sources.values():
+            self.put(name, "def failure_case_analysis(): pass" if name == "failures.py" else "")
+        for g in analyzer.analyze(self.root)["viz_gap_signals"]:
+            self.assertEqual(g["status"], "present_in_repo", g)
+            self.assertIn(sources[g["category"]], g["rationale"])
+            self.assertTrue(g["required_data"])
+
+    def test_visualization_from_result_columns(self):
+        self.put("results.csv", "model,accuracy,latency\nA,0.92,4.1\nB,0.89,3.9\n")
+        self.put("metrics.jsonl", '{"epoch": 1, "loss": 0.25}\n')
+        gaps = analyzer.analyze(self.root)["viz_gap_signals"]
+        self.assertEqual({g["category"] for g in gaps if g["status"] == "present_in_repo"},
+                         {"pareto_efficiency", "scaling_or_convergence"})
 
     def test_model_name_evidence_without_fixture_strings(self):
         self.put("model.py", "class NeRFRenderer(nn.Module): pass\nfixture = 'VLN VLA robot'\n")
@@ -84,7 +170,14 @@ def unrelated():
     def test_non_math_helpers(self):
         self.put("utils.py", "import unicodedata\n"
                             "def normalized(title): return unicodedata.normalize('NFKC', title).lower()\n"
-                            "def aggregate_workflow(names): return list(map(normalized, names))\n")
+                            "def aggregate_workflow(names): return list(map(normalized, names))\n"
+                            "def main():\n"
+                            "    scores = defaultdict(list)\n"
+                            "    scores_filepath = os.path.join(folder, filename)\n"
+                            "    scorer = ImageScorer()\n"
+                            "    reward_tensor = torch.as_tensor(values).float()\n"
+                            "    all_scores, _ = scoring_fn(images, prompts)\n"
+                            "    rewards_future = executor.submit(reward_fn)\n")
         self.assertFalse(analyzer.analyze(self.root)["losses_and_math_candidates"])
 
     def test_inventory_and_bounded_result_reads(self):
