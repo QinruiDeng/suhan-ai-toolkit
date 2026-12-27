@@ -1,3 +1,22 @@
+# v3.0 — 2026-12-28
+
+彻底重构 `suhan-paper-writing`：由单一 IEEE 视觉检测/分割项目规范升级为**全领域通用的 SOTA 顶会 / 顶刊论文写作 Skill**（支持 CVPR/ICCV/ECCV、NeurIPS、ICLR、ICML、ACL/EMNLP、IEEE TPAMI/Transactions）。旧版 v2.2 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v2.2-backup/`。
+
+- **核心范式升级（1 母模板 + 3 同向顶会小模板 DNA 引擎）**：
+  - 新增 `templates/master-macro-template.md`（六大板块推进骨架、证据绑定与硬退出门控）与 `templates/micro-exemplar-schema.json`（Draft 2020-12 强校验 Schema，封闭 `[SLOT]` 语法杜绝原文抄袭）。
+  - 新增 `references/exemplar-imitation-protocol.md`（代码定方向 → 自动抽取或用户导入 3 篇同向标杆含盲测 `--exclude` 防泄漏 → 逆向提炼 `exemplar_dna.json` → 融合生成 `writing_blueprint.json` → 逐板块零抄袭四项自检）与 `references/venue-profiles.md`（六大会刊体系校准表）。
+- **四大板块深度手册重构 (`references/section-playbooks/`)**：
+  - `intro-related-work.md`：显式联动 `suhan-paper-research` 调研真实领域痛点与可核验文献，再锚定用户源码架构与贡献。
+  - `method-visual-math.md`：内置 5 级自主公式/图/伪代码决策矩阵、四元图文联动矩阵（代码 ↔ 公式 ↔ 图锚点 ↔ 正文）与 `suhan-cvpr-fig` Phase 0 Fact Sheet 无缝交接。
+  - `experiments-viz-planner.md`：严格区分三类证据状态（零编造数字），内置 9 类顶会高价值实验可视化图表推荐引擎与《可补充实验与可视化图表建议单》模板。
+  - `abstract-conclusion.md`：确立题摘四步压缩链与 **Conclusion 最后一个完整句子必须写明具体可验证 Limitation** 的硬性规范。
+- **全流程质量与零依赖自动化工具集 (`scripts/`)**：
+  - 新增 `scripts/repo_analyzer.py`（AST 静态剖析模型架构、数学/Loss 候选、实验资产与可视化缺口，输出 `repo_fact_sheet.json`）。
+  - 新增 `scripts/exemplar_scout.py`（四源检索 + 用户 PDF/TeX/arXiv 导入 + 盲测 `--exclude` 别名硬过滤，输出严格符合 Schema 的 `exemplar_dna_skeleton.json`）。
+  - 重构 `scripts/validate_paper_structure.py`（多顶会六板块检查、Method 公式与图引用覆盖审计、**Conclusion 末句 Limitation 硬错误门控**、蓝图核对、去 AI 腔告警与 `--json` 输出），配套 26+ 项纯标准库 `unittest` 单元测试。
+  - 升级 `references/anti-defensive-writing.md`（保留 `anti-defensive-source/` 上游原文与 MIT 许可）、`references/research-and-citation-audit.md`、`references/quality-rubric-and-redteam.md`（7 维 100 分制 Rubric + 2026 顶会原文盲测协议）与 `references/release-and-archive.md`。
+- **剥离旧单项目私有内容**：移除绑定 YOLO-DSF 番茄检测的 `project-profile.md` 等 8 份旧版视觉专属文档（已归档于 `tmp/`）。
+
 # v2.2 — 2026-12-17
 
 - 按用户要求统一更新迭代的旧版归档位置：每次论文更新并验证交付后，将确认废弃、老旧及前代版本的旧PDF、中文稿、源码ZIP、重复解压目录与构建缓存统一移入**该项目目录下的 `tmp/` 文件夹**（例如 `<project>/tmp/suhan-paper-writing/YYYYMMDD-before-vX.Y/`，保留相对路径与哈希记录），不再移入操作系统废纸篓或项目外目录，禁止直接永久删除。

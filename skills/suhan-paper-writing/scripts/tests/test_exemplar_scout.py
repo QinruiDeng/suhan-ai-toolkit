@@ -65,8 +65,10 @@ class ScoutTests(unittest.TestCase):
                                       "--count", "1", "--venues", "CVPR,ICLR")
         self.assertEqual([r["title"] for r in pool["exemplars"]], ["Best", "Formal", "Preprint"])
         self.assertEqual(len(chosen["exemplars"]), 1)
+        self.assertEqual(chosen["selection_mode"], "auto_scouted")
         self.assertEqual(chosen["target_venue"], "CVPR")
-        self.assertIsNone(chosen["exemplars"][0]["section_dna"]["method"]["density_metrics"])
+        self.assertEqual(chosen["exemplars"][0]["section_dna"]["method"]["paragraph_count"], 0)
+        self.assertTrue(chosen["synthesized_style_contract"]["anti_plagiarism_guardrails"]["abstract_patterns_only"])
 
     def test_local_tex_densities_and_exclusion(self):
         path = self.put("template.tex", r"""\title{Example \textbf{Article}}
@@ -74,19 +76,22 @@ class ScoutTests(unittest.TestCase):
 \section{Approach}
 One paragraph \citep[see]{a,b}.
 
-Another paragraph. % \cite{notReal}
+Another paragraph with Fig.~1. % \cite{notReal}
 \begin{align}x=1\end{align}
 \begin{figure*}\end{figure*}
 \begin{table}\end{table}
 \section{Conclusion}Limited data.""")
-        dna = self.run_scout("--user-exemplars", path)[1]["exemplars"][0]["section_dna"]
-        self.assertEqual(set(dna) - {"density_metrics"}, {"abstract", "introduction", "related_work",
-                                                        "method", "experiments", "conclusion"})
+        report = self.run_scout("--user-exemplars", path)[1]
+        self.assertEqual(report["selection_mode"], "user_provided")
+        dna = report["exemplars"][0]["section_dna"]
+        self.assertEqual(set(dna), {"abstract", "introduction", "related_work",
+                                    "method", "experiments", "conclusion"})
+        self.assertEqual(dna["method"]["paragraph_count"], 2)
         metrics = dna["method"]["density_metrics"]
-        self.assertEqual([metrics[k] for k in ("paragraphs", "equations", "figures", "tables", "citations")],
-                         [2, 1, 1, 1, 2])
-        self.assertGreater(metrics["per_1000_words"]["citations"], 0)
-        self.assertEqual(dna["density_metrics"]["citations"], 2)
+        self.assertGreater(metrics["sentences_per_paragraph"], 0)
+        self.assertGreater(metrics["citation_groups_per_10_sentences"], 0)
+        self.assertGreater(metrics["display_equations_per_10_sentences"], 0)
+        self.assertGreater(metrics["figure_table_refs_per_10_sentences"], 0)
         self.assertFalse(self.run_scout("--user-exemplars", path, "--exclude", "example article")[0]["exemplars"])
 
     def test_markdown_plaintext_and_user_ids(self):
@@ -99,9 +104,10 @@ Another paragraph. % \cite{notReal}
         papers = {r["title"]: r for r in report["exemplars"]}
         self.assertIn("arXiv:2401.11111", papers)
         stats = papers["Paper"]["section_dna"]["method"]["density_metrics"]
-        for k in ("equations", "tables", "figures", "citations"):
-            self.assertEqual(stats[k], 1)
-        self.assertEqual(papers["Different paper"]["section_dna"]["experiments"]["density_metrics"]["paragraphs"], 2)
+        self.assertGreater(stats["display_equations_per_10_sentences"], 0)
+        self.assertGreater(stats["figure_table_refs_per_10_sentences"], 0)
+        self.assertGreater(stats["citation_groups_per_10_sentences"], 0)
+        self.assertEqual(papers["Different paper"]["section_dna"]["experiments"]["paragraph_count"], 2)
 
     def test_local_identifier_and_repeated_stems(self):
         md = self.put("example.md", "# Visible title\nDOI: 10.5555/Paper\n## Introduction\nText")
@@ -114,9 +120,9 @@ Another paragraph. % \cite{notReal}
     def test_pdf_fallback_and_success(self):
         path = self.put("test.pdf", "%PDF-1.6")
         with patch("shutil.which", return_value=None):
-            row = self.run_scout("--user-exemplars", path)[1]["exemplars"][0]
-            self.assertTrue(row["needs_agent_pdf_read"])
-            self.assertIsNone(row["section_dna"]["density_metrics"])
+            cand = self.run_scout("--user-exemplars", path)[0]["exemplars"][0]
+            self.assertTrue(cand["needs_agent_pdf_read"])
+            self.assertEqual(cand["section_dna"]["introduction"]["paragraph_count"], 0)
         with patch("shutil.which", return_value="/bin/pdftotext"), patch("subprocess.run") as run:
             run.return_value.stdout = b"\xff\xff"
             self.assertTrue(scout.user_exemplar(path)["needs_agent_pdf_read"])
@@ -126,7 +132,7 @@ Another paragraph. % \cite{notReal}
             run.return_value.stdout = b"Example title\nIntroduction\nA paragraph of real text."
             row = scout.user_exemplar(path)
             self.assertFalse(row["needs_agent_pdf_read"])
-            self.assertTrue(row["section_dna"]["introduction"]["density_metrics"]["words"])
+            self.assertEqual(row["section_dna"]["introduction"]["paragraph_count"], 1)
 
     def test_four_source_parsing_from_fact_sheet(self):
         self.urlopen.side_effect = [

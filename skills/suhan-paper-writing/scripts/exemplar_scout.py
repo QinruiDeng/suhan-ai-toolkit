@@ -191,18 +191,61 @@ def search(source, query, since, size):
                        venue=(item.get("container-title") or [""])[0], doi=item.get("DOI"), url=item.get("URL"))
 
 
+ABBREV = re.compile(r'\b(?:e\.g|i\.e|et al|cf|vs|fig|figs|eq|eqs|tab|sec|ref|dr|mr|ms|prof)\.', re.I)
+FIG_TAB_REF = re.compile(
+    r'\\(?:ref|cref|Cref|autoref)\*?\{[^}]*(?:fig|tab)[^}]*\}|\b(?:Fig(?:ure)?s?|Tab(?:le)?s?)\.?\s*\d+',
+    re.I,
+)
+
+
+def empty_density():
+    return {
+        "sentences_per_paragraph": 0.0,
+        "citation_groups_per_10_sentences": 0.0,
+        "display_equations_per_10_sentences": 0.0,
+        "figure_table_refs_per_10_sentences": 0.0,
+    }
+
+
+def empty_section():
+    return {
+        "paragraph_count": 0,
+        "rhetorical_moves": [],
+        "transition_patterns": [],
+        "density_metrics": empty_density(),
+        "special_devices": [],
+    }
+
+
+def count_sentences(text):
+    cleaned = ABBREV.sub("ABBR", prose(text))
+    cleaned = re.sub(r'(?<=\d)\.(?=\d)', 'DEC', cleaned)
+    parts = [s.strip() for s in re.split(r'[.!?。！？]+(?:\s+|$)', cleaned) if re.search(r'[A-Za-z0-9\u4e00-\u9fff]', s)]
+    return len(parts)
+
+
 def density(body):
-    words = len(re.findall(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*|[\u4e00-\u9fff]", prose(body)))
-    counts = dict(
-        paragraphs=sum(bool(re.search(r'\w', prose(p))) for p in re.split(r'\n\s*\n|\\par\b', body)),
-        equations=len(DISPLAY.findall(body.replace("$$", ""))) + body.count("$$") // 2
-                  + len(re.findall(r'(?<![\\$])\$(?!\$)[^$\n]+\$|\\\(.*?\\\)', body)),
-        figures=len(re.findall(r'\\begin\s*\{figure\*?\}|!\[[^]]*\]\(', body)),
-        tables=len(re.findall(r'\\begin\s*\{table\*?\}|^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?)+\s*$', body, re.M)),
-        citations=sum(len(keys.split(",")) for keys in re.findall(CITATION, body))
+    paragraphs = sum(bool(re.search(r'\w', prose(p))) for p in re.split(r'\n\s*\n|\\par\b', body))
+    sentences = count_sentences(body)
+    if paragraphs and not sentences:
+        sentences = paragraphs
+    display_eqs = len(DISPLAY.findall(body.replace("$$", ""))) + body.count("$$") // 2
+    cit_groups = (len(re.findall(CITATION, body))
                   + len(re.findall(r'(?<!\w)@[\w:.-]+|\[\d+(?:\s*[-,]\s*\d+)*\]', body)))
-    return dict(words=words, **counts, per_1000_words={
-        key: round(count * 1000 / words, 2) if words else None for key, count in counts.items()})
+    fig_tab_refs = len(FIG_TAB_REF.findall(body))
+    if not fig_tab_refs:
+        fig_tab_refs = (len(re.findall(r'\\begin\s*\{(?:figure|table)\*?\}|!\[[^]]*\]\(', body))
+                        + len(re.findall(r'^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?)+\s*$', body, re.M)))
+    scale = (10.0 / sentences) if sentences else 0.0
+    return {
+        "paragraph_count": paragraphs,
+        "density_metrics": {
+            "sentences_per_paragraph": round(sentences / paragraphs, 2) if paragraphs else 0.0,
+            "citation_groups_per_10_sentences": round(cit_groups * scale, 2),
+            "display_equations_per_10_sentences": round(display_eqs * scale, 2),
+            "figure_table_refs_per_10_sentences": round(fig_tab_refs * scale, 2),
+        },
+    }
 
 
 def section_dna(text=None):
@@ -219,9 +262,14 @@ def section_dna(text=None):
         blocks = list(sections("\n".join(lines)))
     dna = {}
     for name, pattern in SECTIONS.items():
+        key = SECTION_NAMES.get(name, name)
         body = next((b for title, b in blocks if re.fullmatch(pattern, title)), None)
-        dna[SECTION_NAMES.get(name, name)] = dict(rhetorical_moves=[], density_metrics=density(body) if body is not None else None)
-    dna["density_metrics"] = density(text) if text is not None else None
+        entry = empty_section()
+        if body is not None:
+            stats = density(body)
+            entry["paragraph_count"] = stats["paragraph_count"]
+            entry["density_metrics"] = stats["density_metrics"]
+        dna[key] = entry
     return dna
 
 
@@ -284,15 +332,24 @@ def load_json(path):
 
 
 def collect(args):
-    rows = [user_exemplar(value) for value in args.user_exemplars]
+    user_rows = [user_exemplar(value) for value in args.user_exemplars]
+    rows = list(user_rows)
     query = args.domain
     if args.fact_sheet:
         fact = load_json(args.fact_sheet)
         domain = fact.get("inferred_domain") if isinstance(fact, dict) else None
         if not isinstance(domain, dict):
             raise ValueError("expected inferred_domain in fact sheet")
-        keywords = domain.get("keywords") or []
-        query = query or (keywords[0] if keywords else domain.get("primary_area"))
+        if not query:
+            parts = []
+            primary = str(domain.get("primary_area") or "").strip()
+            if primary:
+                parts.append(primary)
+            for kw in (domain.get("keywords") or [])[:3]:
+                kw_s = str(kw).strip()
+                if kw_s and kw_s.casefold() not in primary.casefold():
+                    parts.append(kw_s)
+            query = " ".join(parts).strip() or None
     if args.offline_input:
         data = load_json(args.offline_input)
         if isinstance(data, dict):
@@ -301,16 +358,16 @@ def collect(args):
         if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
             raise ValueError("expected an array of paper objects in --offline-input")
         rows.extend(data)
-        mode = "offline"
-    elif rows:
-        mode = "user"
+        mode = "hybrid" if user_rows else "auto_scouted"
+    elif user_rows and not (len(user_rows) < args.count and isinstance(query, str) and query.strip()):
+        mode = "user_provided"
     else:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("provide --fact-sheet, --domain, --offline-input or --user-exemplars")
         sources = list(dict.fromkeys(s.strip().lower() for s in args.sources.split(",")))
         if not set(sources) <= API.keys():
             raise ValueError("unknown source in --sources")
-        mode = "online"
+        mode = "hybrid" if user_rows else "auto_scouted"
         for source in sources:
             try:
                 rows.extend(dict(item, source=source) for item in search(source, query, args.since,
@@ -318,6 +375,72 @@ def collect(args):
             except (OSError, ValueError, ET.ParseError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 print(f"warning: {source}: {exc}", file=sys.stderr)
     return mode, rank(rows, args.exclude, args.venues, args.target_venue, args.since)
+
+
+def to_schema_exemplar(row, index):
+    raw_id = row.get("doi") or (f"arxiv:{row['arxiv_id']}" if row.get("arxiv_id") else None) or row.get("id")
+    ex_id = re.sub(r'\s+', '-', str(raw_id or f"exemplar-{index + 1}").strip())
+    url = str(row.get("url") or "").strip()
+    if not url and row.get("path"):
+        url = Path(row["path"]).resolve().as_uri()
+    elif not url and row.get("arxiv_id"):
+        url = f"https://arxiv.org/abs/{row['arxiv_id']}"
+    elif not url and row.get("doi"):
+        url = f"https://doi.org/{row['doi']}"
+    elif not url:
+        url = f"https://example.invalid/exemplar/{ex_id}"
+    suffix = Path(row["path"]).suffix.lower() if row.get("path") else ""
+    if suffix == ".tex":
+        source_type = "tex"
+    elif row.get("arxiv_id") or "arxiv.org" in url.casefold():
+        source_type = "arxiv"
+    else:
+        source_type = "pdf"
+    year = row.get("year")
+    year_int = int(year) if isinstance(year, int) and 1900 <= year <= 9999 else 2025
+    return {
+        "id": ex_id,
+        "title": str(row.get("title") or f"Exemplar {index + 1}").strip(),
+        "venue": str(row.get("venue") or "Unknown").strip(),
+        "year": year_int,
+        "url": url,
+        "source_type": source_type,
+        "why_direction_matched": str(row.get("why_direction_matched") or "Pending full-text direction verification by agent.").strip(),
+        "section_dna": row.get("section_dna") or section_dna(),
+    }
+
+
+def synthesize_contract(exemplars):
+    section_keys = ("abstract", "introduction", "related_work", "method", "experiments", "conclusion")
+    consensus = {}
+    for sk in section_keys:
+        if not exemplars:
+            consensus[sk] = empty_section()
+            continue
+        pcounts = sorted(int(e["section_dna"][sk]["paragraph_count"]) for e in exemplars)
+        mid = len(pcounts) // 2
+        med_p = pcounts[mid] if len(pcounts) % 2 else (pcounts[mid - 1] + pcounts[mid]) // 2
+        dm = {}
+        for mk in ("sentences_per_paragraph", "citation_groups_per_10_sentences",
+                   "display_equations_per_10_sentences", "figure_table_refs_per_10_sentences"):
+            vals = sorted(float(e["section_dna"][sk]["density_metrics"][mk]) for e in exemplars)
+            dm[mk] = round(vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2.0, 2)
+        consensus[sk] = {
+            "paragraph_count": med_p,
+            "rhetorical_moves": [],
+            "transition_patterns": [],
+            "density_metrics": dm,
+            "special_devices": [],
+        }
+    return {
+        "section_consensus": consensus,
+        "anti_plagiarism_guardrails": {
+            "abstract_patterns_only": True,
+            "independent_terminology": True,
+            "independent_evidence": True,
+            "overlap_review_required": True,
+        },
+    }
 
 
 def main(argv=None):
@@ -342,12 +465,17 @@ def main(argv=None):
             if "section_dna" not in row:
                 row["section_dna"] = section_dna()
         args.out.mkdir(parents=True, exist_ok=True)
-        for filename, rows in (("exemplar_candidates.json", candidates),
-                               ("exemplar_dna_skeleton.json", candidates[:args.count])):
-            report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=args.exclude,
-                          target_venue=args.target_venue, exemplars=rows,
-                          synthesized_style_contract={"section_moves": {}, "density_targets": {}})
-            (args.out / filename).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        cand_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=args.exclude,
+                           target_venue=args.target_venue, exemplars=candidates,
+                           synthesized_style_contract=synthesize_contract(candidates[:args.count]))
+        (args.out / "exemplar_candidates.json").write_text(
+            json.dumps(cand_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        schema_exemplars = [to_schema_exemplar(r, i) for i, r in enumerate(candidates[:args.count])]
+        dna_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=args.exclude,
+                          target_venue=args.target_venue, exemplars=schema_exemplars,
+                          synthesized_style_contract=synthesize_contract(schema_exemplars))
+        (args.out / "exemplar_dna_skeleton.json").write_text(
+            json.dumps(dna_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 

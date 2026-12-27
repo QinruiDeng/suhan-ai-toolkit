@@ -1,62 +1,101 @@
 ---
 name: suhan-paper-writing
-description: Draft, revise, research, and audit IEEE-style detection and segmentation papers using problem–mechanism–evidence reasoning. Includes full-bibliography Google Scholar verification, bilingual manuscript synchronization, versioned Overleaf delivery, and archiving obsolete/previous-generation files into the project's tmp/ folder after validated manuscript updates. Use for academic vision-paper writing and review, not generic translation or training execution.
+description: Universal SOTA top-venue academic paper writing skill (v3.0) for CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/IEEE across AI, ML, Embodied AI, Robotics, 3D, Diffusion, LLM, and Vision. Driven by a 1-Master-Macro-Template + 3-Same-Direction-Top-Venue-Micro-Exemplar DNA imitation engine, decoupled suhan-paper-research pain-point and Related Work evidence pipelines, autonomous Method visual-math planning (with suhan-cvpr-fig Fact Sheet handoff), Experiment inventory and visualization-gap planner, mandatory Conclusion closing-sentence Limitation gate, full citation & anti-defensive/anti-AI-slop audit, bilingual sync, and project tmp/ archival.
 ---
 
-# Suhan Paper Writing (IEEE Vision Paper Writing v2.2)
+# Suhan Paper Writing（v3.0）— 通用 SOTA 顶会 / 顶刊论文写作 Skill
 
-版本：2.2，2026-12-17。由 YOLO-DSF 论文及用户逐轮修改意见重构；变更见 [CHANGELOG.md](CHANGELOG.md)。
+版本：3.0，2026-12-28。由旧版单项目视觉写作技能（v2.2，历史快照归档于项目 `tmp/`）彻底重构为**全领域通用的顶会/顶刊论文写作引擎**；变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 每次调用先做
+> **核心范式：1 个整体母模板 + 3 篇同向顶会小模板（Style & Rhetoric DNA）+ 100% 源码/实测事实锚定**
+> - **母模板定骨相**：[master-macro-template.md](templates/master-macro-template.md) 锁定六大逻辑板块（Title/Abstract、Introduction、Related Work、Method、Experiments、Conclusion）的推进链、证据绑定与退出门控。
+> - **3 篇小模板定文风与节奏**：[exemplar-imitation-protocol.md](references/exemplar-imitation-protocol.md) 与 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 从同方向顶会/顶刊论文（自动检索或用户指定）中提炼抽象功能序列、过渡骨架与图表/公式密度，**只学顶会叙事骨相与论证密度，严禁抄袭原文内容、句子、命名或数据**。
+> - **优先级仲裁铁律**：**科学真实性与源码/实测边界 > 母模板硬门控 > 目标会刊官方规定 > 3 篇小模板共识 > 单篇小模板特色**。
 
-1. 确定本次范围：提纲、撰写、局部修改、文献调研、逐句审查、图表或排版交付。沿用已确定的语言、工具、数据和授权，不重新询问已经明确的偏好。
-2. 阅读 [反防御性写作](references/anti-defensive-writing.md)，对本次实际处理的内容执行语义检查。全文审查才报告全文已查；关键词匹配和结构脚本不能代替审稿。
-3. 修改本项目时阅读 [YOLO-DSF 项目基准](references/project-profile.md)。这是截至本版的基准，不覆盖用户后来确认的数据、图或正文。换论文时迁移写作方法，不搬用番茄数值、模块或实验配置。
-4. 读取下表与任务有关的规则。先建立“问题—机制—证据—主张”的对应关系，再写文字。
-5. 每次论文检查或论文更新交付，核对全文全部实际参考文献的Google Scholar来源、引用元数据与出版状态，读取[调研与证据](references/research-scouting.md)。只更新skill、讨论规则或整理文件不触发论文核验。
-6. 每次论文更新完成并验证新版本后，按[版本与同步](references/release-workflow.md)将已确认废弃、老旧和前代版本的论文PDF、中文稿、ZIP和构建缓存统一移入该项目目录下的 `tmp/` 文件夹（如 `<project>/tmp/suhan-paper-writing/`），不直接永久删除、不移入系统废纸篓；保留唯一原稿与实验依据。仅在更新迭代后执行，不创建定时清理任务。
+---
 
-## 核心写作约定
+## 一、6 阶段门控流水线（不跳步、不编造）
 
-- 全文以研究问题、表征改变和机制协同为主线。贡献不是“在基线上加入三个模块”；名称和模块数用于组织内容，不代替研究贡献。
-- 题目、摘要、引言、方法、实验、结论使用一致的问题名称、模型名称和主张范围。当前项目三个问题、三个模块按同一顺序联动。
-- 摘要用紧凑正体行内 `(1)…(2)…(3)…` 说明机制及作用；Introduction 的三点贡献均以 **We + 明确动词** 开头，第三点写实证发现。
-- Related Work 只综述前人研究；每小节最多两段，每段综合至少两篇实质相关文献，每篇通常1–3句，并说明路线或机制关系。
-- Method 首小节之前必须有无标题前言。每个小节按“任务/表征问题 → 方法机制 → 图中对应路径 → 少量核心公式 → 功能解释”展开。每个展示公式仅占一条排版行、各有独立编号；正文以文字为主，不堆行内公式或无助于理解的通道数。
-- 图文联动必须具体：方法解释图中哪条路径解决什么问题；实验依据表中行、图中点或面板说明观察和数值差异。换图后立即复查相关正文、公式、图注、提示词及中文稿。
-- 数据以当前用户确认的来源/表格为准，旧记录不得自动覆盖。一次改动同步所有数值陈述、图、表、摘要、结论及中文稿。内部来源标签（例如 Paper 3）不进入论文。
-- 只写已经有证据的实验。缺扫描不写敏感性、缺多seed不写稳定性，不由总AP推算逐类AP。结果允许非单调、负增益和精度—成本取舍。
-- 去掉自我辩护和重复免责声明，保留准确归因、必要协议及事实。不得为获得黑体或“SOTA”而筛掉高分模型；最优和次优按实际展示的可比数据计算。
-- 本项目的模块讲解围绕现名称与机制，来源集中于文献综述、实验实现说明和作者记录；这不是“Method禁止引用”的通用学术规范，也不构成独立发明声明。
-- 本项目英文全文放 `main.tex`，中文为对应阅读稿。使用 IEEE 模板、Overleaf 编译并下载其PDF，不自行改为本地编译。不得用强制换页修排版。
-- 对外交付文件必须含 **`v主版本.次版本`**，例如 `YOLO-DSF-v1.2.pdf`。论文与skill版本独立；工作入口 `main.tex` 等保持稳定。详见发布规则。
+### Stage 0：代码与实验静态剖析（确定方向与事实底账）
 
-## 按任务加载
-
-| 任务 | 必读参考 |
-|---|---|
-| 题目、摘要、各章撰写/修改 | [章节写作](references/section-playbook.md)中的对应章节 |
-| 每次论文检查/更新的全量引文核验；文献检索、补引文、数据来源核对 | [调研与证据](references/research-scouting.md) |
-| 参考论文与当前论文的组织迁移 | [案例与迁移边界](references/case-study-patterns.md) |
-| 架构图/模块图提示词、Python实验图 | [科研图表](references/scientific-figure-prompts.md) |
-| IEEE分页、裁图、表格版式 | [排版与Overleaf](references/page-layout.md) |
-| 更新后旧版归档至 `tmp/`、交付、文件名、版本/源码备份 | [版本与同步](references/release-workflow.md) |
-| 全文/逐句审查 | [验收清单](references/review-checklist.md) |
-
-## 工作流程与证据边界
-
-对照本次修改范围先检查真实文件、图和用户确认记录。若用户指定一个MD为唯一科学内容来源，不引入额外实验主张；其参考文献仍逐条核对Google Scholar与正式出版记录。若用户后来指定定稿表为基准，不再追溯旧MD强行改回。只有遇到影响本次结果的新冲突才提出聚焦问题，普通措辞选择自行完成。
-
-正文中的事实、解释和推断要区分。结果段写“观察—差值—意义”，不把合理机制解释当作已经完成因果验证。缺失项保存在作者清单；不得自动启动训练或向论文塞入空小节。
-
-交付前执行反防御性检查、双语/数字/图文一致性检查；涉及排版时检查真正编译PDF。需要时运行只读辅助脚本：
+先扫描用户项目代码库、配置与实验产物，生成冻结事实表 `repo_fact_sheet.json`（零第三方依赖）：
 
 ```bash
-python3 scripts/validate_paper_structure.py /path/to/main.tex --bib /path/to/references.bib
+python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_sheet.json
 ```
 
-路径相对本skill目录；支持 `--scope section` 检查片段。输出是源代码结构线索，不证明实验真实、引文准确、图文机制正确或PDF版面合格。
+- 人工核查 `inferred_domain`（研究方向与子主题）、`architecture_graph`（真实模块类、前向流、配置开关）、`losses_and_math_candidates`、`existing_experiments` 与 `viz_gap_signals`。
+- 回读核心源码入口与配置文件，排除未启用的死分支；仅读取已有日志/评测表中的真实指标，**严禁猜数字或脑补实验**。
 
-## 维护本skill
+### Stage 1：3 篇同向顶会小模板抽取与风格 DNA 提炼
 
-用户明确要求“写入skill/同步规范”时更新；普通论文修改不自动改skill。先在项目 `.agents/skill-history/` 中备份并逐文件校验旧版，再同步入口、参考、UI名称、目录名和CHANGELOG。小改升次版本（2.0→2.1）；重大结构变化或用户指定时升主版本。只保留一个活动版本，旧版放活动skills目录之外。保留外部反防御性skill的来源、原文和许可证。不要把本次论文偶然设置升级为所有论文的硬规则。
+按 [三篇同向标杆仿写协议](references/exemplar-imitation-protocol.md) 与 [会刊校准表](references/venue-profiles.md) 执行：
+
+1. **自动抽取或用户导入**：
+   - **自动抽取**：基于 `repo_fact_sheet.json` 调用 `scripts/exemplar_scout.py` 从 OpenAlex / arXiv / Semantic Scholar / Crossref 召回同方向近年顶会/顶刊标杆；若为**盲测/复现评测**，**必须**传 `--exclude` 排除目标论文标题、arXiv ID 与 DOI：
+     ```bash
+     python3 scripts/exemplar_scout.py \
+       --fact-sheet <work_dir>/repo_fact_sheet.json \
+       --target-venue ICLR \
+       --since 2023 --count 3 \
+       [--exclude "<blind_target_title_or_id>"] \
+       --out <work_dir>/exemplars
+     ```
+   - **用户自备小模板**：若用户直接提供 1–3 篇参考论文（本地 `.pdf`/`.tex`/`.md`/`.txt` 或 arXiv ID/URL），传入 `--user-exemplars <path_or_url>`（可重复；提供 1–2 篇时可走混合模式补齐至 3 篇）。
+2. **逆向提炼 `exemplar_dna.json`**：阅读 3 篇小模板完整正文，按 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 逐板块填满 `paragraph_count`、`rhetorical_moves`、抽象 `transition_patterns`（仅允许封闭 `[SLOT]` 语法，严禁原句）、四项 `density_metrics`、`special_devices` 及 `synthesized_style_contract` 共识。
+
+### Stage 2：联动 `suhan-paper-research` 调研真实痛点与 Related Work 证据包
+
+按 [调研与引文核验](references/research-and-citation-audit.md) 执行（解耦联动，不侵入对方源码）：
+
+- 调用 `suhan-paper-research`（`paper_scout.py` + `ask-sol --research --effort high`）调研目标方向近 2–3 年顶会**真实存在的痛点与反例**（严禁凭空编造假痛点或从模块名倒推痛点），区分正式顶会/顶刊与预印本，产出经过核验的痛点证据表与 `references.bib`。
+- 核对每一条待引用文献的正式录用状态、官方 URL/DOI 与原文论断；禁止从 3 篇小模板直接照搬引用串。
+
+### Stage 3：融合生成 `writing_blueprint.json`
+
+在动笔写正文前，将「[整体母模板](templates/master-macro-template.md) + `exemplar_dna.json` + `repo_fact_sheet.json` + `suhan-paper-research` 痛点/引文包 + [会刊校准表](references/venue-profiles.md)」合成为唯一写作蓝图 `writing_blueprint.json`：
+
+- 明确六大板块每段的 `rhetorical_plan`、`evidence_bindings`、`math_and_figure_slots`、`citation_keys`，以及 `conclusion.closing_limitation_spec`。
+- 提前完成 Method 的**四元图文联动矩阵**与 Experiments 的**证据盘点表 + 可补充可视化图表清单**。
+
+### Stage 4：关闭样文，逐板块高拟真仿写（按需加载专项手册）
+
+关闭 3 篇小模板正文，仅依据 `writing_blueprint.json`、抽象风格共识与本项目真实证据，按以下推荐顺序起草（先锚定技术与实证，再写首尾）：
+
+| 板块 | 必读专项手册 | 核心硬要求 |
+|---|---|---|
+| **Method** | [方法：公式与图文自主规划](references/section-playbooks/method-visual-math.md) | 按 5 级决策矩阵自主决定每步放独立编号公式 / 行内符号 / 文字说明 / 总览图 / 模块图 / 伪代码；建立“源码 ↔ 公式 ↔ 图锚点 ↔ 正文”四元矩阵，并输出 `suhan-cvpr-fig` Phase 0 Fact Sheet |
+| **Experiments** | [实验：盘点与补图推荐](references/section-playbooks/experiments-viz-planner.md) | 严格区分“已有实测数值 / 代码支持未跑日志 / 缺失待补”，**零编造数字**；按 9 类顶会高频图谱输出《可补充实验与可视化图表建议单》 |
+| **Introduction & Related Work** | [引言与相关工作](references/section-playbooks/intro-related-work.md) | Intro 基于 `suhan-paper-research` 真实痛点 → 源码解决架构 → 可验证贡献；Related Work 按路线综合对比最近邻，引用紧贴论断 |
+| **Title / Abstract / Conclusion** | [题摘与结论](references/section-playbooks/abstract-conclusion.md) | Abstract 走“问题 → 洞察 → 核心机制 → 关键实证”压缩链；**Conclusion 最后一个完整句子必须明确写出真实、具体、可验证的 Limitation** |
+| **全文语言与去 AI 腔** | [反防御性写作与去 AI 腔](references/anti-defensive-writing.md) | 每次调用必读；执行语义级反防御性检查，清除 AI 套话与虚高修辞，保留真实取舍、负结果与必要边界 |
+
+### Stage 5：自动化审计、7 维红队验收与无损归档交付
+
+1. **运行 v3.0 只读静态审计脚本**：
+   ```bash
+   python3 scripts/validate_paper_structure.py <draft.tex> \
+     --scope paper --bib <references.bib> --venue <cvpr|iclr|neurips|icml|acl|ieee|auto> \
+     --blueprint <work_dir>/writing_blueprint.json --json
+   ```
+   - 自动核查六大板块、占位符、LaTeX 边界与交叉引用、BibTeX 零未定义、Method 公式与图引用覆盖、**Conclusion 末句 Limitation 硬门控**、蓝图一致性及 AI 腔告警。
+2. **零抄袭四项自检 + 7 维红队审查**：
+   - 按 [仿写协议 §⑤](references/exemplar-imitation-protocol.md) 对 6 节 × 4 项执行零抄袭核查；
+   - 按 [7 维红队 Rubric](references/quality-rubric-and-redteam.md) 自检（或通过 `ask-sol --review --effort high` 独立只读审稿）：总分 ≥85、各维达到合格且零【挡上线】项方可通过。
+3. **双语同步、编译交付与 `tmp/` 归档**：
+   - 按 [交付、编译与无损归档](references/release-and-archive.md) 交付英文 `.tex`/PDF 主稿及（按需）等义中文阅读稿，对外文件统一使用 `v主.次` 命名，论文更新验收后将前代/废弃稿件与缓存无损移入该项目目录的 `tmp/suhan-paper-writing/`（**禁止永久删除，不移入系统废纸篓**）。
+
+---
+
+## 二、与其他独立 Skill 的解耦联动
+
+- **联动 `suhan-ai-team` (`ask-sol v2.5.0`)**：长论文多板块/调研/小模板提炼可通过 `--fleet` 并发多个 GPT-6.3-Astra（`--effort high`）执行，最终成稿可通过 `ask-sol --review --effort high` 做独立只读红队终审；契约见 [INTERFACES.md](../../plugins/suhan-ai-team/INTERFACES.md)。
+- **联动 `suhan-paper-research`**：在 Stage 2 直接复用其 `paper_scout.py` 与双路红队调研流程，为 Introduction 痛点与 Related Work 提供顶会级实证证据与经过核验的 `.bib`。
+- **联动 `suhan-cvpr-fig`**：在 Stage 4 Method 阶段按 `method-visual-math.md §5` 输出标准 Phase 0 Fact Sheet，无缝交接绘制顶会级框架主图/模块图及原生可编辑 `.pptx`。
+
+---
+
+## 三、维护本 Skill
+
+- 仅当用户明确要求升级/修改 Skill 或通过盲测批判定位到 Skill 根因缺陷时修改本目录；普通论文写作不自动修改 Skill。
+- 更新前须将旧版快照带 SHA-256 归档至 `tmp/`，保持上游 [anti-defensive-source/](references/anti-defensive-source/) 原文与 MIT 许可证完整保留；每次修改脚本须运行 `python3 -m unittest discover -s scripts/tests -v` 全部通过。

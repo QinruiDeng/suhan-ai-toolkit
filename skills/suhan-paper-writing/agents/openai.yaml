@@ -1,4 +1,4 @@
 interface:
-  display_name: "IEEE Vision Paper Writing v2.1"
-  short_description: "Audit papers, verify Scholar citations, and clean old versions"
-  default_prompt: "Use $suhan-paper-writing to revise my IEEE vision paper with full-bibliography Google Scholar verification and archive superseded/obsolete files into the project's tmp/ folder after the validated update."
+  display_name: "Universal SOTA Paper Writing v3.0"
+  short_description: "1-Master + 3-Exemplar top-venue paper writing with code analysis, research pain points, visual-math planning, and red-team audit"
+  default_prompt: "Use $suhan-paper-writing to analyze my codebase, scout or load 3 same-direction top-venue exemplar papers, run suhan-paper-research for real pain points and Related Work, plan Method equations/figures and Experiment visualization gaps, draft a top-venue paper with a concrete Conclusion closing-sentence limitation, and archive superseded outputs into project tmp/."
