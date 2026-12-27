@@ -6,6 +6,7 @@ Exit 1: structural errors; 0: no errors (warnings may remain); 2: bad input.
 """
 from __future__ import annotations
 import argparse
+import json
 from collections import Counter
 from pathlib import Path
 import re
@@ -13,10 +14,10 @@ import re
 SECTIONS = {
     'abstract': r'abstract|摘要',
     'introduction': r'introduction|引言',
-    'related work': r'related\s+work|literature\s+review|相关工作|相关研究',
-    'methodology': r'method(?:ology)?|方法',
-    'experiments': r'experiments?|实验',
-    'conclusion': r'conclusions?|结论',
+    'related work': r'related (?:work|works|literature)|literature review|prior work|background and related work|相关工作|相关研究',
+    'methodology': r'(?:(?:our|proposed|the proposed) )?(?:methods?|methodology|approach|framework|model architecture)|方法|研究方法|模型框架',
+    'experiments': r'experiments?|experimental (?:results|evaluation|setup)|evaluation|empirical (?:results|evaluation)|results and discussion|实验|实验结果|实验与分析|评估',
+    'conclusion': r'(?:discussion and )?conclusions?(?: and (?:future work|discussion|limitations))?|结论|总结|结论与展望|总结与展望',
 }
 PLACEHOLDER = re.compile(r'\b(?:TODO|TBD|FIXME|XXX)\b|\[(?:fill\s*in|insert|placeholder|待填|填写|填入)[^\]]*\]', re.I)
 
@@ -64,7 +65,7 @@ def brace_group(text: str, pos: int) -> tuple[str, int] | None:
 
 
 def defined_labels(text: str) -> list[str]:
-    labels = [k for k in re.findall(r'\\label\{([^}]+)\}', text) if '#' not in k]
+    labels = [k for k in re.findall(r'\\label\s*\{([^}]+)\}', text) if '#' not in k]
     # Support local figure wrappers with a literal label argument, as used by
     # the manuscript. Optional arguments/recursive expansion remain out of scope.
     for definition in re.finditer(r'\\newcommand\*?\{\\([A-Za-z]+)\}\[(\d)\]', text):
@@ -86,88 +87,256 @@ def defined_labels(text: str) -> list[str]:
     return labels
 
 
-def headings(text: str) -> list[str]:
-    result = re.findall(r'^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$', text, re.M)
-    result += re.findall(r'\\(?:section|subsection|subsubsection)\*?(?:\[[^\]]*\])?\{([^{}]+)\}', text)
-    if re.search(r'\\begin\{abstract\}', text):
-        result.append('abstract')
-    return result
+HEADING = re.compile(
+    r'^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$'
+    r'|\\((?:sub){0,2}section)\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)'
+    r'|\\begin\s*\{abstract\}', re.M)
+BACK_MATTER = re.compile(
+    r'\\(?:appendix\b|bibliographystyle\b|bibliography\b|printbibliography\b|'
+    r'begin\s*\{(?:thebibliography|appendices|acknowledgments?)\}|end\s*\{document\})'
+    r'|\\(?:paragraph|chapter)\*?\s*\{(?:acknowledg[e]?ments?|references|appendix)\}', re.I)
+DISPLAY = re.compile(r'\\begin\s*\{(?:equation|align(?:at)?|gather|multline|displaymath|eqnarray|IEEEeqnarray|flalign)\*?\}|\\\[|\$\$')
+CITATION = r'\\(?:[cC]ite[a-zA-Z]*|parencite|textcite|autocite|nocite)\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]+)\}'
+REFERENCE = r'\\(?:ref|eqref|autoref|pageref|[cC]ref|[vV]ref)\*?\s*\{([^}]+)\}'
+LIMIT_ERROR = 'Conclusion final sentence must explicitly state a concrete limitation'
+VENUES = ('auto', 'cvpr', 'iclr', 'neurips', 'icml', 'acl', 'ieee')
 
 
-def section_body(text: str, title_pattern: str) -> str:
-    start = re.search(r'\\section\*?\{(?:' + title_pattern + r')\}', text, re.I)
-    if not start:
-        return ''
-    tail = text[start.end():]
-    end = re.search(r'\\section\*?\{', tail)
-    return tail[:end.start()] if end else tail
+def clean_heading(title):
+    title = re.sub(r'\\[a-zA-Z]+\*?|[{}*]', '', title).replace('&', ' and ')
+    title = re.sub(r'^\s*(?:\d+(?:\.\d+)*|[IVXLCDM]+)[.):]?\s+', '', title)
+    return ' '.join(title.split()).strip(' .:').lower()
 
 
-def validate(path: Path, scope: str = 'paper', bib: Path | None = None) -> tuple[list[str], list[str]]:
+def sections(text):
+    """Return titles and bodies, keeping lower-level headings inside their parent."""
+    starts = []
+    for m in HEADING.finditer(text):
+        if m[1]:
+            title, depth, end = m[2], len(m[1]), m.end()
+        elif m[3]:
+            group = brace_group(text, m.end())
+            if not group:
+                continue
+            title, end = group
+            depth = 1 + m[3].count('sub')
+        else:
+            title, depth, end = 'abstract', 1, m.end()
+        starts.append((m.start(), end, depth, clean_heading(title)))
+    for i, (_, start, depth, title) in enumerate(starts):
+        stop = next((p for p, _, d, t in starts[i+1:] if d <= depth or
+                     re.fullmatch(r'references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢', t)), len(text))
+        body = BACK_MATTER.split(text[start:stop], maxsplit=1)[0]
+        if title == 'abstract':
+            body = body.split(r'\end{abstract}', 1)[0]
+        yield title, body
+
+
+def headings(text):
+    return [title for title, _ in sections(text)]
+
+
+def section_body(text, title_pattern):
+    return next((body for title, body in sections(text) if re.fullmatch(title_pattern, title, re.I)), '')
+
+
+def remove_arguments(text, commands):
+    """Remove entire balanced arguments, including nested formatting in footnotes."""
+    pattern = re.compile(r'\\(?:' + commands + r')\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)')
+    chunks, cursor = [], 0
+    for match in pattern.finditer(text):
+        if match.start() < cursor:
+            continue
+        arg = brace_group(text, match.end())
+        if arg:
+            chunks.extend((text[cursor:match.start()], ' '))
+            cursor = arg[1]
+    return ''.join(chunks) + text[cursor:]
+
+
+def prose(text):
+    text = re.sub(r'\\begin\{(figure\*?|table\*?|equation\*?|align\*?|gather\*?|comment)\}.*?\\end\{\1\}', ' ', text, flags=re.S)
+    text = re.sub(r'\\\[.*?\\\]|\$\$.*?\$\$|<!--.*?-->', ' ', text, flags=re.S)
+    text = remove_arguments(text, r'label|footnote(?:text)?|thanks|url|caption|(?:sub)*section|paragraph|begin|end')
+    text = re.sub(CITATION, ' ', text)
+    text = re.sub(REFERENCE, '1', text)
+    text = re.sub(r'\\[a-zA-Z]+\*?|[{}~$*_\\]', ' ', text)
+    return ' '.join(text.split())
+
+
+def final_sentence(body):
+    text = prose(body)
+    # Protect common abbreviations and decimal points before looking for sentence ends.
+    text = re.sub(r'\b(?:e\.g|i\.e|et al|figs?|eqs?|tab|sec|dr|vs|cf|no)\.',
+                  lambda m: m[0].replace('.', '\u2024'), text, flags=re.I)
+    parts = re.split(r'(?<!\d)\.|\.(?!\d)|[!?。！？]', text)
+    for part in reversed(parts):
+        if re.search(r'[^\W\d_]', part):
+            return part.strip().replace('\u2024', '.')
+    return ''
+
+
+def concrete_limitation(sentence):
+    s = sentence.lower()
+    # A positive result on a challenging benchmark does not itself identify a limitation.
+    s = re.sub(r'\bchallenging (?:(?:real[- ]world|vision) )?(?:datasets?|benchmarks?|tasks?|scenarios?|settings?|conditions?)\b', '', s)
+    if re.search(r'局限|限制|瓶颈|不足|受限|开销|假设|难以|依赖于|不适用|失败|仅适用|仍需', s):
+        return not re.fullmatch(r'(?:本方法|该方法|我们的方法|本文|本研究)?(?:仍|还)?(?:然)?(?:存在|有)(?:一些|一定的?)?(?:局限性?|限制|不足)', s)
+    if re.search(r'\b(?:no|without(?: any)?)\s+(?:known |significant |additional |extra )?'
+                 r'(?:limitations?|overhead|constraints?|bottlenecks?)\b', s):
+        return False
+    if re.search(r'\b(?:limitation\w*|limited|limits?|constrain\w*|bottleneck\w*|assumption\w*|'
+                 r'overhead\w*|trade[ -]?offs?|fail(?:s|ed|ure\w*)?|restrict\w*|scope|challeng\w*|'
+                 r'bound(?:ed|s|ary|aries)?|struggl\w*|cannot|unable|suffer\w*|sensitive|'
+                 r'relies on|requires?|expensive|costly|lack\w*|degrad\w*|only works|depends on)\b', s):
+        return not re.fullmatch(r'(?:(?:our|the|this) (?:work|method|approach|model|study) )?'
+                                r'(?:has |faces |there (?:are|remain) )?(?:some |several |a few )?'
+                                r'(?:limitations?|constraints?|challenges?)(?: remain)?', s)
+    if re.search(r'\bremain\w*\b', s):
+        return bool(re.search(r'\b(?:open|unresolved|difficult|unclear|untested|unknown|poor|slow|high|low|unexplored|unsolved|problem\w*|an issue|to be (?:tested|evaluated|verified|seen))\b', s))
+    if 'future work' in s:
+        return bool(re.search(r'\b(?:address|mitigat\w*|reduc\w*|tackl\w*|overcome|improv\w*|extend\w*|scal\w*)\s+'
+                              r'(?!(?:it|this|that|these|our (?:work|method|model)|performance|results|accuracy)$)\w+', s))
+    return False
+
+
+def grouped_keys(pattern, text):
+    return {key.strip() for group in re.findall(pattern, text) for key in group.split(',')
+            if key.strip() and '#' not in key}
+
+
+def blueprint_keys(data):
+    """Read literal labels and citation keys from lists or nested section plans."""
+    labels, citations = set(), set()
+
+    def visit(value, mode=None):
+        if isinstance(value, list):
+            for item in value:
+                visit(item, mode)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key in {'figures', 'tables', 'planned_figures', 'planned_tables', 'figure_labels',
+                           'table_labels', 'planned_figure_labels', 'planned_table_labels', 'figure_label',
+                           'table_label', 'figure_plan', 'table_plan', 'figure_table_plan', 'figures_and_tables'}:
+                    visit(item, 'label')
+                elif key in {'core_citations', 'core_references', 'core_citation_keys', 'citation_keys', 'required_citations'}:
+                    visit(item, 'cite')
+                elif mode == 'label' and key in {'label', 'latex_label', 'figure_id', 'table_id'}:
+                    visit(item, mode)
+                elif mode == 'cite' and key in {'key', 'cite_key', 'citation_key', 'bibtex_key', 'bib_key', 'citekey'}:
+                    visit(item, mode)
+                elif isinstance(item, (list, dict)):
+                    visit(item)
+        elif isinstance(value, str) and mode:
+            target = labels if mode == 'label' else citations
+            target.update(grouped_keys(r'\\label\{([^}]+)\}' if mode == 'label' else CITATION, value)
+                          or {value.strip()})
+    if not isinstance(data, dict):
+        raise ValueError("blueprint must be a JSON object")
+    visit(data)
+    return labels, citations
+
+
+def audit_style(text, warnings):
+    body = prose(text)
+    for category, pattern in (
+        ('AI-style', r'\b(?:delve(?:s|d|ing)? into|a testament to|ever[- ]evolving (?:landscape|world)|'
+                     r'paves? the way for|game[- ]changer|it is worth noting that|in the realm of|'
+                     r'groundbreaking|revolutionary|transformative|seamlessly|meticulously)\b|值得注意的是|毋庸置疑'),
+        ('defensive', r'\b(?:to (?:the best of )?our knowledge|we (?:would like to |must )?(?:stress|emphasize|clarify) that|'
+                      r'it should be noted that|we do not claim|we acknowledge that|admittedly|arguably)\b|我们并不声称|需要强调的是')):
+        matches = re.findall(pattern, body, re.I)
+        if len(matches) >= 3:
+            warnings.append(f'Repeated {category} phrasing ({len(matches)} occurrences): {matches[0]}')
+
+
+def audit_method(method, warnings):
+    preamble = re.split(r'\\subsection\b|^#{2,6}\s', method, maxsplit=1, flags=re.M)[0]
+    if not prose(preamble):
+        warnings.append('Method has no visible preamble before the first subsection')
+    if not DISPLAY.search(method) and len(prose(method).split()) > 120:
+        warnings.append('Method exceeds 120 words without a displayed mathematical equation')
+    refs = grouped_keys(REFERENCE, method)
+    if not (any(k.lower().startswith('fig') for k in refs) or
+            re.search(r'\b(?:figs?\.|figures?\b)|图\s*\d', prose(method), re.I)):
+        warnings.append('Method has no figure reference')
+
+
+def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
+             venue: str = 'auto', blueprint: Path | None = None) -> tuple[list[str], list[str]]:
     raw = path.read_text(encoding='utf-8')
     tex = path.suffix.lower() == '.tex'
     text = strip_comments(raw) if tex else raw
     errors, warnings = [], []
-    hs = headings(text)
     if scope == 'paper':
+        blocks = list(sections(text))
         for name, pattern in SECTIONS.items():
-            if not any(re.search(pattern, h, re.I) for h in hs):
+            bodies = [body for title, body in blocks if re.fullmatch(pattern, title, re.I)]
+            if not bodies:
                 errors.append(f'missing required section: {name}')
+            elif name == 'methodology':
+                audit_method(bodies[0], warnings)
+            elif name == 'conclusion' and not concrete_limitation(final_sentence(bodies[-1])):
+                errors.append(LIMIT_ERROR)
     for m in PLACEHOLDER.finditer(text):
         errors.append(f'line {line_no(text, m.start())}: unfinished placeholder {m.group()!r}')
-    if not tex:
-        warnings.append('Markdown audit covers headings/placeholders only; formulas, citations and PDF require review.')
-        return errors, warnings
-
-    if scope == 'paper':
+    audit_style(text, warnings)
+    if scope == 'paper' and tex:
         for env in ('document', 'abstract'):
-            begin = list(re.finditer(r'\\begin\{' + env + r'\}', text))
-            end = list(re.finditer(r'\\end\{' + env + r'\}', text))
+            begin = list(re.finditer(r'\\begin\s*\{' + env + r'\}', text))
+            end = list(re.finditer(r'\\end\s*\{' + env + r'\}', text))
             if len(begin) != 1 or len(end) != 1:
                 errors.append(f'{env}: expected one begin and one end; got {len(begin)}/{len(end)}')
             elif begin[0].start() >= end[0].start():
                 errors.append(f'{env}: end precedes begin')
-        end_doc = re.search(r'\\end\{document\}', text)
+        end_doc = re.search(r'\\end\s*\{document\}', text)
         if end_doc and text[end_doc.end():].strip():
             errors.append('non-comment content after end{document}; possible duplicate paste')
 
     labels = defined_labels(text)
+    refs = grouped_keys(REFERENCE, text)
+    cited = grouped_keys(CITATION, text) - {'*'}
+    if not tex:
+        labels.extend(re.findall(r'\{#([\w:.-]+)\}', text))
+        refs.update(re.findall(r'\]\(#([\w:.-]+)\)', text))
+        for key in re.findall(r'(?<!\w)@([\w:.-]+)', text):
+            key = key.rstrip('.')
+            (refs if key.startswith(('fig:', 'tab:', 'fig-', 'tbl-')) else cited).add(key)
     for key, count in Counter(labels).items():
         if count > 1:
             errors.append(f'duplicate label: {key}')
-    refs = re.findall(r'\\(?:ref|eqref|autoref|pageref|[cC]ref)\*?\{([^}]+)\}', text)
-    for key in sorted({k.strip() for group in refs for k in group.split(',')} - set(labels)):
+    for key in sorted(refs - set(labels)):
         (errors if scope == 'paper' else warnings).append(f'unresolved reference: {key}')
-
-    method = section_body(text, r'Methodology|Method|Proposed Method')
-    if method:
-        preamble = method.split('\\subsection', 1)[0]
-        prose = re.sub(r'\\label\{[^}]*\}', '', preamble).strip()
-        if not prose:
-            warnings.append('Method has no visible preamble before the first subsection')
-        for env in ('equation*', 'align', 'align*', 'aligned', 'split', 'multline', 'multline*', 'gather', 'gather*', 'displaymath', 'eqnarray', 'eqnarray*'):
-            if '\\begin{' + env + '}' in method:
-                warnings.append(f'Method uses {env}; review one printed line with an individual number')
-        if '\\[' in method or '$$' in method:
-            warnings.append('Method contains an unnumbered display delimiter')
-        for eq in re.finditer(r'\\begin\{equation\}([\s\S]*?)\\end\{equation\}', method):
-            if re.search(r'\\\\|\\(?:notag|nonumber)\b', eq.group(1)):
-                warnings.append('Method equation has a row break or suppressed number')
+    if scope == 'paper':
+        floats = {k for k in labels if re.match(r'(?:fig|tab)', k, re.I)}
+        for match in re.finditer(r'\\begin\{(figure\*?|table\*?)\}(.*?)\\end\{\1\}', text, re.S):
+            floats.update(defined_labels(match[2]))
+        for key in sorted(floats - refs):
+            warnings.append(f'unreferenced figure/table label: {key}')
+    if venue == 'auto' and re.search(r'\\documentclass(?:\[[^\]]*\])?\{IEEEtran\}', text, re.I):
+        venue = 'ieee'
+    if venue == 'ieee' and re.search(r'\\begin\{align\*?\}', text):
+        warnings.append('IEEE: check align numbering and spacing against the selected template')
     for command in ('newpage', 'clearpage', 'cleardoublepage', 'pagebreak', 'onecolumn', 'twocolumn', 'FloatBarrier'):
         if re.search(r'\\' + command + r'\b', text):
             warnings.append(f'explicit {command}: inspect against the no-forced-page-break rule')
 
     if bib is not None:
         b = strip_comments(bib.read_text(encoding='utf-8'))
-        keys = re.findall(r'@(?!(?:comment|string|preamble)\b)[A-Za-z]+\s*\{\s*([^,\s]+)\s*,', b, re.I)
+        keys = re.findall(r'@(?!(?:comment|string|preamble)\b)[A-Za-z]+\s*[{(]\s*([^,\s]+)\s*,', b, re.I)
         for key, count in Counter(keys).items():
             if count > 1:
                 errors.append(f'duplicate BibTeX key: {key}')
-        cited = re.findall(r'\\(?:cite[a-zA-Z]*|nocite)\*?(?:\[[^\]]*\])*\{([^}]+)\}', text)
-        for key in sorted({k.strip() for group in cited for k in group.split(',')} - set(keys) - {'*'}):
+        for key in sorted(cited - set(keys)):
             errors.append(f'undefined citation: {key}')
-    else:
+    elif tex:
         warnings.append('BibTeX keys not checked: pass --bib references.bib')
+    if blueprint:
+        planned, core = blueprint_keys(json.loads(blueprint.read_text(encoding='utf-8')))
+        for key in sorted(planned - set(labels)):
+            errors.append(f'missing blueprint figure/table label: {key}')
+        for key in sorted(core - cited):
+            errors.append(f'missing blueprint core citation: {key}')
     return errors, warnings
 
 
@@ -176,17 +345,28 @@ def main() -> int:
     ap.add_argument('draft', type=Path)
     ap.add_argument('--scope', choices=('paper', 'section'), default='paper')
     ap.add_argument('--bib', type=Path)
+    ap.add_argument('--venue', choices=VENUES, default='auto')
+    ap.add_argument('--blueprint', type=Path)
+    ap.add_argument('--json', action='store_true')
     args = ap.parse_args()
-    for p in (args.draft, args.bib):
+    for p in (args.draft, args.bib, args.blueprint):
         if p is not None and not p.is_file():
             ap.error(f'file not found: {p}')
-    errors, warnings = validate(args.draft, args.scope, args.bib)
-    print(f'Read-only paper structure report: {args.draft}')
-    for level, items in (('error', errors), ('warning', warnings)):
-        for item in items:
-            print(f'{level}: {item}')
-    print(f'Summary: {len(errors)} error(s), {len(warnings)} warning(s)')
-    print('Source checks only; scientific validity and rendered layout need separate inspection.')
+    try:
+        errors, warnings = validate(args.draft, args.scope, args.bib, args.venue, args.blueprint)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
+    if args.json:
+        print(json.dumps(dict(schema_version='3.0', draft=str(args.draft), scope=args.scope, venue=args.venue,
+                              errors=errors, warnings=warnings, error_count=len(errors),
+                              warning_count=len(warnings)), ensure_ascii=False))
+    else:
+        print(f'Read-only paper structure report: {args.draft}')
+        for level, items in (('error', errors), ('warning', warnings)):
+            for item in items:
+                print(f'{level}: {item}')
+        print(f'Summary: {len(errors)} error(s), {len(warnings)} warning(s)')
+        print('Source checks only. Scientific validity and rendered layout need separate inspection.')
     return int(bool(errors))
 
 

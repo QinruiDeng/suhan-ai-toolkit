@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import exemplar_scout as scout
+
+
+class ScoutTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        network = patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network"))
+        self.urlopen = network.start()
+        self.addCleanup(network.stop)
+
+    def put(self, name, content):
+        path = self.root / name
+        path.write_text(content, encoding="utf-8")
+        return str(path)
+
+    def run_scout(self, *args):
+        scout.main([*args, "--out", str(self.root)])
+        reports = []
+        for name in ("exemplar_candidates.json", "exemplar_dna_skeleton.json"):
+            data = json.loads((self.root / name).read_text())
+            self.assertEqual(set(data), {"schema_version", "selection_mode", "excluded_blind_targets",
+                                         "target_venue", "exemplars", "synthesized_style_contract"})
+            self.assertEqual(data["schema_version"], "3.0")
+            reports.append(data)
+        return reports
+
+    def test_blind_filter_aliases_before_selection(self):
+        rows = [
+            {"title": "The Ｂlind—Target: Revisited"},
+            {"title": "Other name", "doi": "https://doi.org/10.1234/XYZ"},
+            {"title": "Other Name", "arxiv_id": "2301.99999v3"},
+            {"title": "Indirect alias", "url": "https://arxiv.org/abs/2301.99999"},
+            {"title": "Hidden", "externalIds": {"ArXiv": "2401.12345v5"}},
+            {"title": "Keep", "url": "https://arxiv.org/pdf/2401.12346.pdf"},
+            {"title": "Keep too", "doi": "10.1234/xyz1"},
+            {"title": "Old", "year": 2022}]
+        path = self.put("papers.json", json.dumps({"candidates": rows}))
+        exclusions = ["blind target", "doi:10.1234/xyz", "https://arxiv.org/pdf/2401.12345v1.pdf"]
+        reports = self.run_scout("--offline-input", path, *[v for e in exclusions for v in ("--exclude", e)])
+        for report in reports:
+            self.assertEqual(report["excluded_blind_targets"], exclusions)
+            self.assertEqual({r["title"] for r in report["exemplars"]}, {"Keep", "Keep too"})
+
+    def test_venue_ranking_count_and_duplicate(self):
+        rows = [{"title": "Preprint", "venue": "arXiv", "year": 2026},
+                {"title": "Formal", "venue": "ICLR", "year": 2025},
+                {"title": "Best!", "venue": "arXiv", "year": 2025},
+                {"title": "Best", "venue": "IEEE Conference on Computer Vision and Pattern Recognition", "year": 2023}]
+        pool, chosen = self.run_scout("--offline-input", self.put("papers.json", json.dumps(rows)),
+                                      "--count", "1", "--venues", "CVPR,ICLR")
+        self.assertEqual([r["title"] for r in pool["exemplars"]], ["Best", "Formal", "Preprint"])
+        self.assertEqual(len(chosen["exemplars"]), 1)
+        self.assertEqual(chosen["target_venue"], "CVPR")
+        self.assertIsNone(chosen["exemplars"][0]["section_dna"]["method"]["density_metrics"])
+
+    def test_local_tex_densities_and_exclusion(self):
+        path = self.put("template.tex", r"""\title{Example \textbf{Article}}
+\begin{abstract}A.\end{abstract}
+\section{Approach}
+One paragraph \citep[see]{a,b}.
+
+Another paragraph. % \cite{notReal}
+\begin{align}x=1\end{align}
+\begin{figure*}\end{figure*}
+\begin{table}\end{table}
+\section{Conclusion}Limited data.""")
+        dna = self.run_scout("--user-exemplars", path)[1]["exemplars"][0]["section_dna"]
+        self.assertEqual(set(dna) - {"density_metrics"}, {"abstract", "introduction", "related_work",
+                                                        "method", "experiments", "conclusion"})
+        metrics = dna["method"]["density_metrics"]
+        self.assertEqual([metrics[k] for k in ("paragraphs", "equations", "figures", "tables", "citations")],
+                         [2, 1, 1, 1, 2])
+        self.assertGreater(metrics["per_1000_words"]["citations"], 0)
+        self.assertEqual(dna["density_metrics"]["citations"], 2)
+        self.assertFalse(self.run_scout("--user-exemplars", path, "--exclude", "example article")[0]["exemplars"])
+
+    def test_markdown_plaintext_and_user_ids(self):
+        md = self.put("paper.md", "# Paper\n## Methodology\n![test](x.png) [@key]\n| A | B |\n| --- | --- |\n$$x$$")
+        txt = self.put("example.txt", "Different paper\n4. Evaluation\nTest [1].\n\nMore text.")
+        report = self.run_scout("--user-exemplars", md, "--user-exemplars", txt,
+                                "--user-exemplars", "2401.11111", "--user-exemplars",
+                                "https://arxiv.org/abs/2301.22222v2", "--exclude", "2301.22222")[1]
+        self.assertEqual(len(report["exemplars"]), 3)
+        papers = {r["title"]: r for r in report["exemplars"]}
+        self.assertIn("arXiv:2401.11111", papers)
+        stats = papers["Paper"]["section_dna"]["method"]["density_metrics"]
+        for k in ("equations", "tables", "figures", "citations"):
+            self.assertEqual(stats[k], 1)
+        self.assertEqual(papers["Different paper"]["section_dna"]["experiments"]["density_metrics"]["paragraphs"], 2)
+
+    def test_local_identifier_and_repeated_stems(self):
+        md = self.put("example.md", "# Visible title\nDOI: 10.5555/Paper\n## Introduction\nText")
+        tex = self.put("example.tex", r"\title{Separate manuscript}\section{Method}Text")
+        args = ["--user-exemplars", md, "--user-exemplars", tex]
+        self.assertEqual(len(self.run_scout(*args)[0]["exemplars"]), 2)
+        pool, _ = self.run_scout(*args, "--exclude", "https://doi.org/10.5555/paper")
+        self.assertEqual([r["title"] for r in pool["exemplars"]], ["Separate manuscript"])
+
+    def test_pdf_fallback_and_success(self):
+        path = self.put("test.pdf", "%PDF-1.6")
+        with patch("shutil.which", return_value=None):
+            row = self.run_scout("--user-exemplars", path)[1]["exemplars"][0]
+            self.assertTrue(row["needs_agent_pdf_read"])
+            self.assertIsNone(row["section_dna"]["density_metrics"])
+        with patch("shutil.which", return_value="/bin/pdftotext"), patch("subprocess.run") as run:
+            run.return_value.stdout = b"\xff\xff"
+            self.assertTrue(scout.user_exemplar(path)["needs_agent_pdf_read"])
+            run.side_effect = subprocess.TimeoutExpired("pdftotext", 30)
+            self.assertTrue(scout.user_exemplar(path)["needs_agent_pdf_read"])
+            run.side_effect = None
+            run.return_value.stdout = b"Example title\nIntroduction\nA paragraph of real text."
+            row = scout.user_exemplar(path)
+            self.assertFalse(row["needs_agent_pdf_read"])
+            self.assertTrue(row["section_dna"]["introduction"]["density_metrics"]["words"])
+
+    def test_four_source_parsing_from_fact_sheet(self):
+        self.urlopen.side_effect = [
+            io.BytesIO(b'{"results":[{"title":"First","publication_year":2025}]}'),
+            io.BytesIO(b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Second</title>'
+                       b'<published>2024-01-01</published><id>https://arxiv.org/abs/2401.12345</id></entry></feed>'),
+            io.BytesIO(b'{"data":[{"title":"Third","externalIds":{"DOI":"10.1234/abc"}}]}'),
+            io.BytesIO(b'{"message":{"items":[{"title":["Fourth"],"issued":{"date-parts":[[2023]]}}]}}')]
+        fact = self.put("fact.json", '{"inferred_domain":{"primary_area":"Robotics"}}')
+        pool, chosen = self.run_scout("--fact-sheet", fact)
+        self.assertEqual(len(chosen["exemplars"]), 3)
+        self.assertEqual({r["source"] for r in pool["exemplars"]}, set(scout.API))
+        for call in self.urlopen.call_args_list:
+            self.assertIn("Robotics", call.args[0].full_url)
+
+    @patch("time.sleep")
+    def test_retry_degrade_and_no_retry_for_400(self, sleep):
+        def error(code):
+            return HTTPError("https://example.test", code, "reason", {}, None)
+        self.urlopen.side_effect = [error(429), error(503), URLError("down"), error(400),
+                                    io.BytesIO(b'{"data":[{"title":"Survivor"}]}')]
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            pool, _ = self.run_scout("--domain", "VLN", "--sources", "openalex,arxiv,s2")
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2])
+        self.assertIn("openalex", err.getvalue())
+        self.assertIn("arxiv", err.getvalue())
+        self.assertEqual(pool["exemplars"][0]["title"], "Survivor")
+
+    def test_invalid_cli(self):
+        for args in (["--count", "0"], ["--offline-input", self.put("bad.json", "{}")],
+                     ["--user-exemplars", "missing.tex"], ["--domain", "x", "--sources", "unknown"]):
+            with self.subTest(args=args), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                self.run_scout(*args)
+            self.assertEqual(raised.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
