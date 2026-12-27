@@ -142,21 +142,27 @@ def section_body(text, title_pattern):
 
 def remove_arguments(text, commands):
     """Remove entire balanced arguments, including nested formatting in footnotes."""
-    pattern = re.compile(r'\\(?:' + commands + r')\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)')
+    pattern = re.compile(r'\\(' + commands + r')\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)')
     chunks, cursor = [], 0
     for match in pattern.finditer(text):
         if match.start() < cursor:
             continue
         arg = brace_group(text, match.end())
+        if arg and match[1] == 'href':
+            arg = brace_group(text, arg[1]) or arg
         if arg:
             chunks.extend((text[cursor:match.start()], ' '))
             cursor = arg[1]
     return ''.join(chunks) + text[cursor:]
 
 
-def prose(text):
+def remove_blocks(text):
     text = re.sub(r'\\begin\{(figure\*?|table\*?|equation\*?|align\*?|gather\*?|comment)\}.*?\\end\{\1\}', ' ', text, flags=re.S)
-    text = re.sub(r'\\\[.*?\\\]|\$\$.*?\$\$|<!--.*?-->', ' ', text, flags=re.S)
+    return re.sub(r'\\\[.*?\\\]|\$\$.*?\$\$|<!--.*?-->', ' ', text, flags=re.S)
+
+
+def prose(text):
+    text = remove_blocks(text)
     text = remove_arguments(text, r'label|footnote(?:text)?|thanks|url|caption|(?:sub)*section|paragraph|begin|end')
     text = re.sub(CITATION, ' ', text)
     text = re.sub(REFERENCE, '1', text)
@@ -164,16 +170,17 @@ def prose(text):
     return ' '.join(text.split())
 
 
-def final_sentence(body):
-    text = prose(body)
+def sentences(text):
     # Protect common abbreviations and decimal points before looking for sentence ends.
     text = re.sub(r'\b(?:e\.g|i\.e|et al|figs?|eqs?|tab|sec|dr|vs|cf|no)\.',
                   lambda m: m[0].replace('.', '\u2024'), text, flags=re.I)
-    parts = re.split(r'(?<!\d)\.|\.(?!\d)|[!?。！？]', text)
-    for part in reversed(parts):
-        if re.search(r'[^\W\d_]', part):
-            return part.strip().replace('\u2024', '.')
-    return ''
+    return [part.strip().replace('\u2024', '.') for part in re.split(r'(?<!\d)\.|\.(?!\d)|[!?。！？]', text)
+            if re.search(r'[^\W\d_]', part)]
+
+
+def final_sentence(body):
+    parts = sentences(prose(body))
+    return parts[-1] if parts else ''
 
 
 def concrete_limitation(sentence):
@@ -250,6 +257,47 @@ def audit_style(text, warnings):
             warnings.append(f'Repeated {category} phrasing ({len(matches)} occurrences): {matches[0]}')
 
 
+def audit_source_files(text, warnings):
+    body = re.split(r'\\begin\s*\{document\}', text, maxsplit=1)[-1]
+    body = BACK_MATTER.split(body, maxsplit=1)[0]
+    body = re.split(r'^#{1,6}\s+(?:references|bibliography|appendix|参考文献)\s*$', body, maxsplit=1, flags=re.I | re.M)[0]
+    body = remove_arguments(remove_blocks(body), r'url|href|texttt|input|include|includegraphics|label|footnote|caption')
+    body = re.sub(r'https?://\S+|~~~.*?~~~|```.*?```|\\begin\{(verbatim|lstlisting|minted)\}.*?\\end\{\1\}',
+                  ' ', body, flags=re.S)
+    body = body.replace(r'\_', '_')
+    for sentence in re.split(r'(?<=[.!?])\s+|[。！？]|\n\s*\n', body):
+        if re.search(r'\b(?:reproducibility|code\s+availability)\b', sentence, re.I):
+            continue
+        match = re.search(r'[\w./-]+\.(?:py|jsonl|yaml)(?!\w|\.\w)', sentence, re.I)
+        if match:
+            warnings.append(f'Bare internal source file in prose ({match[0]}). Describe the operation or data instead.')
+            break
+
+
+def audit_introduction(body, warnings):
+    if not (re.search(r'\\begin\s*\{(?:itemize|enumerate)\}', body) or
+            re.search(r'\b(?:contributions?|we (?:propose|introduce|develop|formulate|present))\b', prose(body), re.I)):
+        warnings.append('Introduction lacks a clear contribution statement or list')
+
+
+def audit_experiments(body, warnings):
+    # Count numeric cells after a column separator, once per TeX or Markdown row.
+    rows = re.split(r'\\\\|\n', body)
+    numeric = sum(bool(re.search(r'[&|](?:\\(?:textbf|mathbf|underline)|[{$\s])*[+-]?\d', row))
+                  for row in rows)
+    if numeric >= 2:
+        return
+    body = remove_blocks(body)
+    body = re.sub(r'\\begin\{tabular\*?\}.*?\\end\{tabular\*?\}', ' ', body, flags=re.S)
+    body = re.sub(r'^[ \t]*(?:\|.*|#{1,6} .*)$', ' ', body, flags=re.M)
+    paragraphs = re.split(r'\n\s*\n|\\par\b|(?=\\paragraph\b)', body)
+    counts = [len(sentences(prose(p))) for p in paragraphs]
+    counts = [n for n in counts if n]
+    if len(counts) >= 12 and sum(counts) / len(counts) < 3.5:
+        warnings.append(f'Experiments has {len(counts)} short paragraphs and few numeric table rows. '
+                        'Consolidate paragraphs to match the available evidence.')
+
+
 def audit_method(method, warnings):
     preamble = re.split(r'\\subsection\b|^#{2,6}\s', method, maxsplit=1, flags=re.M)[0]
     if not prose(preamble):
@@ -274,13 +322,18 @@ def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
             bodies = [body for title, body in blocks if re.fullmatch(pattern, title, re.I)]
             if not bodies:
                 errors.append(f'missing required section: {name}')
+            elif name == 'introduction':
+                audit_introduction(bodies[0], warnings)
             elif name == 'methodology':
                 audit_method(bodies[0], warnings)
+            elif name == 'experiments':
+                audit_experiments(bodies[0], warnings)
             elif name == 'conclusion' and not concrete_limitation(final_sentence(bodies[-1])):
                 errors.append(LIMIT_ERROR)
     for m in PLACEHOLDER.finditer(text):
         errors.append(f'line {line_no(text, m.start())}: unfinished placeholder {m.group()!r}')
     audit_style(text, warnings)
+    audit_source_files(text, warnings)
     if scope == 'paper' and tex:
         for env in ('document', 'abstract'):
             begin = list(re.finditer(r'\\begin\s*\{' + env + r'\}', text))

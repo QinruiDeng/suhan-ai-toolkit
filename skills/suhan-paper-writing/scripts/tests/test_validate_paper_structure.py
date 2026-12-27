@@ -137,7 +137,7 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(set(errors), {"duplicate BibTeX key: a", "undefined citation: b",
                          "missing blueprint figure/table label: tab:a", "missing blueprint core citation: c"})
         bib.write_text("@article{a,}\n@book{b,}\n@book{c,}", encoding="utf-8")
-        text = paper().replace("Results.", r"Results.\label{tab:a}\cite{c}\ref{tab:a}")
+        text = paper().replace("Intro.", "We propose a model.").replace("Results.", r"Results.\label{tab:a}\cite{c}\ref{tab:a}")
         self.assertEqual(self.check(text, blueprint=plan, bib=bib), ([], []))
 
     def test_style_frequency_warnings_only(self):
@@ -148,12 +148,51 @@ class PaperTests(unittest.TestCase):
             for kind in ("AI-style", "defensive"):
                 self.assertEqual(any(kind in w for w in warnings), n == 3)
 
+    def test_bare_source_files_and_exemptions(self):
+        for name in ("scripts/train.py", r"data/test\_metadata.jsonl", "model.yaml"):
+            errors, warnings = self.check(f"For reproducibility we use run.py. We train with {name}.", scope="section")
+            self.assertFalse(errors)
+            self.assertTrue(any("source file" in w and name.replace("\\", "") in w for w in warnings))
+        safe = r"""\url{https://host/train.py} \href{https://host/model.yaml}{\emph{model.yaml}}
+        \texttt{scripts/train.py} and \input{settings.yaml}.
+        For reproducibility we release train.py. Code availability: metadata.jsonl.
+        % See train.py.
+        \appendix See settings.yaml."""
+        self.assertFalse(any("source file" in w for w in self.check(safe, scope="section")[1]))
+
+    def test_introduction_contributions_only_in_paper(self):
+        errors, warnings = self.check(paper())
+        self.assertFalse(errors)
+        self.assertTrue(any("Introduction" in w and "contribution" in w for w in warnings))
+        for intro in ("Our contributions are", "We propose", "We introduce", "We develop",
+                      "We formulate", "We present", r"\begin{itemize}\item A\end{itemize}",
+                      r"\begin{enumerate}\item A\end{enumerate}"):
+            with self.subTest(intro=intro):
+                self.assertFalse(any("Introduction" in w for w in self.check(paper().replace("Intro.", intro))[1]))
+        self.assertFalse(any("Introduction" in w for w in self.check(paper(), scope="section")[1]))
+
+    def test_experiment_paragraph_and_table_thresholds(self):
+        def warned(paragraphs, table="", scope="paper"):
+            text = paper().replace("Results.", "\n\n".join(paragraphs) + "\n" + table)
+            errors, warnings = self.check(text, scope=scope)
+            self.assertFalse(errors)
+            return any("Experiments" in w and "paragraphs" in w for w in warnings)
+
+        short = ["We report Fig. 1. We use 0.25. We train."] * 12
+        self.assertTrue(warned(short))
+        self.assertFalse(warned(short[:11]))
+        self.assertFalse(warned(short, scope="section"))
+        self.assertFalse(warned(short[:6] + [p + " We test." for p in short[6:]]))
+        self.assertTrue(warned(short, r"\begin{table}A & 1.2 \\\end{table}"))
+        self.assertFalse(warned(short, r"\begin{table}A & 1.2 \\ B & \textbf{2.5} \\\end{table}"))
+        self.assertFalse(warned(short, "|Model|Score|\n|---|---|\n|A|1.2|\n|B|2.5|"))
+
     def test_markdown(self):
         text = """# Title
 ## Abstract
 Summary
 ## Introduction
-Intro
+We present a model.
 ## Related Work
 Related
 ## 3. Framework
@@ -174,6 +213,7 @@ Smith et al. (2025).
             result = subprocess.run(cmd + [str(self.put("p.tex", paper(last)))], text=True, capture_output=True)
             self.assertEqual(result.returncode, code)
             self.assertEqual(json.loads(result.stdout)["error_count"], code)
+            self.assertTrue(any("Introduction" in w for w in json.loads(result.stdout)["warnings"]))
         for args in (["missing.tex"], ["--venue", "other"], ["--blueprint", str(self.put("bad.json", "{"))]):
             result = subprocess.run(cmd + [str(self.root / "p.tex")] + args, capture_output=True)
             self.assertEqual(result.returncode, 2)
