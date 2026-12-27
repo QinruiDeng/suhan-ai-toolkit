@@ -35,7 +35,7 @@ class ScoutTests(unittest.TestCase):
             data = json.loads((self.root / name).read_text())
             self.assertEqual(set(data), {"schema_version", "selection_mode", "excluded_blind_targets",
                                          "target_venue", "exemplars", "synthesized_style_contract"})
-            self.assertEqual(data["schema_version"], "3.0")
+            self.assertEqual(data["schema_version"], "3.1")
             reports.append(data)
         return reports
 
@@ -153,6 +153,46 @@ Another paragraph with Fig.~1. % \cite{notReal}
         self.assertEqual(metrics["citation_groups_per_10_sentences"], 15.0)
         self.assertEqual(scout.density(r"\begin{figure}\end{figure}")["density_metrics"]["figure_table_refs_per_10_sentences"], 0.0)
         self.assertGreater(scout.density("Figure 1. Table 2.")["density_metrics"]["figure_table_refs_per_10_sentences"], 0.0)
+
+    def test_strict_density_and_schema_totals(self):
+        body = r"""We don't count $a+b$ \emph{math} or \citep{smith,jones} floats. 中文
+% hidden words
+\begin{table*}ignored words\end{table*}
+\begin{figure}more ignored\end{figure}
+\begin{equation}more ignored\end{equation}
+\begin{algorithm}ignored step\end{algorithm}
+state-of-the-art."""
+        self.assertEqual(scout.density(body)["word_count"], 9)
+        self.assertEqual(scout.empty_section()["word_count"], 0)
+        source = self.put("study.tex", r"\title{Study}\begin{abstract}Two words\end{abstract}\section{Method}" + body)
+        candidates, report = self.run_scout("--user-exemplars", source)
+        for output in (candidates, report):
+            dna = output["exemplars"][0]["section_dna"]
+            self.assertEqual(dna["method"]["word_count"], 9)
+            self.assertEqual(dna["introduction"]["word_count"], 0)
+            self.assertTrue(all(type(s["word_count"]) is int for s in dna.values()))
+        self.assertEqual(report["exemplars"][0]["total_word_count"], 11)
+
+    def test_consensus_word_median_including_missing_sections(self):
+        rows = [{"section_dna": scout.section_dna("# Method\n" + "word " * n)} for n in (91, 0, 7)]
+        consensus = scout.synthesize_contract(rows)["section_consensus"]
+        self.assertEqual(consensus["method"]["word_count"], 7)
+        self.assertTrue(all(type(s["word_count"]) is int for s in consensus.values()))
+        self.assertEqual(scout.synthesize_contract([])["section_consensus"]["abstract"]["word_count"], 0)
+
+    def test_legacy_offline_word_counts_and_invalid_values(self):
+        dna = scout.section_dna()
+        for section in dna.values():
+            del section["word_count"]
+        legacy = self.put("legacy.json", json.dumps({"schema_version": "3.0", "exemplars": [
+            {"title": "Legacy study", "section_dna": dna}]}))
+        candidates, report = self.run_scout("--offline-input", legacy)
+        self.assertTrue(all(s["word_count"] == 0 for s in candidates["exemplars"][0]["section_dna"].values()))
+        self.assertEqual(report["exemplars"][0]["total_word_count"], 0)
+        for value in (True, False, -1, 1.5, "10", None):
+            dna["method"]["word_count"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "word_count"):
+                scout.validate_section_dna(dna)
 
     def test_offline_section_dna_is_schema_validated(self):
         row = {"title": "Bad", "section_dna": {key: scout.empty_section() for key in scout.SCHEMA_SECTIONS}}

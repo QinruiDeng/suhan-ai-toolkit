@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter, defaultdict
+import heapq
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ import tokenize
 
 # Specific phrases get more weight than shared terms like "agent" or "flow".
 DOMAINS = {
-    "Embodied AI / Robotics / VLN / VLA": "embodied ai|robotics|robot|vln|vla|vision language navigation|vision language action|habitat|manipulation|navigation|grasp|mujoco|isaac",
+    "Embodied AI / Robotics / VLN / VLA": "embodied ai|robotics|robot|vln|vla|vision language navigation|vision and language navigation|vision language action|habitat|manipulation|navigation|grasp|mujoco|isaac|uav|drone|citynav|waypoint|navgym|aerial navigation|r2r|airsim|maniskill|sim2real",
     "3D Vision / Gaussian Splatting / NeRF": "3d vision|gaussian splatting|3dgs|nerf|radiance field|point cloud|3d reconstruction|gaussian rasterization",
     "Generative / Diffusion / Flow": "diffusion|ddpm|ddim|dpm|sd3|dit|flow matching|rectified flow|denoising|generative|score matching|latent diffusion|flow",
     "LLM / Reasoning / Agent": "llm|llms|large language model|reasoning|chain of thought|agent|agents|tool use|llama|rag",
@@ -28,7 +29,15 @@ GENERAL = "General Deep Learning"
 CONFIG = {".yaml", ".yml", ".toml", ".json", ".ini", ".cfg"}
 CONFIG_DIRS = {"config", "configs", "conf"}
 DATASET_DIRS = {"dataset", "datasets"}
-NON_RESULTS = DATASET_DIRS | {"data", "test_cases", "tests", "assets", "examples"}
+DATASET_HELPERS = set("__init__ base utils common transforms registry builder sampler collate dataset datasets "
+                      "misc helpers factory loader dataloader wrapper config constants types".split())
+NON_RESULTS = DATASET_DIRS | {"data", "test_cases", "tests", "assets", "examples", "data_examples", "data_jsonl"}
+NON_RESULT_NAMES = {"mapping.json", "example.json", "sample.json", "demo.json", "schema.json",
+                    "package.json", "tsconfig.json"}
+VENDOR_PREFIXES = ("third_party", "thirdparty", "vendor", "external", "extern", "submodules", "deps",
+                   "llama-factory", "llamafactory", "open-r1", "open_r1", "transformers", "diffusers",
+                   "mmcv", "mmdetection", "mmsegmentation", "verl", "megatron", "deepspeed", "detectron2",
+                   "accelerate", "peft", "trl", "vllm", "sglang", "ultralytics")
 RESULT = {".csv", ".json", ".jsonl", ".log"}
 SKIP = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist", ".tox", ".cache",
         "tmp", ".ask-sol"}
@@ -57,9 +66,33 @@ VIZ = {
 }
 
 
-def files(root, output, datasets=None):
+def detect_vendored_dirs(root):
+    root = Path(root)
+    found = []
     for directory, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP and not d.startswith("."))
+        path = Path(directory)
+        relative = path.relative_to(root)
+        if relative.parts:
+            markers = {"setup.py", "setup.cfg", "pyproject.toml", ".git"}
+            package = bool(markers.intersection(names) or ".git" in dirs)
+            if path.name.lower().startswith(VENDOR_PREFIXES) or (
+                    package and any(n.upper().startswith("LICENSE") and (path / n).is_file() for n in names)):
+                found.append(relative.as_posix())
+        dirs[:] = [d for d in dirs if d not in SKIP and not d.startswith(".")] if len(relative.parts) < 2 else []
+    return sorted(found)
+
+
+def _is_vendored(file, vendored):
+    parts = Path(file).parts[:-1]
+    if vendored is None:
+        return any(part.lower().startswith(VENDOR_PREFIXES) for part in parts[:2])
+    return any("/".join(parts[:i]) in vendored for i in range(1, min(2, len(parts)) + 1))
+
+
+def _walk_files(root, output, datasets=None, exclude=()):
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP and not d.startswith(".")
+                         and Path(directory, d) not in exclude)
         if datasets is not None and Path(directory).name.lower() in DATASET_DIRS:
             datasets.update(d for d in dirs if not Path(directory, d).is_symlink())
         for name in sorted(names, key=lambda n: (not n.lower().startswith("readme"), n)):
@@ -71,18 +104,53 @@ def files(root, output, datasets=None):
                 yield path
 
 
-def path_weight(file):
+def files(root, output, datasets=None, max_files=400, vendored=None):
+    if max_files <= 0:
+        return
+    root = Path(root)
+    vendored = detect_vendored_dirs(root) if vendored is None else vendored
+    # Traverse each vendored tree once, even when a nested package was also detected.
+    roots = [root / d for d in vendored if Path(d).parent.as_posix() not in vendored]
+    remaining = max_files
+    task_terms = set()
+    for path in _walk_files(root, output, datasets, set(roots)):
+        yield path
+        remaining -= 1
+        if remaining <= 0:
+            return
+        if roots:
+            task_terms.update(re.findall(r"[a-z][a-z0-9]{3,}", path.stem.lower()))
+
+    if not roots:
+        return
+    task_terms.difference_update({"train", "test", "eval", "main", "init", "config", "utils", "model"})
+    task_terms.update(DOMAINS["Embodied AI / Robotics / VLN / VLA"].split("|"))
+
+    def priority(path):
+        stem = path.stem.lower()
+        script = path.suffix.lower() == ".py" and stem != "__init__"
+        example = any(p.lower() in {"examples", "tests", "test"} for p in path.relative_to(root).parts)
+        task = any(t in task_terms for t in re.findall(r"[a-z][a-z0-9]+", stem))
+        return (not script, not task, example or stem.startswith("test_"), path)
+
+    candidates = (p for directory in roots for p in _walk_files(directory, output))
+    yield from heapq.nsmallest(min(remaining, 120, max_files // 3), candidates, key=priority)
+
+
+def path_weight(file, vendored=None):
+    if _is_vendored(file, vendored):
+        return 0.15
     path = Path(file.lower())
     if re.search(r"scorer|metric|eval|test|util", path.as_posix()):
         return 0.5
     if (any(part.startswith(("train", "solver", "agent", "policy")) for part in path.parts)
             or set(path.parts[:-1]) & ({"scripts", "models", "core"} | CONFIG_DIRS)):
-        return 3
+        return 1.5
     return 1
 
 
-def infer_domain(hits):
-    weights = {p: path_weight(p) for terms in hits.values() for paths in terms.values() for p in paths}
+def infer_domain(hits, vendored=None):
+    weights = {p: path_weight(p, vendored) for terms in hits.values() for paths in terms.values() for p in paths}
 
     # Cap repeated signals at the three strongest files, independent of traversal order.
     def support(paths):
@@ -249,11 +317,14 @@ def analyze(root, max_files=400, output=None):
     experiments = {k: [] for k in ("train_scripts", "eval_scripts", "configs", "result_files",
                                     "readme_reported_tables_or_metrics")}
     viz_sources = {}
-    for index, path in enumerate(files(root, output, datasets)):
-        if index >= max_files:
-            break
+    vendored = detect_vendored_dirs(root)
+    vendor_set = set(vendored)
+    for path in files(root, output, datasets, max_files, vendored):
         file, suffix = path.relative_to(root).as_posix(), path.suffix.lower()
+        vendor = _is_vendored(file, vendor_set)
         folders = set(Path(file.lower()).parts[:-1])
+        if not vendor and suffix == ".py" and folders & DATASET_DIRS and path.stem.lower() not in DATASET_HELPERS:
+            datasets.add(path.stem.lower())
         config_path = bool(folders & CONFIG_DIRS) or "config" in path.stem.lower()
         python_config = suffix == ".py" and config_path
         readme = path.name.lower().startswith("readme")
@@ -277,7 +348,8 @@ def analyze(root, max_files=400, output=None):
                                  ("eval_scripts", r"eval(?:uate|uation)?|test|benchmark|infer(?:ence)?|predict")):
                 if re.search(r"(?:^|[_.-])(?:" + pattern + r")(?:$|[_.-])", path.stem, re.I):
                     experiments[key].append(file)
-        result = suffix in RESULT and not folders & NON_RESULTS and (
+        eligible = not vendor and path.name.lower() not in NON_RESULT_NAMES and not folders & NON_RESULTS
+        result = eligible and suffix in RESULT and (
             suffix != ".json" or (not config_path and (
                 re.search(r"result|metric|prediction|score|output|eval|history|report|log", file, re.I)
                 or (METRIC.search(content) and not re.search("setting|param", file, re.I)))))
@@ -291,9 +363,12 @@ def analyze(root, max_files=400, output=None):
                 if line.count("|") >= 2 or METRIC.search(line))
         sample = file + "\n" + content[:65536]
         metrics.update(m.group().lower() for m in METRIC.finditer(sample.replace("_", " ")))
-        datasets.update(m.group() for m in DATASET.finditer(sample.replace("_", " ")))
-        if suffix in CONFIG and not result:
-            datasets.update(re.findall(r"""(?im)\b(?:dataset|dataset_name|data_set)["']?\s*[:=]\s*["']?([\w./-]+)""", content))
+        if not vendor:
+            datasets.update(m.group() for m in DATASET.finditer(sample.replace("_", " ")))
+            if suffix in CONFIG and not result:
+                names = re.findall(r"""(?im)\b(?:dataset|dataset_name|data_set)["']?\s*[:=]\s*["']?([^\s'",}\]]+)""", content)
+                datasets.update(n for n in names if re.fullmatch(r"[\w-]+(?:[./][\w-]+)*", n)
+                                and Path(n).suffix.lower() not in CONFIG)
         evidence = file + " " + symbols if suffix == ".py" and not python_config else sample
         # Preserve mixed-case acronyms such as NeRF alongside split CamelCase names.
         expanded = re.sub(r"(?<=[a-z])(?=[A-Z][a-z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", evidence)
@@ -314,7 +389,13 @@ def analyze(root, max_files=400, output=None):
                     # Singular and plural spellings are one signal per file.
                     key = term[:-1] if term in {"advantages", "rewards"} else term
                     hits[area][key].add(file)
-    experiments.update(datasets_detected=sorted(datasets), metrics_detected=sorted(metrics))
+    # Files arrive project-first. Keep at most five secondary examples per populated list.
+    for entries in (models, math, stages):
+        first_vendor = next((i for i, item in enumerate(entries) if _is_vendored(item["file"], vendor_set)), None)
+        if first_vendor:
+            del entries[first_vendor + 5:]
+    unique = {name.casefold(): name for name in sorted(datasets)}
+    experiments.update(datasets_detected=sorted(unique.values()), metrics_detected=sorted(metrics))
     figures = []
     if models or stages:
         components = models or stages
@@ -332,8 +413,8 @@ def analyze(root, max_files=400, output=None):
                          rationale=(f"Found {topic} evidence in {source}" if source else
                                     f"No {topic} script, configuration or result found. Collect " + ", ".join(required)),
                          required_data=required))
-    return dict(schema_version="3.0", repo_root=str(root), project_name=root.name,
-                inferred_domain=infer_domain(hits), architecture_graph=dict(model_classes=models, pipeline_stages=stages),
+    return dict(schema_version="3.1", repo_root=str(root), project_name=root.name, vendored_dirs_detected=vendored,
+                inferred_domain=infer_domain(hits, vendor_set), architecture_graph=dict(model_classes=models, pipeline_stages=stages),
                 losses_and_math_candidates=math, figure_candidates=figures,
                 existing_experiments=experiments, viz_gap_signals=gaps)
 

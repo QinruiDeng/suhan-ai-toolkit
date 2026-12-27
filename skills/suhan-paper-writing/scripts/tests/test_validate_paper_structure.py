@@ -11,6 +11,24 @@ sys.path.insert(0, str(SCRIPTS))
 import validate_paper_structure as validator
 
 
+REPORT = """# E1 E2 E3
+## Title / Abstract
+## Introduction
+## Related Work
+## Method
+## Experiments
+## Conclusion
+| Paragraph | Exemplar |
+| --- | --- |
+| P01 | [E1] |
+## Length and density comparison
+| Sample | Words | Pages |
+| --- | ---: | ---: |
+| [E2] | 5000 | 未载 |
+## Originality review
+"""
+
+
 def paper(last="Performance is limited by memory.", method=None):
     if method is None:
         method = r"See Fig.~\ref{fig:net}. \begin{align}x=1\end{align}"
@@ -154,7 +172,10 @@ class PaperTests(unittest.TestCase):
                          "missing blueprint figure/table label: tab:a", "missing blueprint core citation: c"})
         bib.write_text("@article{a,}\n@book{b,}\n@book{c,}", encoding="utf-8")
         text = paper().replace("Intro.", "We propose a model.").replace("Results.", r"Results.\label{tab:a}\cite{c}\ref{tab:a}")
-        self.assertEqual(self.check(text, blueprint=plan, bib=bib), ([], []))
+        errors, warnings = self.check(text, blueprint=plan, bib=bib)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("short paper", warnings[0])
 
     def test_blueprint_math_and_figure_slots(self):
         plan = self.put("slots.json", json.dumps({"math_and_figure_slots": [
@@ -230,8 +251,114 @@ Memory is limited.
 ## References
 Smith et al. (2025).
 """
-        self.assertEqual(validator.validate(self.put("p.md", text)), ([], []))
+        errors, warnings = validator.validate(self.put("p.md", text))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("short paper", warnings[0])
         self.assertIn(validator.LIMIT_ERROR, validator.validate(self.put("p.md", text.replace("limited", "ample")))[0])
+
+    def test_strict_prose_count(self):
+        text = r"""\documentclass{article}
+\begin{document}\section{Ignored title}
+Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
+\label{hidden:label}\citep[see][p. 1]{hidden,key}\ref{fig:hidden}
+\footnote{hidden \textbf{note}}$inline math$ $$display math$$ \(inline\) \[display\]
+\appendix More hidden words\end{document}"""
+        self.assertEqual(validator.count_prose_words(text), 8)
+        for env in ("figure", "table*", "equation", "align*", "gather", "comment", "algorithm", "algorithmic"):
+            with self.subTest(env=env):
+                self.assertEqual(validator.count_prose_words(
+                    rf"left \begin{{{env}}}hidden text\end{{{env}}} right"), 2)
+        self.assertEqual(validator.count_prose_words("# Header\nVisible text\n## References\nIgnore"), 2)
+
+    def test_venue_thresholds_and_section_scope(self):
+        original = paper()
+        size = validator.count_prose_words(original)
+        for venue in ("iclr", "neurips", "eccv", "cvpr", "iccv", "icml", "acl", "emnlp", "ieee", "auto"):
+            limit = 3800 if venue in ("iclr", "neurips", "eccv") else 3600
+            for count in (limit - 1, limit):
+                with self.subTest(venue=venue, count=count):
+                    draft = original.replace("Intro.", "Intro. " + "word " * (count - size))
+                    errors, warnings = self.check(draft, venue=venue)
+                    self.assertFalse(errors)
+                    short = [item for item in warnings if "short paper" in item]
+                    self.assertEqual(len(short), int(count < limit))
+                    if short:
+                        self.assertIn(str(count), short[0])
+                        self.assertIn("full-length", short[0])
+        self.assertFalse(any("short paper" in w for w in self.check(original, scope="section")[1]))
+
+    def test_acl_table_caption_order(self):
+        for env in ("table", "table*"):
+            for venue in ("acl", "emnlp", "cvpr"):
+                for position in ("above", "below", "missing"):
+                    tab = r"\begin{tabularx}data\end{tabularx}"
+                    caption = r"\caption[short]{Title}"
+                    row = {"above": caption + tab, "below": tab + caption, "missing": tab}[position]
+                    comment = r"\begin{comment}\caption{hidden}\end{comment}" + "% \\caption{comment}\n"
+                    text = rf"\begin{{{env}}}" + comment + row + rf"\end{{{env}}}"
+                    errors, warnings = self.check(text, scope="section", venue=venue)
+                    self.assertFalse(errors)
+                    self.assertEqual(any("below the table" in w for w in warnings),
+                                     position == "above" and venue in ("acl", "emnlp"))
+
+    def test_imitation_required_elements(self):
+        missing = self.root / "missing.md"
+        self.assertTrue(self.check(paper(), imitation_report=missing)[0])
+        for content in (" ", REPORT.replace("E3", "E30"), REPORT.replace("| P01 | [E1] |", "P01 [E1]"),
+                        REPORT.replace("P01", "entry"), REPORT.replace("## Originality review", ""),
+                        REPORT.replace("## Length and density comparison", "")):
+            with self.subTest(content=content):
+                self.assertTrue(self.check(paper(), imitation_report=self.put("report.md", content))[0])
+        for name in ("Title / Abstract", "Introduction", "Related Work", "Method", "Experiments", "Conclusion"):
+            report = self.put("report.md", REPORT.replace(name, ""))
+            self.assertTrue(self.check(paper(), imitation_report=report)[0])
+
+    def test_imitation_bilingual_mapping_and_word_columns(self):
+        for number in ("P01", "P1", "1"):
+            report = self.put("report.md", REPORT.replace("P01", number))
+            errors, warnings = self.check(paper(), imitation_report=report)
+            self.assertFalse(errors)
+            self.assertFalse(any("Imitation report" in w for w in warnings))
+        chinese = """# [E1] [E2] [E3]
+## 逐段映射
+|板块|段号|参考|
+|---|---|---|
+|题摘|P01|E1|
+|引言|P02|E2|
+|相关工作|P03|E3|
+|方法|P04|E1|
+|实验|P05|E2|
+|结论|P06|E3|
+## 体量与密度对标
+|对象|正文英文词|
+|---|---|
+|[E1]|未提供|
+## 六节四项独立性复核"""
+        for value in ("未提供", "未载"):
+            report = self.put("report.md", chinese.replace("未提供", value))
+            errors, warnings = self.check(paper(), imitation_report=report)
+            self.assertFalse(errors)
+            self.assertTrue(any("word counts unavailable" in item for item in warnings))
+
+    def test_cli_word_stats_and_report_status(self):
+        draft = self.put("p.tex", paper())
+        cmd = [sys.executable, "-B", str(SCRIPTS / "validate_paper_structure.py"), str(draft), "--venue", "eccv"]
+        output = subprocess.check_output(cmd, text=True)
+        total = validator.count_prose_words(paper())
+        self.assertIn(f"Word count: {total}", output)
+        report = self.put("report.md", REPORT)
+        data = json.loads(subprocess.check_output(cmd + ["--json", "--imitation-report", str(report)]))
+        self.assertEqual(data["schema_version"], "3.1")
+        self.assertTrue(data["imitation_report_checked"])
+        self.assertEqual(data["word_count"], total)
+        self.assertEqual(data["section_word_counts"]["abstract"], 1)
+        self.assertEqual(sum(data["section_word_counts"].values()), total)
+        self.assertEqual(data["venue_word_budget"], {"min_warning": 3800, "recommended_min": 5200,
+                                                     "recommended_max": 7500})
+        result = subprocess.run(cmd + ["--json", "--imitation-report", str(self.root / "absent")], capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["error_count"], 1)
 
     def test_cli_codes_and_json(self):
         cmd = [sys.executable, "-B", str(SCRIPTS / "validate_paper_structure.py"), "--json"]
@@ -239,6 +366,7 @@ Smith et al. (2025).
             result = subprocess.run(cmd + [str(self.put("p.tex", paper(last)))], text=True, capture_output=True)
             self.assertEqual(result.returncode, code)
             self.assertEqual(json.loads(result.stdout)["error_count"], code)
+            self.assertFalse(json.loads(result.stdout)["imitation_report_checked"])
             self.assertTrue(any("Introduction" in w for w in json.loads(result.stdout)["warnings"]))
         for args in (["missing.tex"], ["--venue", "other"], ["--blueprint", str(self.put("bad.json", "{"))]):
             result = subprocess.run(cmd + [str(self.root / "p.tex")] + args, capture_output=True)
