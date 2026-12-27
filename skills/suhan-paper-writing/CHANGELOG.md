@@ -11,10 +11,11 @@
   - `experiments-viz-planner.md`：严格区分三类证据状态（零编造数字），内置 9 类顶会高价值实验可视化图表推荐引擎与《可补充实验与可视化图表建议单》模板。
   - `abstract-conclusion.md`：确立题摘四步压缩链与 **Conclusion 最后一个完整句子必须写明具体可验证 Limitation** 的硬性规范。
 - **全流程质量与零依赖自动化工具集 (`scripts/`)**：
-  - 新增 `scripts/repo_analyzer.py`（AST 静态剖析模型架构、数学/Loss 候选、实验资产与可视化缺口，输出 `repo_fact_sheet.json`）。
-  - 新增 `scripts/exemplar_scout.py`（四源检索 + 用户 PDF/TeX/arXiv 导入 + 盲测 `--exclude` 别名硬过滤，输出严格符合 Schema 的 `exemplar_dna_skeleton.json`）。
-  - 重构 `scripts/validate_paper_structure.py`（多顶会六板块检查、Method 公式与图引用覆盖审计、**Conclusion 末句 Limitation 硬错误门控**、蓝图核对、去 AI 腔告警与 `--json` 输出），配套 26+ 项纯标准库 `unittest` 单元测试。
+  - 新增 `scripts/repo_analyzer.py`（AST 静态剖析模型架构、核心路径加权领域识别、Python 配置与真实数据集目录检测、训练循环内联数学/Loss 候选提取、7 类标准可视化缺口信号与归档目录排除，输出 `repo_fact_sheet.json`）。
+  - 新增 `scripts/exemplar_scout.py`（四源检索 + 用户 PDF/TeX/MD/TXT/arXiv 导入 + 读正文前置盲测 `--exclude` 与通用 URL 别名硬过滤 + 离线 DNA Schema 白名单校验 + 中英文准确分句与引用簇密度统计 + 零虚构书目输出 `exemplar_dna_skeleton.json`）。
+  - 重构 `scripts/validate_paper_structure.py`（多顶会六板块检查、Method 公式与图引用覆盖审计、**Conclusion 末句 Limitation 强语义硬门控（拦截否定句/泛化套话/纯展望句）**、蓝图 `math_and_figure_slots` 核对、源码泄漏/贡献结构/微段碎片与去 AI 腔告警及 `--json` 输出），配套 **46 项**纯标准库 `unittest` 单元测试全部通过。
   - 升级 `references/anti-defensive-writing.md`（保留 `anti-defensive-source/` 上游原文与 MIT 许可）、`references/research-and-citation-audit.md`、`references/quality-rubric-and-redteam.md`（7 维 100 分制 Rubric + 2026 顶会原文盲测协议）与 `references/release-and-archive.md`。
+- **多轮真实 2026 顶会盲测闭环验收**：以 ICLR 2026 Oral 开源项目 `NVlabs/DiffusionNFT` 为盲测对象完成 2 轮“盲写初稿 → 对照原文红队批判 → 返修 Skill 根因 → 复测”，七维总分由 Round 1 的 **80/100** 提升至 Round 2 的 **94/100**（全 7 维达标，英文 `.tex` 与同步中文阅读稿均 0 errors / 0 warnings）。
 - **剥离旧单项目私有内容**：移除绑定 YOLO-DSF 番茄检测的 `project-profile.md` 等 8 份旧版视觉专属文档（已归档于 `tmp/`）。
 
 # v2.2 — 2026-12-17

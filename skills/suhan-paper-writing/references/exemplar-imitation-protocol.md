@@ -53,6 +53,8 @@ run_exemplar_scout() {
 
 ## ③ 逐篇逆向拆解，生成 exemplar_dna.json
 
+`scripts/exemplar_scout.py` 输出的 `exemplar_dna_skeleton.json` 为**工作底稿**：对缺失的 `year`、`url` 保留 `null`（绝不虚构默认年份或假链接），对本地 `.md`/`.txt` 用户输入如实标为 `markdown`/`text` 并在 `stderr` 告警。进入步骤④前，须经人工或检索补全 3 篇完整书目信息并产出严格通过 [JSON Schema](../templates/micro-exemplar-schema.json) 校验的正式 `exemplar_dna.json`。
+
 按 [JSON Schema](../templates/micro-exemplar-schema.json) 填写版本、选择方式、排除集、会刊和三项 `exemplars`。每项写 `id`、`title`、`venue`、`year`、`url`、`source_type`、`why_direction_matched` 和 `section_dna`。优先用规范 DOI 或稳定论文编号作唯一标识。本地文件可用绝对 `file:///` URI，公开稿不得带入本地路径。仅书目身份字段保留必要原名。
 
 **统一计数**　以正式正文为准，复原跨栏与跨页的连续段落，排除页眉、脚注、图注、表内文字、独立公式、附录和参考文献的正文计数。列表中每个完整论述项按一段。按主导功能将合并章节的每段只归一处，标题不算摘要段。若确无相应功能，段数和四项密度为零，三个列表为空。无法读取与确实缺节须分开，前者退回选文。

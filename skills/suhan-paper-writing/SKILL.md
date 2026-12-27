@@ -42,7 +42,7 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
        --out <work_dir>/exemplars
      ```
    - **用户自备小模板**：若用户直接提供 1–3 篇参考论文（本地 `.pdf`/`.tex`/`.md`/`.txt` 或 arXiv ID/URL），传入 `--user-exemplars <path_or_url>`（可重复；提供 1–2 篇时可走混合模式补齐至 3 篇）。
-2. **逆向提炼 `exemplar_dna.json`**：阅读 3 篇小模板完整正文，按 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 逐板块填满 `paragraph_count`、`rhetorical_moves`、抽象 `transition_patterns`（仅允许封闭 `[SLOT]` 语法，严禁原句）、四项 `density_metrics`、`special_devices` 及 `synthesized_style_contract` 共识。
+2. **逆向提炼 `exemplar_dna.json`**：`exemplar_scout.py` 先生成工作底稿 `exemplar_dna_skeleton.json`（绝不虚构缺失的 `year`/`url`，本地笔记保留真实 `markdown`/`text` 类型并告警提示待核补）。进入 Stage 3 前，阅读 3 篇小模板完整正文，补齐正式书目字段（`year`、`url` 及 `pdf|arxiv|tex` 来源类型）并按 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 逐板块填满 `paragraph_count`、`rhetorical_moves`、抽象 `transition_patterns`（仅允许封闭 `[SLOT]` 语法，严禁原句）、四项 `density_metrics`、`special_devices` 及 `synthesized_style_contract` 共识，通过 Draft 2020-12 校验后落盘为正式 `exemplar_dna.json`。
 
 ### Stage 2：联动 `suhan-paper-research` 调研真实痛点与 Related Work 证据包
 
