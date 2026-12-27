@@ -7,16 +7,16 @@
 ```text
 suhan-ai-toolkit/
 ├── plugins/
-│   └── suhan-ai-team/            # 双模型科研协作插件 (v2.2.0)
+│   └── suhan-ai-team/            # 多 Astra 并发科研协作插件 (v2.5.0)
 │       ├── plugin.json           # 插件清单
-│       ├── rules/AGENTS.md       # 总指挥与执行官协作规则
+│       ├── rules/AGENTS.md       # 总指挥与多执行官并发协作规则
 │       ├── skills/gpt-prompt-architect/  # GPT-6.3-Astra 专用提示词编译器
-│       ├── scripts/ask-sol       # 派活与会话管理脚本
+│       ├── scripts/ask-sol       # 单路/舰队派活、worktree 隔离与合并脚本
 │       ├── INTERFACES.md         # 跨 Skill 联动标准接口规范
 │       └── USER_GUIDE.md         # 使用手册
 └── skills/
-    ├── suhan-paper-writing/      # IEEE 视觉论文写作与审稿技能 (v2.0001 / v2.1)
-    ├── suhan-paper-research/     # 普适科研文献深度调研与选题雷达技能 (v1.0002)
+    ├── suhan-paper-writing/      # IEEE 视觉论文写作与审稿技能 (v2.2)
+    ├── suhan-paper-research/     # 普适科研文献深度调研与选题雷达技能 (v1.0003)
     ├── suhan-ppt-skill/          # 科研论文汇报 PPTX 技能（用户自有模板优先 + 三套 UESTC 备选模板）
     └── suhan-cvpr-fig/           # CVPR/ICLR/NeurIPS 论文主图与模块图闭环绘制 + 原生可编辑 PPTX 重构技能
 ```

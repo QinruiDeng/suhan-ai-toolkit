@@ -157,7 +157,12 @@ class SlideHTML:
             coords = " ".join(f"{x if geom=='rightArrow' else w-x},{y}" for x,y in points)
             element = f'<polygon points="{coords}"/>'
         elif geom in ("line", "straightConnector1"):
-            element = f'<line x1="0" y1="0" x2="{w}" y2="{h}"/>'
+            xf = props.find("a:xfrm", NS)
+            fh = xf is not None and xf.get("flipH") in ("1", "true")
+            fv = xf is not None and xf.get("flipV") in ("1", "true")
+            x1, x2 = (w, 0) if fh else (0, w)
+            y1, y2 = (h, 0) if fv else (0, h)
+            element = f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"/>'
         else:
             radius = 0
             if geom == "roundRect":

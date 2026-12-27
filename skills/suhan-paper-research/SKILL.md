@@ -28,10 +28,10 @@ description: 普适性（领域无关）科研论文深度调研、1–5 大类 
    - 如已确定该领域的专属两级分类，可通过 `--taxonomy <taxonomy.json>` 传入 1–5 大类 × 小方向规则；
    - 自动按 **`v1.0001`、`v1.0002`…**（`--bump major` 升为 `v2.0000`）导出 `survey_report_v1.xxxx.md`、`papers_v1.xxxx.json`、`references_v1.xxxx.bib`，并在新版本提交成功后自动将前代版本产物归档移入该项目目录的 `tmp/suhan-paper-research/`（可通过 `--tmp-dir` 显式指定项目 `tmp/` 路径）。
 3. **版本对齐与跨源去重**：优先按 `DOI` / `arXiv ID` / 规范化标题对齐，区分正式录用顶会与 `arXiv preprint`，绝不把预印本脑补成顶会录用。
-4. **深度原文取证（引擎 2：按需调用 `suhan-ai-team` 的 Sol `high`）**：
-   对于筛选出的核心代表论文，若摘要未披露 GitHub 仓库、数据集官方链接或完整创新点清单，**通过标准接口调用 Sol (`high`) 联网核验原文**：
+4. **深度原文取证（引擎 2：按需调用 `suhan-ai-team` 的 GPT-6.3-Astra `high`，多篇可 `--fleet` 并发）**：
+   对于筛选出的核心代表论文，若摘要未披露 GitHub 仓库、数据集官方链接或完整创新点清单，**通过标准接口调用 Astra (`high`) 联网核验原文**（论文数量多时可用 `ask-sol --fleet` 拆成多个并发 `--research` Worker 提速）：
    ```bash
-   bash ~/.local/bin/ask-sol --research --model sol --effort high \
+   bash ~/.local/bin/ask-sol --research --effort high \
      --caller suhan-paper-research --json <project_dir> \
      "逐篇联网核验以下论文的正式发表状态、论文链接、真实 GitHub 源码链接、数据集官方链接，并忠实提取原文 Introduction 中列出的全部创新点（查不到直说信息不足，严禁编造）：..."
    ```
@@ -66,5 +66,5 @@ description: 普适性（领域无关）科研论文深度调研、1–5 大类 
 ## 二、与其他独立 Skill 的解耦联动
 
 本 Skill 保持完全独立，通过标准文件与 CLI 接口按需联动：
-- **向上联动 `suhan-ai-team` (`ask-sol`)**：用 `--research --model sol --effort high` 做深度原文/代码/数据集核验；选中目标基线论文后，直接把 GitHub 仓库与数学模块整理成 `--spec` 任务单派给 **Astra (`high`)** 用 PyTorch 复现。
-- **向下联动 `internal-paper-writing-v2-1`**：本 Skill 导出的 `references_v1.xxxx.bib` 与 `papers_v1.xxxx.json` 可直接作为写 Related Work 与全量 Google Scholar 引文核验的输入。
+- **向上联动 `suhan-ai-team` (`ask-sol v2.5.0`)**：单路用 `--research --effort high` 或多路线用 `--fleet` 并发多个 Astra 做深度原文/代码/数据集核验；选中目标基线论文后，直接把 GitHub 仓库与数学模块整理成 `--spec` 或 `--fleet` 任务单派给 **GPT-6.3-Astra (`high`)** 用 PyTorch 复现。
+- **向下联动 `suhan-paper-writing`**：本 Skill 导出的 `references_v1.xxxx.bib` 与 `papers_v1.xxxx.json` 可直接作为写 Related Work 与全量 Google Scholar 引文核验的输入。
