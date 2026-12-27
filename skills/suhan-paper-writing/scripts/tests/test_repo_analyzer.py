@@ -62,6 +62,21 @@ def unrelated():
         self.assertNotIn("unrelated", candidates)
         self.assertEqual(sheet["figure_candidates"][0]["source_files"], ["net.py"])
 
+    def test_nested_forward_calls_are_postorder(self):
+        self.put("nested.py", """class Nested(nn.Module):
+    def forward(self, x):
+        return decode(encode(x))
+""")
+        model = analyzer.analyze(self.root)["architecture_graph"]["model_classes"][0]
+        self.assertEqual(model["forward_ops"], ["encode", "decode"])
+
+    def test_tmp_and_hidden_review_directories_are_excluded_from_results(self):
+        self.put("tmp/eval.json", "accuracy")
+        self.put(".ask-sol/eval.json", "accuracy")
+        self.put(".git/eval.json", "accuracy")
+        self.put("results/eval.json", "accuracy")
+        self.assertEqual(analyzer.analyze(self.root)["existing_experiments"]["result_files"], ["results/eval.json"])
+
     def test_domains_and_evidence(self):
         for phrase, area in (("VLN VLA", "Embodied"), ("Gaussian Splatting", "3D Vision"),
                              ("NeRF", "3D Vision"), ("flow_matching", "Generative"), ("chain-of-thought", "LLM"),

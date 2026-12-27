@@ -184,27 +184,53 @@ def final_sentence(body):
 
 
 def concrete_limitation(sentence):
-    s = sentence.lower()
-    # A positive result on a challenging benchmark does not itself identify a limitation.
-    s = re.sub(r'\bchallenging (?:(?:real[- ]world|vision) )?(?:datasets?|benchmarks?|tasks?|scenarios?|settings?|conditions?)\b', '', s)
-    if re.search(r'局限|限制|瓶颈|不足|受限|开销|假设|难以|依赖于|不适用|失败|仅适用|仍需', s):
-        return not re.fullmatch(r'(?:本方法|该方法|我们的方法|本文|本研究)?(?:仍|还)?(?:然)?(?:存在|有)(?:一些|一定的?)?(?:局限性?|限制|不足)', s)
-    if re.search(r'\b(?:no|without(?: any)?)\s+(?:known |significant |additional |extra )?'
+    s = sentence.casefold().strip()
+    if not s:
+        return False
+    if re.search(r'\b(?:no|without)\s+(?:any\s+)?(?:known\s+|significant\s+|additional\s+|extra\s+)?'
                  r'(?:limitations?|overhead|constraints?|bottlenecks?)\b', s):
         return False
-    if re.search(r'\b(?:limitation\w*|limited|limits?|constrain\w*|bottleneck\w*|assumption\w*|'
-                 r'overhead\w*|trade[ -]?offs?|fail(?:s|ed|ure\w*)?|restrict\w*|scope|challeng\w*|'
-                 r'bound(?:ed|s|ary|aries)?|struggl\w*|cannot|unable|suffer\w*|sensitive|'
-                 r'relies on|requires?|expensive|costly|lack\w*|degrad\w*|only works|depends on)\b', s):
-        return not re.fullmatch(r'(?:(?:our|the|this) (?:work|method|approach|model|study) )?'
-                                r'(?:has |faces |there (?:are|remain) )?(?:some |several |a few )?'
-                                r'(?:limitations?|constraints?|challenges?)(?: remain)?', s)
-    if re.search(r'\bremain\w*\b', s):
-        return bool(re.search(r'\b(?:open|unresolved|difficult|unclear|untested|unknown|poor|slow|high|low|unexplored|unsolved|problem\w*|an issue|to be (?:tested|evaluated|verified|seen))\b', s))
-    if 'future work' in s:
-        return bool(re.search(r'\b(?:address|mitigat\w*|reduc\w*|tackl\w*|overcome|improv\w*|extend\w*|scal\w*)\s+'
-                              r'(?!(?:it|this|that|these|our (?:work|method|model)|performance|results|accuracy)$)\w+', s))
-    return False
+    if re.search(r'\b(?:not\s+limited|free\s+of\s+limitation|without\s+limitation)\b', s):
+        return False
+    if re.search(r'没有(?:任何)?(?:限制|局限)|无(?:限制|局限)|不存在(?:限制|局限)', s):
+        return False
+    if 'future work' in s or '未来工作' in s or '未来将' in s:
+        return False
+
+    signal = re.search(
+        r'局限|限制|瓶颈|不足|受限|开销|假设|难以|依赖于|不适用|失败|仅适用|仍需|'
+        r'\b(?:limitation\w*|limited|limits?|constrain\w*|bottleneck\w*|assumption\w*|'
+        r'overhead\w*|trade[ -]?offs?|fail(?:s|ed|ure\w*)?|restrict\w*|scope|challeng\w*|'
+        r'bound(?:ed|s|ary|aries)?|struggl\w*|cannot|unable|suffer\w*|sensitive|'
+        r'relies on|requires?|expensive|costly|lack\w*|degrad\w*|only works|depends on)\b', s)
+    if not signal:
+        return False
+
+    # A signal alone, or a generic modifier, cannot establish the affected object,
+    # trigger, or consequence required by the conclusion gate.
+    generic = re.sub(r'\b(?:our|the|this|study|work|method|approach|model|paper|results?|'
+                     r'has|have|faces?|there|are|remain|some|several|a few|any|known|'
+                     r'could|can|be|is|are|will|still|only|more|less|difficult|cases?|'
+                     r'challenges?|limitations?|limitation|limited|limits?|constrain\w*|'
+                     r'bottleneck\w*|assumptions?|overhead\w*|trade[ -]?offs?|'
+                     r'fail(?:s|ed|ure\w*)?|restrict\w*|scope|narrow|bound(?:ed|s|ary|aries)?|'
+                     r'struggl\w*|cannot|unable|suffer\w*|sensitive|relies|requires?|'
+                     r'expensive|costly|lack\w*|degrad\w*|only works|depends|performance|'
+                     r'局限|限制|瓶颈|不足|受限|开销|假设|难以|依赖于|不适用|失败|仅适用|仍需|'
+                     r'relaxed|remain(?:s|ed)?|challenging|a|an|and|as|at|by|for|from|in|into|'
+                     r'of|on|or|so|than|that|to|under|with|due|when|where|therefore|because)\b', ' ', s)
+    generic = re.sub(r'[^\w\u3400-\u9fff]+', ' ', generic, flags=re.UNICODE).strip()
+    if not generic:
+        return False
+    if re.fullmatch(r'(?:could be )?relaxed', generic):
+        return False
+    if re.fullmatch(r'(?:difficult )?cases?', generic):
+        return False
+    if re.fullmatch(r'(?:more )?languages?', generic):
+        return False
+    if re.search(r'\b(?:challenging|difficult)\s+(?:datasets?|benchmarks?|tasks?|scenarios?|settings?|conditions?)\b', s):
+        return False
+    return True
 
 
 def grouped_keys(pattern, text):
@@ -224,17 +250,20 @@ def blueprint_keys(data):
             for key, item in value.items():
                 if key in {'figures', 'tables', 'planned_figures', 'planned_tables', 'figure_labels',
                            'table_labels', 'planned_figure_labels', 'planned_table_labels', 'figure_label',
-                           'table_label', 'figure_plan', 'table_plan', 'figure_table_plan', 'figures_and_tables'}:
+                           'table_label', 'figure_plan', 'table_plan', 'figure_table_plan', 'figures_and_tables',
+                           'math_and_figure_slots'}:
                     visit(item, 'label')
                 elif key in {'core_citations', 'core_references', 'core_citation_keys', 'citation_keys', 'required_citations'}:
                     visit(item, 'cite')
-                elif mode == 'label' and key in {'label', 'latex_label', 'figure_id', 'table_id'}:
+                elif mode == 'label' and key in {'label', 'id', 'latex_label', 'figure_id', 'table_id'}:
                     visit(item, mode)
                 elif mode == 'cite' and key in {'key', 'cite_key', 'citation_key', 'bibtex_key', 'bib_key', 'citekey'}:
                     visit(item, mode)
                 elif isinstance(item, (list, dict)):
                     visit(item)
         elif isinstance(value, str) and mode:
+            if mode == 'label' and value.strip().casefold().startswith('unnumbered '):
+                return
             target = labels if mode == 'label' else citations
             target.update(grouped_keys(r'\\label\{([^}]+)\}' if mode == 'label' else CITATION, value)
                           or {value.strip()})

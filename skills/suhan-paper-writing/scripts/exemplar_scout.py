@@ -12,7 +12,7 @@ import sys
 import time
 import unicodedata
 from urllib.error import HTTPError
-from urllib.parse import unquote, urlencode
+from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -45,17 +45,84 @@ VENUES = {
 ARXIV = re.compile(r'(?<![\w.])((?:\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7}))(?:v\d+)?(?!\w)', re.I)
 DOI = re.compile(r'(?<![\w.])(10\.\d{4,9}/[^\s?#]+)', re.I)
 SECTION_NAMES = {"related work": "related_work", "methodology": "method"}
+SCHEMA_SECTIONS = ("abstract", "introduction", "related_work", "method", "experiments", "conclusion")
+SCHEMA_MOVES = {
+    "context", "task", "prior_work", "comparison", "gap", "hypothesis", "motivation", "overview",
+    "mechanism", "contribution", "formulation", "assumption", "derivation", "proof", "training",
+    "inference", "protocol", "baseline", "metric", "result", "analysis", "ablation", "cost", "failure",
+    "implication", "limitation", "outlook", "summary",
+}
+SCHEMA_DEVICES = {
+    "question", "contrast_pair", "running_example", "contribution_list", "overview_figure", "algorithm",
+    "definition", "theorem", "proof", "inline_result", "failure_case", "summary_table", "cross_reference",
+}
+TRANSITION = re.compile(
+    r"^(?:CONTEXT|CLAIM|GAP|CAUSE|CONTRAST|QUESTION|ACTION|EVIDENCE|RESULT|SCOPE|LIMIT)\[SLOT\]"
+    r"(?: -> (?:CONTEXT|CLAIM|GAP|CAUSE|CONTRAST|QUESTION|ACTION|EVIDENCE|RESULT|SCOPE|LIMIT)\[SLOT\]){1,3}$"
+)
 
 
 def normalized(value):
     return re.sub(r'[\W_]+', '', unicodedata.normalize("NFKC", str(value)).casefold())
 
 
+def normalized_url(value):
+    text = unquote(str(value).strip())
+    match = re.search(r'https?://[^\s<>{}\[\]"\']+', text, re.I)
+    if match:
+        text = match.group(0)
+    text = text.rstrip('.,;:)]}>')
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return None
+    if parsed.scheme.casefold() not in {"http", "https"} or not parsed.netloc:
+        return None
+    host = parsed.hostname.casefold() if parsed.hostname else ""
+    if host.startswith("www."):
+        host = host[4:]
+    port = parsed.port
+    netloc = host
+    if port and not ((parsed.scheme.casefold() == "http" and port == 80) or
+                     (parsed.scheme.casefold() == "https" and port == 443)):
+        netloc += f":{port}"
+    path = parsed.path.rstrip("/") or "/"
+    return urlunsplit(("http", netloc, path, parsed.query, "")).casefold()
+
+
 def identifiers(value):
     value = unquote(str(value)).casefold()
-    keys = {"doi:" + item.rstrip(".,;") for item in DOI.findall(value)}
+    keys = {"doi:" + item.rstrip(".,;)]}") for item in DOI.findall(value)}
     keys.update("arxiv:" + item for item in ARXIV.findall(value.replace("/arxiv.", "/arxiv:")))
+    for match in re.finditer(r'https?://[^\s<>{}\[\]"\']+', value, re.I):
+        url = normalized_url(match.group(0))
+        if url:
+            keys.add("url:" + url)
     return keys
+
+
+def dedupe(values):
+    return list(dict.fromkeys(str(value) for value in values))
+
+
+def exclusion_parts(exclusions):
+    blocked, fragments = set(), set()
+    for rule in exclusions:
+        ids = identifiers(rule)
+        if ids:
+            blocked.update(ids)
+        elif normalized(rule):
+            fragments.add(normalized(rule))
+    return blocked, fragments
+
+
+def matches_exclusion(values, blocked, fragments):
+    keys = set()
+    for value in values:
+        keys.update(identifiers(value))
+    if keys & blocked:
+        return True
+    return any(fragment and fragment in normalized(value) for value in values for fragment in fragments)
 
 
 def row_keys(row):
@@ -72,13 +139,7 @@ def row_keys(row):
 
 def rank(rows, exclusions, venues, target, since):
     """Join transitively by any identifier before filtering, even for incomplete records."""
-    blocked, fragments = set(), set()
-    for rule in exclusions:
-        ids = identifiers(rule)
-        if ids:
-            blocked.update(ids)
-        elif normalized(rule):
-            fragments.add(normalized(rule))
+    blocked, fragments = exclusion_parts(exclusions)
 
     groups = {}
     owners = {}
@@ -193,9 +254,11 @@ def search(source, query, since, size):
 
 ABBREV = re.compile(r'\b(?:e\.g|i\.e|et al|cf|vs|fig|figs|eq|eqs|tab|sec|ref|dr|mr|ms|prof)\.', re.I)
 FIG_TAB_REF = re.compile(
-    r'\\(?:ref|cref|Cref|autoref)\*?\{[^}]*(?:fig|tab)[^}]*\}|\b(?:Fig(?:ure)?s?|Tab(?:le)?s?)\.?\s*\d+',
+    r'\\(?:ref|cref|Cref|autoref)\*?\{[^}]*(?:fig|tab)[^}]*\}|'
+    r'\b(?:Fig(?:ure)?s?|Tab(?:le)?s?)\.?[\s~]*\d+|[图表][\s~]*\d+',
     re.I,
 )
+BRACKET_CITATION = re.compile(r'\[(?=[^\]]*(?:@[\w:.-]+|\b\d+\b))[^\]]+\]')
 
 
 def empty_density():
@@ -220,7 +283,8 @@ def empty_section():
 def count_sentences(text):
     cleaned = ABBREV.sub("ABBR", prose(text))
     cleaned = re.sub(r'(?<=\d)\.(?=\d)', 'DEC', cleaned)
-    parts = [s.strip() for s in re.split(r'[.!?。！？]+(?:\s+|$)', cleaned) if re.search(r'[A-Za-z0-9\u4e00-\u9fff]', s)]
+    parts = [s.strip() for s in re.split(r'[.!?。！？]+', cleaned)
+             if re.search(r'[A-Za-z0-9\u4e00-\u9fff]', s)]
     return len(parts)
 
 
@@ -230,12 +294,8 @@ def density(body):
     if paragraphs and not sentences:
         sentences = paragraphs
     display_eqs = len(DISPLAY.findall(body.replace("$$", ""))) + body.count("$$") // 2
-    cit_groups = (len(re.findall(CITATION, body))
-                  + len(re.findall(r'(?<!\w)@[\w:.-]+|\[\d+(?:\s*[-,]\s*\d+)*\]', body)))
+    cit_groups = len(re.findall(CITATION, body)) + len(BRACKET_CITATION.findall(body))
     fig_tab_refs = len(FIG_TAB_REF.findall(body))
-    if not fig_tab_refs:
-        fig_tab_refs = (len(re.findall(r'\\begin\s*\{(?:figure|table)\*?\}|!\[[^]]*\]\(', body))
-                        + len(re.findall(r'^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?)+\s*$', body, re.M)))
     scale = (10.0 / sentences) if sentences else 0.0
     return {
         "paragraph_count": paragraphs,
@@ -286,18 +346,51 @@ def pdf_text(path):
     return None
 
 
-def user_exemplar(value):
+def _header_title(header, suffix):
+    if suffix == ".tex":
+        command = re.search(r'\\title\s*(?=\{)', header)
+        group = brace_group(header, command.end()) if command else None
+        return prose(group[0]) if group else ""
+    first = next((ln.strip(" #\t") for ln in header.splitlines() if ln.strip()), "")
+    if first and not any(re.fullmatch(p, clean_heading(first)) for p in SECTIONS.values()):
+        return first[:300]
+    return ""
+
+
+def _local_exemplar_excluded(path, exclusions):
+    if not exclusions:
+        return False
+    blocked, fragments = exclusion_parts(exclusions)
+    uri = path.resolve().as_uri()
+    values = [str(path), str(path.resolve()), path.name, path.stem, uri]
+    if matches_exclusion(values, blocked, fragments):
+        return True
+    try:
+        header = path.read_bytes()[:2048].decode("utf-8", "replace")
+    except OSError:
+        raise
+    title = _header_title(header, path.suffix.lower())
+    values.extend((title, header))
+    return matches_exclusion(values, blocked, fragments)
+
+
+def user_exemplar(value, exclusions=None):
     path = Path(value).expanduser()
     if not path.is_file():
         arxiv = next((k[6:] for k in identifiers(value) if k.startswith("arxiv:")), None)
         if not arxiv or not re.fullmatch(r'(?:(?:https?://)?(?:www\.)?arxiv\.org/(?:abs|pdf|html)/|arxiv:\s*)?'
                                          + re.escape(arxiv) + r'(?:v\d+)?(?:\.pdf)?(?:[?#].*)?', value, re.I):
             raise ValueError(f"expected local exemplar or arXiv ID/URL: {value}")
+        if matches_exclusion([value, "arXiv:" + arxiv, "https://arxiv.org/abs/" + arxiv],
+                            *exclusion_parts(exclusions or [])):
+            return None
         return dict(title="arXiv:" + arxiv, source="user", arxiv_id=arxiv,
                     venue="arXiv", url="https://arxiv.org/abs/" + arxiv)
     suffix = path.suffix.lower()
     if suffix not in {".tex", ".md", ".txt", ".pdf"}:
         raise ValueError(f"unsupported exemplar: {path}")
+    if _local_exemplar_excluded(path, exclusions or []):
+        return None
     text = pdf_text(path) if suffix == ".pdf" else path.read_text(encoding="utf-8-sig")
     title = path.stem
     if text:
@@ -331,8 +424,50 @@ def load_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def validate_section_dna(value):
+    if not isinstance(value, dict) or set(value) != set(SCHEMA_SECTIONS):
+        raise ValueError("offline section_dna must contain exactly the six schema sections")
+    result = {}
+    metric_names = ("sentences_per_paragraph", "citation_groups_per_10_sentences",
+                    "display_equations_per_10_sentences", "figure_table_refs_per_10_sentences")
+    for section in SCHEMA_SECTIONS:
+        entry = value[section]
+        if not isinstance(entry, dict) or set(entry) != {"paragraph_count", "rhetorical_moves", "transition_patterns",
+                                                         "density_metrics", "special_devices"}:
+            raise ValueError(f"offline section_dna.{section} has invalid fields")
+        if not isinstance(entry["paragraph_count"], int) or isinstance(entry["paragraph_count"], bool) or entry["paragraph_count"] < 0:
+            raise ValueError(f"offline section_dna.{section}.paragraph_count must be a non-negative integer")
+        if not isinstance(entry["rhetorical_moves"], list) or any(item not in SCHEMA_MOVES for item in entry["rhetorical_moves"]):
+            raise ValueError(f"offline section_dna.{section}.rhetorical_moves contains an invalid value")
+        if not isinstance(entry["transition_patterns"], list) or len(set(entry["transition_patterns"])) != len(entry["transition_patterns"]):
+            raise ValueError(f"offline section_dna.{section}.transition_patterns must be a unique array")
+        if any(not isinstance(item, str) or not TRANSITION.fullmatch(item) for item in entry["transition_patterns"]):
+            raise ValueError(f"offline section_dna.{section}.transition_patterns contains an invalid value")
+        if not isinstance(entry["special_devices"], list) or len(set(entry["special_devices"])) != len(entry["special_devices"]):
+            raise ValueError(f"offline section_dna.{section}.special_devices must be a unique array")
+        if any(item not in SCHEMA_DEVICES for item in entry["special_devices"]):
+            raise ValueError(f"offline section_dna.{section}.special_devices contains an invalid value")
+        metrics = entry["density_metrics"]
+        if not isinstance(metrics, dict) or set(metrics) != set(metric_names):
+            raise ValueError(f"offline section_dna.{section}.density_metrics has invalid fields")
+        if any(isinstance(metrics[name], bool) or not isinstance(metrics[name], (int, float)) or metrics[name] < 0
+               for name in metric_names):
+            raise ValueError(f"offline section_dna.{section}.density_metrics contains an invalid value")
+        result[section] = {
+            "paragraph_count": entry["paragraph_count"],
+            "rhetorical_moves": list(entry["rhetorical_moves"]),
+            "transition_patterns": list(entry["transition_patterns"]),
+            "density_metrics": {name: metrics[name] for name in metric_names},
+            "special_devices": list(entry["special_devices"]),
+        }
+    return result
+
+
 def collect(args):
-    user_rows = [user_exemplar(value) for value in args.user_exemplars]
+    exclusions = dedupe(args.exclude)
+    has_user_exemplars = bool(args.user_exemplars)
+    user_rows = [user_exemplar(value, exclusions) for value in args.user_exemplars]
+    user_rows = [row for row in user_rows if row is not None]
     rows = list(user_rows)
     query = args.domain
     if args.fact_sheet:
@@ -357,9 +492,12 @@ def collect(args):
                          if k in data), None)
         if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
             raise ValueError("expected an array of paper objects in --offline-input")
-        rows.extend(data)
-        mode = "hybrid" if user_rows else "auto_scouted"
-    elif user_rows and not (len(user_rows) < args.count and isinstance(query, str) and query.strip()):
+        for row in data:
+            if "section_dna" in row:
+                row = dict(row, section_dna=validate_section_dna(row["section_dna"]))
+            rows.append(row)
+        mode = "hybrid" if has_user_exemplars else "auto_scouted"
+    elif has_user_exemplars and not (len(user_rows) < args.count and isinstance(query, str) and query.strip()):
         mode = "user_provided"
     else:
         if not isinstance(query, str) or not query.strip():
@@ -367,14 +505,14 @@ def collect(args):
         sources = list(dict.fromkeys(s.strip().lower() for s in args.sources.split(",")))
         if not set(sources) <= API.keys():
             raise ValueError("unknown source in --sources")
-        mode = "hybrid" if user_rows else "auto_scouted"
+        mode = "hybrid" if has_user_exemplars else "auto_scouted"
         for source in sources:
             try:
                 rows.extend(dict(item, source=source) for item in search(source, query, args.since,
                                                                         min(100, max(20, 3 * args.count))))
             except (OSError, ValueError, ET.ParseError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 print(f"warning: {source}: {exc}", file=sys.stderr)
-    return mode, rank(rows, args.exclude, args.venues, args.target_venue, args.since)
+    return mode, rank(rows, exclusions, args.venues, args.target_venue, args.since), exclusions
 
 
 def to_schema_exemplar(row, index):
@@ -388,16 +526,26 @@ def to_schema_exemplar(row, index):
     elif not url and row.get("doi"):
         url = f"https://doi.org/{row['doi']}"
     elif not url:
-        url = f"https://example.invalid/exemplar/{ex_id}"
+        url = None
     suffix = Path(row["path"]).suffix.lower() if row.get("path") else ""
     if suffix == ".tex":
         source_type = "tex"
-    elif row.get("arxiv_id") or "arxiv.org" in url.casefold():
+    elif suffix == ".md":
+        source_type = "markdown"
+    elif suffix == ".txt":
+        source_type = "text"
+    elif suffix == ".pdf":
+        source_type = "pdf"
+    elif row.get("arxiv_id") or (url and "arxiv.org" in url.casefold()):
         source_type = "arxiv"
     else:
-        source_type = "pdf"
+        source_type = row.get("source_type")
     year = row.get("year")
-    year_int = int(year) if isinstance(year, int) and 1900 <= year <= 9999 else 2025
+    year_match = re.match(r"\d{4}", str(year)) if year is not None else None
+    year_int = int(year_match[0]) if year_match and 1900 <= int(year_match[0]) <= 9999 else None
+    if year_int is None or url is None or source_type is None:
+        print(f"warning: exemplar {ex_id} is missing year or url. Manual or retrieval completion is required.",
+              file=sys.stderr)
     return {
         "id": ex_id,
         "title": str(row.get("title") or f"Exemplar {index + 1}").strip(),
@@ -406,7 +554,7 @@ def to_schema_exemplar(row, index):
         "url": url,
         "source_type": source_type,
         "why_direction_matched": str(row.get("why_direction_matched") or "Pending full-text direction verification by agent.").strip(),
-        "section_dna": row.get("section_dna") or section_dna(),
+        "section_dna": validate_section_dna(row["section_dna"]) if row.get("section_dna") else section_dna(),
     }
 
 
@@ -460,22 +608,25 @@ def main(argv=None):
     if args.count < 1 or not 1 <= args.since <= 9999:
         parser.error("expected positive --count and four-digit year range for --since")
     try:
-        mode, candidates = collect(args)
+        mode, candidates, exclusions = collect(args)
         for row in candidates:
             if "section_dna" not in row:
                 row["section_dna"] = section_dna()
         args.out.mkdir(parents=True, exist_ok=True)
-        cand_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=args.exclude,
+        cand_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=exclusions,
                            target_venue=args.target_venue, exemplars=candidates,
                            synthesized_style_contract=synthesize_contract(candidates[:args.count]))
         (args.out / "exemplar_candidates.json").write_text(
             json.dumps(cand_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         schema_exemplars = [to_schema_exemplar(r, i) for i, r in enumerate(candidates[:args.count])]
-        dna_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=args.exclude,
+        dna_report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=exclusions,
                           target_venue=args.target_venue, exemplars=schema_exemplars,
                           synthesized_style_contract=synthesize_contract(schema_exemplars))
         (args.out / "exemplar_dna_skeleton.json").write_text(
             json.dumps(dna_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if len(schema_exemplars) < 3 and args.count >= 3:
+            print(f"warning: only {len(schema_exemplars)} schema exemplar(s) selected. The schema requires 3 exemplars.",
+                  file=sys.stderr)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 
