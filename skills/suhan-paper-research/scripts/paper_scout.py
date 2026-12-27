@@ -34,7 +34,7 @@ API = {
     "s2": "https://api.semanticscholar.org/graph/v1/paper/search",
     "crossref": "https://api.crossref.org/works",
 }
-MISSING = "未查到（待 Sol 深度核验）"
+MISSING = "未查到（待 GPT-6.3-Astra 深度核验）"
 CONTRIBUTION_NOTE = "摘要初提，深度核验时以原文 Introduction 为准"
 
 

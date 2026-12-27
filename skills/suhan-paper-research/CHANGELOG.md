@@ -1,0 +1,19 @@
+# v1.0004 — 2026-12-28
+
+从多轮真实顶会科研选题、跨方向融合与双路红队审查实战中沉淀出领域无关的通用工程方法，全面升级本 Skill：
+
+- **新增 [references/redteam_audit_protocol.md](references/redteam_audit_protocol.md)**：系统固化 6 大通用方法论——① 跨方向融合的“主线继承 + 增量破局”范式；② 顶刊顶会官方名录核验与「正式主证据 vs 预印本撞车预警」双区硬隔离；③「正式顶会 + 真实可运行算法源码」双一票否决与四级源码实证法（正文级 / 目录级 / 淘汰空壳与仅数据仓库 / 预印本备查）；④ 本地复现原始日志离线定量诊断（Empirical Baseline Forensics，杜绝几何/协议误归因与修辞夸大）；⑤ 双路并发 `ask-sol --fleet --max-parallel 2` 文献红队模板（`audit-painpoints` + `audit-oss-solutions`）；⑥ 硬件可行性分阶段账本、先最小证伪后重训闸门与 CCF-B+ 7 大审稿防拒底线。
+- **新增 [scripts/audit_workspace_deliverables.py](scripts/audit_workspace_deliverables.py)**：纯 Python 3 标准库零依赖交付审计脚本，一键核查正式目录下所有 `.md` 零断链、JSON/BibTeX/正文零孤儿引用以及零滞留前代版本/历史废弃文件。
+- **升级 [SKILL.md](SKILL.md) 与 [references/output_template.md](references/output_template.md)**：将上述方法论无缝融入 9 步防幻觉流程与标准模板，补充“概念直觉桥梁”通俗阐释规范，并修正遗留旧名（`internal-paper-writing-v2-1` → `suhan-paper-writing`、`Sol 深度核验` → `GPT-6.3-Astra 深度核验`）。
+
+# v1.0003 — 2026-12-28
+
+- 对齐 `suhan-ai-team v2.5.0` 多 Astra 并发编排（`ask-sol --fleet`）与项目 `tmp/suhan-paper-research/` 自动归档规范；更新 `paper_scout.py` 归档与版本历史读取逻辑。
+
+# v1.0002 — 2026-12-14
+
+- 强化“最优切入小方向决策卡”必交付项与专有名词通俗释义规范，补充 `references/benchmark_skills_analysis.md` 对标分析。
+
+# v1.0001 — 2026-12-12
+
+- 初始发布：9 步防幻觉文献调研流程、纯标准库四源检索工具 `scripts/paper_scout.py`、1–5 大类 × 小方向动态聚类、单篇 5 项硬性证据卡与内置 VLN 21 篇精读预设库。
