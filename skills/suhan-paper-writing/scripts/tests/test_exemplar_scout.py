@@ -119,7 +119,8 @@ Another paragraph with Fig.~1. % \cite{notReal}
 
     def test_local_exclusion_skips_path_before_opening(self):
         path = self.put("blind-target.md", "# Blind target\n## Methodology\nSecret full text")
-        with patch.object(Path, "read_bytes", side_effect=AssertionError("excluded path must not be opened")), \
+        with patch.object(Path, "open", side_effect=AssertionError("excluded path must not be opened")), \
+                patch.object(Path, "read_bytes", side_effect=AssertionError("excluded path must not be opened")), \
                 patch.object(Path, "read_text", side_effect=AssertionError("excluded path must not be read")):
             self.assertIsNone(scout.user_exemplar(path, ["blind target"]))
 
@@ -128,11 +129,9 @@ Another paragraph with Fig.~1. % \cite{notReal}
 
     def test_local_header_exclusion_happens_before_full_read(self):
         path = self.put("candidate.md", "# Blind Target\n## Methodology\nSecret full text")
-        original = Path.read_text
-        with patch.object(Path, "read_text", side_effect=AssertionError("excluded header must not be fully read")):
-            with patch.object(Path, "read_bytes", return_value=b"# Blind Target\n## Methodology\n") as read_bytes:
-                self.assertIsNone(scout.user_exemplar(path, ["blind target"]))
-                self.assertEqual(read_bytes.call_count, 1)
+        with patch.object(Path, "read_text", side_effect=AssertionError("excluded header must not be fully read")), \
+                patch.object(Path, "read_bytes", side_effect=AssertionError("must not read whole file")):
+            self.assertIsNone(scout.user_exemplar(path, ["blind target"]))
 
     def test_generic_url_blind_filter_and_exclusion_deduplication(self):
         rows = [
@@ -217,6 +216,53 @@ Another paragraph with Fig.~1. % \cite{notReal}
         self.assertIn("openalex", err.getvalue())
         self.assertIn("arxiv", err.getvalue())
         self.assertEqual(pool["exemplars"][0]["title"], "Survivor")
+
+    def test_caption_and_float_do_not_pollute_density(self):
+        tex = self.put("cap.tex", r"""\title{Clean Paper}
+\section{Method}
+One sentence.
+\begin{figure}[t]
+\caption{Figure 2 illustrates prior work \cite{a,b}.}
+\label{fig:demo}
+\end{figure}
+\begin{table}[t]
+\caption{Table 1 summary \cite{c}.}
+\end{table}""")
+        dna = self.run_scout("--user-exemplars", tex)[1]["exemplars"][0]["section_dna"]["method"]
+        self.assertEqual(dna["paragraph_count"], 1)
+        self.assertEqual(dna["density_metrics"]["citation_groups_per_10_sentences"], 0.0)
+        self.assertEqual(dna["density_metrics"]["figure_table_refs_per_10_sentences"], 0.0)
+
+    def test_header_exclusion_reads_bounded_bytes_and_skips_full_pdf_parse(self):
+        large_tex = self.put("blind_doc.tex", "\\title{Secret Blind Paper}\n" + ("x" * 50000))
+        read_sizes = []
+        real_open = Path.open
+
+        def tracking_open(self_path, *args, **kwargs):
+            fh = real_open(self_path, *args, **kwargs)
+            orig_read = fh.read
+
+            def wrapped_read(n=-1):
+                read_sizes.append(n)
+                return orig_read(n)
+
+            fh.read = wrapped_read
+            return fh
+
+        with patch.object(Path, "open", tracking_open):
+            res = scout.user_exemplar(large_tex, exclusions=["Secret Blind Paper"])
+        self.assertIsNone(res)
+        self.assertEqual(read_sizes, [2048])
+
+        pdf = self.put("opaque.pdf", "%PDF-1.6\n" + ("\x00" * 4096))
+        with patch("shutil.which", side_effect=lambda name: "/bin/" + name if name == "pdftotext" else None), \
+             patch("subprocess.run") as run, \
+             patch.object(scout, "section_dna", side_effect=AssertionError("must not parse excluded PDF")):
+            run.return_value.stdout = b"Opaque Blind Title\nAbstract\nBody text."
+            self.assertIsNone(scout.user_exemplar(pdf, exclusions=["Opaque Blind Title"]))
+            self.assertEqual(run.call_count, 1)
+            self.assertIn("-f", run.call_args.args[0])
+            self.assertIn("-l", run.call_args.args[0])
 
     def test_invalid_cli(self):
         for args in (["--count", "0"], ["--offline-input", self.put("bad.json", "{}")],

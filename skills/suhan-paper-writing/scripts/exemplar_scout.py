@@ -288,14 +288,41 @@ def count_sentences(text):
     return len(parts)
 
 
+FLOAT_ENV = re.compile(r'\\begin\s*\{(figure|table)\*?\}[\s\S]*?\\end\s*\{\1\*?\}', re.I)
+
+
+def _strip_command_arg(text, command):
+    out, pos = [], 0
+    pat = re.compile(r'\\' + command + r'\*?(?:\[[^\]]*\])?(?=\s*\{)')
+    for m in pat.finditer(text):
+        if m.start() < pos:
+            continue
+        out.append(text[pos:m.start()])
+        grp = brace_group(text, m.end())
+        if grp is None:
+            pos = m.end()
+        else:
+            pos = grp[1]
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _strip_non_prose(body):
+    cleaned = FLOAT_ENV.sub("\n", body)
+    cleaned = _strip_command_arg(cleaned, "caption")
+    cleaned = _strip_command_arg(cleaned, "footnote")
+    return cleaned
+
+
 def density(body):
-    paragraphs = sum(bool(re.search(r'\w', prose(p))) for p in re.split(r'\n\s*\n|\\par\b', body))
-    sentences = count_sentences(body)
+    clean_body = _strip_non_prose(body)
+    paragraphs = sum(bool(re.search(r'\w', prose(p))) for p in re.split(r'\n\s*\n|\\par\b', clean_body))
+    sentences = count_sentences(clean_body)
     if paragraphs and not sentences:
         sentences = paragraphs
-    display_eqs = len(DISPLAY.findall(body.replace("$$", ""))) + body.count("$$") // 2
-    cit_groups = len(re.findall(CITATION, body)) + len(BRACKET_CITATION.findall(body))
-    fig_tab_refs = len(FIG_TAB_REF.findall(body))
+    display_eqs = len(DISPLAY.findall(clean_body.replace("$$", ""))) + clean_body.count("$$") // 2
+    cit_groups = len(re.findall(CITATION, clean_body)) + len(BRACKET_CITATION.findall(clean_body))
+    fig_tab_refs = len(FIG_TAB_REF.findall(clean_body))
     scale = (10.0 / sentences) if sentences else 0.0
     return {
         "paragraph_count": paragraphs,
@@ -357,6 +384,31 @@ def _header_title(header, suffix):
     return ""
 
 
+def pdf_header_text(path):
+    """Read only PDF metadata or page-1 title header before deciding whether to parse full text."""
+    chunks = []
+    pdfinfo = shutil.which("pdfinfo")
+    if pdfinfo:
+        try:
+            info = subprocess.run([pdfinfo, str(path.resolve())],
+                                  capture_output=True, timeout=15, check=True).stdout.decode("utf-8", "replace")
+            for line in info.splitlines():
+                if line.lower().startswith(("title:", "subject:", "keywords:")):
+                    chunks.append(line.split(":", 1)[1].strip())
+        except (subprocess.SubprocessError, OSError):
+            pass
+    pdftotext = shutil.which("pdftotext")
+    if pdftotext:
+        try:
+            page1 = subprocess.run([pdftotext, "-f", "1", "-l", "1", "-enc", "UTF-8", str(path.resolve()), "-"],
+                                   capture_output=True, timeout=15, check=True).stdout.decode("utf-8", "replace")
+            head = re.split(r'\b(?:abstract|1\.?\s+introduction)\b', page1[:2048], maxsplit=1, flags=re.I)[0]
+            chunks.append(head[:1024])
+        except (subprocess.SubprocessError, OSError):
+            pass
+    return "\n".join(c for c in chunks if c)
+
+
 def _local_exemplar_excluded(path, exclusions):
     if not exclusions:
         return False
@@ -365,13 +417,18 @@ def _local_exemplar_excluded(path, exclusions):
     values = [str(path), str(path.resolve()), path.name, path.stem, uri]
     if matches_exclusion(values, blocked, fragments):
         return True
-    try:
-        header = path.read_bytes()[:2048].decode("utf-8", "replace")
-    except OSError:
-        raise
-    title = _header_title(header, path.suffix.lower())
+    with path.open("rb") as fh:
+        header = fh.read(2048).decode("utf-8", "replace")
+    suffix = path.suffix.lower()
+    title = _header_title(header, suffix)
     values.extend((title, header))
-    return matches_exclusion(values, blocked, fragments)
+    if matches_exclusion(values, blocked, fragments):
+        return True
+    if suffix == ".pdf":
+        pdf_head = pdf_header_text(path)
+        if pdf_head and matches_exclusion([_header_title(pdf_head, ".txt"), pdf_head], blocked, fragments):
+            return True
+    return False
 
 
 def user_exemplar(value, exclusions=None):
@@ -417,6 +474,9 @@ def user_exemplar(value, exclusions=None):
                     row["arxiv_id" if kind == "arxiv" else kind] = value
     if suffix == ".pdf":
         row["needs_agent_pdf_read"] = text is None
+    if exclusions and matches_exclusion([title, *(v for k, v in row.items() if k in ("doi", "arxiv_id", "url") and v)],
+                                        *exclusion_parts(exclusions)):
+        return None
     return row
 
 
