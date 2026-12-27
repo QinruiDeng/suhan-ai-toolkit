@@ -17,9 +17,8 @@ from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, _section_spans, brace_group,
-                                      clean_heading, count_prose_words, matched_section_bodies, prose,
-                                      strip_comments)
+from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, brace_group, clean_heading,
+                                      count_prose_words, partition_section_bodies, prose, strip_comments)
 
 
 API = {
@@ -340,7 +339,7 @@ def density(body, tex=True):
 
 
 def section_dna(text=None, tex=True):
-    spans = []
+    partitioned = {name: [] for name in SECTIONS}
     if text is not None:
         # Plain text and pdftotext commonly use a bare, numbered section title.
         lines = []
@@ -350,11 +349,11 @@ def section_dna(text=None, tex=True):
                     any(re.fullmatch(pattern, title) for pattern in SECTIONS.values())):
                 line = "# " + line
             lines.append(line)
-        spans = list(_section_spans("\n".join(lines)))
+        partitioned = partition_section_bodies("\n".join(lines), SECTIONS)
     dna = {}
-    for name, pattern in SECTIONS.items():
+    for name in SECTIONS:
         key = SECTION_NAMES.get(name, name)
-        bodies = matched_section_bodies(spans, pattern)
+        bodies = partitioned[name]
         entry = empty_section()
         if bodies:
             entry.update(density("\n\n".join(bodies), tex=tex))
@@ -616,7 +615,7 @@ def to_schema_exemplar(row, index):
     if raw_total is not None:
         if type(raw_total) is not int or raw_total < 0:
             raise ValueError(f"exemplar {ex_id} total_word_count must be a non-negative integer")
-        total_words = section_total if section_total > 0 else raw_total
+        total_words = max(raw_total, section_total)
     else:
         total_words = section_total
     out = {

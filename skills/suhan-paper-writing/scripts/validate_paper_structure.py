@@ -117,14 +117,29 @@ def clean_heading(title):
     return ' '.join(title.split()).strip(' .:').lower()
 
 
+MASK_ENV = re.compile(r'\\begin\s*\{(comment|verbatim|lstlisting|minted)\}.*?\\end\s*\{\1\}', re.S)
+
+
+def _mask_non_prose_containers(text):
+    return MASK_ENV.sub(lambda m: re.sub(r'[^\n]', ' ', m[0]), text)
+
+
+def _trim_back_matter(text):
+    text = BACK_MATTER.split(text, maxsplit=1)[0]
+    return re.split(r'^#{1,6}\s+(?:references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢|附录)\s*$',
+                    text, maxsplit=1, flags=re.I | re.M)[0]
+
+
 def _section_spans(text):
-    """Yield (heading_start, stop, depth, title, body), keeping subsections inside parents."""
+    """Yield (heading_start, stop, depth, title, body), ignoring masked blocks and back matter."""
+    trimmed = _trim_back_matter(text)
+    masked = _mask_non_prose_containers(trimmed)
     starts = []
-    for m in HEADING.finditer(text):
+    for m in HEADING.finditer(masked):
         if m[1]:
             title, depth, end = m[2], len(m[1]), m.end()
         elif m[3]:
-            group = brace_group(text, m.end())
+            group = brace_group(masked, m.end())
             if not group:
                 continue
             title, end = group
@@ -134,8 +149,8 @@ def _section_spans(text):
         starts.append((m.start(), end, depth, clean_heading(title)))
     for i, (heading_start, start, depth, title) in enumerate(starts):
         stop = next((p for p, _, d, t in starts[i+1:] if d <= depth or
-                     re.fullmatch(r'references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢|附录', t)), len(text))
-        body = BACK_MATTER.split(text[start:stop], maxsplit=1)[0]
+                     re.fullmatch(r'references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢|附录', t)), len(trimmed))
+        body = trimmed[start:stop]
         if title == 'abstract':
             body = body.split(r'\end{abstract}', 1)[0]
         yield heading_start, stop, depth, title, body
@@ -145,6 +160,46 @@ def sections(text):
     """Return titles and bodies, keeping lower-level headings inside their parent."""
     for _, _, _, title, body in _section_spans(text):
         yield title, body
+
+
+def partition_section_bodies(text, patterns=None):
+    """Partition text into disjoint canonical section bodies (no same- or cross-bucket double counting)."""
+    patterns = SECTIONS if patterns is None else patterns
+    trimmed = _trim_back_matter(text)
+    spans = list(_section_spans(trimmed))
+    matched = []
+    for name, pattern in patterns.items():
+        for start, stop, depth, title, body in spans:
+            if re.fullmatch(pattern, title, re.I):
+                matched.append((start, stop, depth, name, body))
+    # Drop nested spans matched by the SAME bucket (parent already covers them).
+    deduped = []
+    for item in matched:
+        start, stop, _, name, _ = item
+        if any(a_name == name and a_start <= start and stop <= a_stop and (a_start, a_stop) != (start, stop)
+               for a_start, a_stop, _, a_name, _ in matched):
+            continue
+        deduped.append(item)
+    # Carve out nested spans claimed by a DIFFERENT canonical bucket so words are never counted twice.
+    buckets = {name: [] for name in patterns}
+    for start, stop, _, name, body in deduped:
+        body_start = stop - len(body) if trimmed[stop - len(body):stop] == body else trimmed.find(body, start, stop)
+        if body_start < 0:
+            buckets[name].append(body)
+            continue
+        children = sorted((c_start, c_stop) for c_start, c_stop, _, c_name, _ in deduped
+                          if c_name != name and body_start <= c_start and c_stop <= stop)
+        if not children:
+            buckets[name].append(body)
+            continue
+        parts, cursor = [], body_start
+        for c_start, c_stop in children:
+            if c_start >= cursor:
+                parts.append(trimmed[cursor:c_start])
+                cursor = max(cursor, c_stop)
+        parts.append(trimmed[cursor:stop])
+        buckets[name].append('\n'.join(parts))
+    return buckets
 
 
 def matched_section_bodies(spans, title_pattern):
@@ -411,6 +466,13 @@ def markdown_rows(text):
 REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]*填[^〉\n]*〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b')
 
 
+def _substantive_cell(cell):
+    cleaned = re.sub(r'<!--.*?-->', '', cell, flags=re.S).strip()
+    if not cleaned or re.fullmatch(r'[-—–]+|n/?a|§\s*\d+(?:\.\d+)?|(?:\[E\d+\]\s*){2,}', cleaned, re.I):
+        return False
+    return bool(re.search(r'[^\W_]', cleaned)) and not REPORT_PLACEHOLDER.search(cleaned)
+
+
 def audit_imitation_report(path, errors, warnings):
     try:
         report = Path(path).read_text(encoding='utf-8-sig').strip()
@@ -433,18 +495,18 @@ def audit_imitation_report(path, errors, warnings):
     for header, cells in markdown_rows(report):
         labels.append(cells[0])
         has_pid = False
-        filled_other = 0
+        all_filled = True
         for column, cell in zip(header, cells):
             if (re.search(r'(?<![a-z0-9])P[_ -]?\d+(?![a-z0-9])|第\s*\d+\s*段', cell, re.I)
                     or (re.search(r'段号|段落|paragraph', column, re.I) and cell.isdigit())):
                 has_pid = True
-            elif cell and not re.fullmatch(r'[-—–]+|n/?a', cell, re.I) and not REPORT_PLACEHOLDER.search(cell):
-                filled_other += 1
+            elif not _substantive_cell(cell):
+                all_filled = False
             if (re.search(r'词数|英文词|字数|words?\b|word_count', column, re.I)
                     and re.search(r'未提供|未载', cell)
                     and not re.search(r'初稿|本文|本稿|\bdraft\b', column + ' ' + cells[0], re.I)):
                 missing_words = True
-        if has_pid and filled_other >= 1:
+        if has_pid and all_filled and len(cells) >= 2:
             mapping = True
     for name, pattern in SECTIONS.items():
         if name == 'abstract':
@@ -452,7 +514,7 @@ def audit_imitation_report(path, errors, warnings):
         if not any(re.search(rf'(?<![a-z])(?:{pattern})(?![a-z])', label, re.I) for label in labels):
             errors.append(f'Imitation report missing section: {name}')
     if not mapping:
-        errors.append('Imitation report missing Markdown paragraph mapping table with paragraph IDs')
+        errors.append('Imitation report missing filled Markdown paragraph mapping table with paragraph IDs')
     if not any(re.search(r'篇幅|体量|词数|密度|全篇对标|length|word count|density', t, re.I) for t in titles):
         errors.append('Imitation report missing length/density comparison section')
     orig_idx = next((i for i, t in enumerate(titles)
@@ -462,8 +524,12 @@ def audit_imitation_report(path, errors, warnings):
     else:
         orig_start = headings_with_spans[orig_idx].end()
         orig_end = headings_with_spans[orig_idx + 1].start() if orig_idx + 1 < len(headings_with_spans) else len(report)
-        orig_body = report[orig_start:orig_end].strip()
-        if not re.search(r'[^\W_]', orig_body):
+        orig_body = re.sub(r'<!--.*?-->', '', report[orig_start:orig_end], flags=re.S).strip()
+        orig_rows = list(markdown_rows(orig_body))
+        if orig_rows:
+            if any(not _substantive_cell(cell) for _, row_cells in orig_rows for cell in row_cells):
+                errors.append('Imitation report originality/zero-plagiarism table contains unfilled cells')
+        elif not re.search(r'[^\W_]', orig_body):
             errors.append('Imitation report originality/zero-plagiarism review section has no substantive content')
     if missing_words:
         warnings.append('Imitation report: exemplar word counts unavailable (未提供/未载)')
@@ -491,9 +557,10 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
     if scope == 'paper' and total < budget['min_warning']:
         warnings.append(f'{venue.upper()}: short paper ({total} words < {budget["min_warning"]}). '
                         f'Recommended full-length range: {budget["recommended_min"]}-{budget["recommended_max"]} words.')
-    spans = list(_section_spans(text))
-    for name, pattern in SECTIONS.items():
-        bodies = matched_section_bodies(spans, pattern)
+    all_patterns = dict(SECTIONS, limitations=r'limitations|局限性')
+    partitioned = partition_section_bodies(text, all_patterns)
+    for name in SECTIONS:
+        bodies = partitioned[name]
         key = {'related work': 'related_work', 'methodology': 'method'}.get(name, name)
         if bodies or scope == 'paper':
             counts[key] = sum(count_prose_words(body, tex=tex) for body in bodies)
@@ -508,10 +575,8 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
                 audit_experiments(bodies[0], warnings)
             elif name == 'conclusion' and not concrete_limitation(final_sentence(bodies[-1])):
                 errors.append(LIMIT_ERROR)
-    for lim_name in ('limitations', '局限性'):
-        lim_bodies = matched_section_bodies(spans, lim_name)
-        if lim_bodies:
-            counts[lim_name] = sum(count_prose_words(body, tex=tex) for body in lim_bodies)
+    if partitioned['limitations']:
+        counts['limitations'] = sum(count_prose_words(body, tex=tex) for body in partitioned['limitations'])
     for m in PLACEHOLDER.finditer(text):
         errors.append(f'line {line_no(text, m.start())}: unfinished placeholder {m.group()!r}')
     audit_style(text, warnings)

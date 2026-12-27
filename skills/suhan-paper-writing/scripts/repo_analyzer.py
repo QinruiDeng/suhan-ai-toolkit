@@ -89,8 +89,10 @@ def detect_vendored_dirs(root):
         if relative.parts:
             markers = {"setup.py", "setup.cfg", "pyproject.toml", ".git"}
             package = bool(markers.intersection(names) or ".git" in dirs)
+            is_patch = path.name.lower().endswith(VENDOR_PATCH_SUFFIXES)
             if _matches_vendor_name(path.name) or (
-                    package and any(n.upper().startswith("LICENSE") and (path / n).is_file() for n in names)):
+                    not is_patch and package
+                    and any(n.upper().startswith("LICENSE") and (path / n).is_file() for n in names)):
                 found.append(relative.as_posix())
         dirs[:] = [d for d in dirs if d not in SKIP and not d.startswith(".")] if len(relative.parts) < 2 else []
     return sorted(found)
@@ -393,7 +395,7 @@ def analyze(root, max_files=400, output=None):
             experiments["result_files"].append(file)
         elif python_config or suffix in CONFIG:
             experiments["configs"].append(file)
-        if readme:
+        if readme and not vendor:
             experiments["readme_reported_tables_or_metrics"].extend(
                 line.strip()[:300] for line in content.splitlines()
                 if line.count("|") >= 2 or METRIC.search(line))

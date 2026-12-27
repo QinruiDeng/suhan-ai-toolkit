@@ -318,14 +318,26 @@ One sentence.
         sibling = (r"\begin{abstract}Abs.\end{abstract}"
                    r"\section{Experiments}One two.\section{Evaluation}Three four five.")
         self.assertEqual(scout.section_dna(sibling, tex=True)["experiments"]["word_count"], 5)
+        cross = (r"\begin{abstract}Abs.\end{abstract}"
+                 r"\section{Method}One two.\subsection{Experimental Setup}Three four five."
+                 r"\begin{verbatim}\section{Method}Fake nine.\end{verbatim}"
+                 r"\appendix\section{Method}Appendix words.")
+        cross_dna = scout.section_dna(cross, tex=True)
+        self.assertEqual(cross_dna["method"]["word_count"], 2)
+        self.assertEqual(cross_dna["experiments"]["word_count"], 3)
         md = "# Abstract\nAccuracy reaches 95% on CityNav.\n"
         self.assertEqual(scout.section_dna(md, tex=False)["abstract"]["word_count"], 4)
 
     def test_offline_import_preserves_pages_and_total_word_count(self):
+        partial_dna = scout.section_dna()
+        for k in partial_dna:
+            partial_dna[k].pop("word_count", None)
+        partial_dna["abstract"]["word_count"] = 180
         offline = self.put("offline.json", json.dumps([
             {"id": f"e{i}", "title": f"Paper {i}", "venue": "CVPR", "year": 2025,
              "url": f"https://example.org/p{i}", "source_type": "pdf",
-             "main_body_pages": 7.5 + i, "total_word_count": 4900 + i}
+             "main_body_pages": 7.5 + i, "total_word_count": 4900 + i,
+             **({"section_dna": partial_dna} if i == 0 else {})}
             for i in range(3)
         ]))
         _, dna = self.run_scout("--offline-input", str(offline))

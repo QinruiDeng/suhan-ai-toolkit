@@ -330,15 +330,26 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         )
         _, _, stats_sib = validator._validate(self.put("sib.tex", sibling), "paper", None, "cvpr", None, None)
         self.assertEqual(stats_sib["section_word_counts"]["experiments"], 5)
+        cross = (r"\begin{document}\begin{abstract}Abs.\end{abstract}\section{Introduction}Intro."
+                 r"\section{Related Work}Rel.\section{Method}One two.\subsection{Experimental Setup}Three four five."
+                 r"\begin{verbatim}\section{Method}Fake nine ten.\end{verbatim}"
+                 r"\section{Conclusion}Limited by memory.\appendix\section{Method}Appendix extra.\end{document}")
+        _, _, stats_cross = validator._validate(self.put("cross.tex", cross), "paper", None, "cvpr", None, None)
+        self.assertEqual(stats_cross["section_word_counts"]["method"], 2)
+        self.assertEqual(stats_cross["section_word_counts"]["experiments"], 3)
 
     def test_imitation_rejects_unfilled_template_and_empty_originality(self):
         tpl = (SCRIPTS.parent / "templates" / "exemplar-imitation-report-template.md").read_text(encoding="utf-8")
         bypass = self.put("tpl_bypass.md", tpl.replace("P_〈填〉", "P01", 1))
         errors, _ = self.check(paper(), imitation_report=bypass)
         self.assertTrue(any("placeholder" in e.lower() for e in errors))
-        empty_orig = self.put("empty_orig.md", REPORT.replace(
-            "All six sections were independently authored from repository code and verified citations.", ""))
-        errors_orig, _ = self.check(paper(), imitation_report=empty_orig)
+        stripped = self.put("tpl_stripped.md", tpl.replace("P_〈填〉", "P01", 1).replace("〈填〉", ""))
+        errors_stripped, _ = self.check(paper(), imitation_report=stripped)
+        self.assertTrue(any("mapping" in e.lower() or "originality" in e.lower() for e in errors_stripped))
+        html_comment_orig = self.put("comment_orig.md", REPORT.replace(
+            "All six sections were independently authored from repository code and verified citations.",
+            "<!-- placeholder comment only -->"))
+        errors_orig, _ = self.check(paper(), imitation_report=html_comment_orig)
         self.assertTrue(any("originality" in e.lower() for e in errors_orig))
 
     def test_imitation_required_elements(self):
