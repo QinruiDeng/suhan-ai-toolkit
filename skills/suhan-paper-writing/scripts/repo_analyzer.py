@@ -30,7 +30,8 @@ CONFIG_DIRS = {"config", "configs", "conf"}
 DATASET_DIRS = {"dataset", "datasets"}
 NON_RESULTS = DATASET_DIRS | {"data", "test_cases", "tests", "assets", "examples"}
 RESULT = {".csv", ".json", ".jsonl", ".log"}
-SKIP = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist", ".tox", ".cache"}
+SKIP = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist", ".tox", ".cache",
+        "tmp", ".ask-sol"}
 METRIC = re.compile(r"\b(?:accuracy|acc|precision|recall|f1(?:[-_]score)?|auc|auroc|mAP|AP50|m?iou|psnr|ssim|lpips|fid|bleu|rouge|perplexity|rmse|mae|mse|spl|ndtw|success[_ ]rate|reward|loss)\b", re.I)
 DATASET = re.compile(r"\b(?:ImageNet|COCO|CIFAR[-_]?(?:10|100)|MNIST|ScanNet|KITTI|Habitat|R2R|Matterport3D|HM3D|nuScenes|SQuAD|MMLU|LibriSpeech|Waymo|OpenImages|ADE20K)\b", re.I)
 MATH = re.compile(r"attention|(?:^|_)gat(?:e|ing)|softmax|einsum|kl_?div|(?:^|_)ode|(?:^|_)flow|diffusion|bellman|contrastive|matmul|cosine_similarity|logsumexp|cross_entropy|info_?nce|regulariz|objective|entropy|(?:^|_)normalize$", re.I)
@@ -106,6 +107,21 @@ def expression(node):
     return ast.unparse(node)[:180]
 
 
+class ForwardOperationVisitor(ast.NodeVisitor):
+    """Record calls and operators after their operands have been evaluated."""
+
+    def __init__(self):
+        self.operations = []
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        self.operations.append(expression(node.func))
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        self.operations.append(type(node.op).__name__)
+
+
 def model_info(node, file):
     methods = {m.name: m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))}
     bases = [expression(b) for b in node.bases]
@@ -121,11 +137,9 @@ def model_info(node, file):
                         parts.append(target.attr)
     ops = []
     if forward:
-        for op in ast.walk(forward):
-            if isinstance(op, ast.Call):
-                ops.append(expression(op.func))
-            elif isinstance(op, ast.BinOp):
-                ops.append(type(op.op).__name__)
+        visitor = ForwardOperationVisitor()
+        visitor.visit(forward)
+        ops.extend(visitor.operations)
     return dict(name=node.name, file=file, line=node.lineno, bases=bases,
                 submodules=list(dict.fromkeys(parts)), forward_ops=list(dict.fromkeys(ops)),
                 forward_signature=f"forward({ast.unparse(forward.args)})" if forward else None)

@@ -48,7 +48,6 @@ class PaperTests(unittest.TestCase):
             "We rely on an assumption from Lee et al. (2023).",
             "The runtime overhead is 2.1 seconds.",
             "Generalization to unseen rooms remains challenging.",
-            "Future work will reduce latency on mobile devices.",
             r"Performance \emph{degrades} in rain.\footnote{More \textbf{details}.}",
             "我们的方法受限于显存容量。", "模型具有速度上的局限性。",
             "Failures occur at night. % final comment\n" + r"\bibliography{refs}",
@@ -63,6 +62,7 @@ class PaperTests(unittest.TestCase):
             "Our approach has some limitations.", "We leave this to future work.",
             "Our results remain strong.", "We have no known limitations.",
             "We perform well on challenging datasets.", "Some challenges remain.",
+            "Performance is limited.", "Our scope is narrow.",
             "Future work will improve performance.", "We achieve higher accuracy with no extra overhead.",
             r"Results improve.\footnote{An \emph{important} limitation.}",
             "We perform well. % overhead is high.",
@@ -70,11 +70,27 @@ class PaperTests(unittest.TestCase):
             r"All done.\begin{thebibliography}{1}\bibitem{a}Failure.\end{thebibliography}",
             r"All done.\appendix\section{Proof}A memory bottleneck.",
             r"All done.\section*{Acknowledgements}The scope is narrow.",
-            "该算法仍有不足。实验验证了方法的有效性。"
+            "该算法仍有不足。实验验证了方法的有效性。",
+            "Our method has some overhead.",
+            "Our assumptions could be relaxed.",
+            "我们的方法没有任何限制。",
+            "Future work will cover more languages."
         ):
             with self.subTest(last=last):
                 self.assertIn("Conclusion final sentence must explicitly state a concrete limitation",
                               self.check(paper(last))[0])
+
+    def test_playbook_limitation_examples_pass(self):
+        examples = (
+            "A limitation of this study is that all queries were in English, leaving cross-language retrieval untested.",
+            "A limitation of our guarantee is that it requires convexity and therefore does not cover nonconvex objectives.",
+            "One limitation is that the index must fit in device memory, so our measurements do not establish latency under disk paging.",
+            "A limitation of our evaluation is that all test windows precede the policy change, leaving post-change forecast error unknown.",
+            "A limitation of the method is its lower recall than the baseline on the heavily occluded subset.",
+        )
+        for last in examples:
+            with self.subTest(last=last):
+                self.assertEqual(self.check(paper(last))[0], [])
 
     def test_trailing_material_and_abbreviations(self):
         last = (r"Data is limited, e.g., for scenes in Fig. 3. \cite{b}\label{closing}"
@@ -139,6 +155,16 @@ class PaperTests(unittest.TestCase):
         bib.write_text("@article{a,}\n@book{b,}\n@book{c,}", encoding="utf-8")
         text = paper().replace("Intro.", "We propose a model.").replace("Results.", r"Results.\label{tab:a}\cite{c}\ref{tab:a}")
         self.assertEqual(self.check(text, blueprint=plan, bib=bib), ([], []))
+
+    def test_blueprint_math_and_figure_slots(self):
+        plan = self.put("slots.json", json.dumps({"math_and_figure_slots": [
+            {"label": "eq:one", "id": "fig:arch", "figure_id": "fig:result"},
+            {"label": "unnumbered J"}
+        ]}))
+        errors, _ = self.check(paper(), blueprint=plan)
+        self.assertEqual(set(errors), {"missing blueprint figure/table label: eq:one",
+                                       "missing blueprint figure/table label: fig:arch",
+                                       "missing blueprint figure/table label: fig:result"})
 
     def test_style_frequency_warnings_only(self):
         phrase = "It is worth noting that we do not claim optimality. "

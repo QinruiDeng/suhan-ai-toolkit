@@ -95,7 +95,7 @@ Another paragraph with Fig.~1. % \cite{notReal}
         self.assertFalse(self.run_scout("--user-exemplars", path, "--exclude", "example article")[0]["exemplars"])
 
     def test_markdown_plaintext_and_user_ids(self):
-        md = self.put("paper.md", "# Paper\n## Methodology\n![test](x.png) [@key]\n| A | B |\n| --- | --- |\n$$x$$")
+        md = self.put("paper.md", "# Paper\n## Methodology\nFigure 1. [@key]\n| A | B |\n| --- | --- |\n$$x$$")
         txt = self.put("example.txt", "Different paper\n4. Evaluation\nTest [1].\n\nMore text.")
         report = self.run_scout("--user-exemplars", md, "--user-exemplars", txt,
                                 "--user-exemplars", "2401.11111", "--user-exemplars",
@@ -116,6 +116,63 @@ Another paragraph with Fig.~1. % \cite{notReal}
         self.assertEqual(len(self.run_scout(*args)[0]["exemplars"]), 2)
         pool, _ = self.run_scout(*args, "--exclude", "https://doi.org/10.5555/paper")
         self.assertEqual([r["title"] for r in pool["exemplars"]], ["Separate manuscript"])
+
+    def test_local_exclusion_skips_path_before_opening(self):
+        path = self.put("blind-target.md", "# Blind target\n## Methodology\nSecret full text")
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("excluded path must not be opened")), \
+                patch.object(Path, "read_text", side_effect=AssertionError("excluded path must not be read")):
+            self.assertIsNone(scout.user_exemplar(path, ["blind target"]))
+
+    def test_arxiv_user_exemplar_is_filtered_before_selection(self):
+        self.assertIsNone(scout.user_exemplar("2401.11111", ["https://arxiv.org/abs/2401.11111v2"]))
+
+    def test_local_header_exclusion_happens_before_full_read(self):
+        path = self.put("candidate.md", "# Blind Target\n## Methodology\nSecret full text")
+        original = Path.read_text
+        with patch.object(Path, "read_text", side_effect=AssertionError("excluded header must not be fully read")):
+            with patch.object(Path, "read_bytes", return_value=b"# Blind Target\n## Methodology\n") as read_bytes:
+                self.assertIsNone(scout.user_exemplar(path, ["blind target"]))
+                self.assertEqual(read_bytes.call_count, 1)
+
+    def test_generic_url_blind_filter_and_exclusion_deduplication(self):
+        rows = [
+            {"title": "OpenReview target", "url": "https://www.openreview.net/forum?id=AbC123#review"},
+            {"title": "Keep", "url": "http://openreview.net/forum?id=Keep/"},
+        ]
+        path = self.put("papers.json", json.dumps(rows))
+        report = self.run_scout("--offline-input", path,
+                                "--exclude", "https://OPENREVIEW.net/forum?id=abc123#abstract",
+                                "--exclude", "https://OPENREVIEW.net/forum?id=abc123#abstract")[0]
+        self.assertEqual(report["excluded_blind_targets"], ["https://OPENREVIEW.net/forum?id=abc123#abstract"])
+        self.assertEqual([row["title"] for row in report["exemplars"]], ["Keep"])
+
+    def test_density_sentence_and_grouped_reference_rules(self):
+        self.assertEqual(scout.count_sentences("第一句。第二句。"), 2)
+        self.assertEqual(scout.count_sentences("An e.g. example. A value 1.5 works."), 2)
+        body = "第一句 [@a; @b] \\cite{c,d} [1, 2]. 第二句。"
+        metrics = scout.density(body)["density_metrics"]
+        self.assertEqual(metrics["citation_groups_per_10_sentences"], 15.0)
+        self.assertEqual(scout.density(r"\begin{figure}\end{figure}")["density_metrics"]["figure_table_refs_per_10_sentences"], 0.0)
+        self.assertGreater(scout.density("Figure 1. Table 2.")["density_metrics"]["figure_table_refs_per_10_sentences"], 0.0)
+
+    def test_offline_section_dna_is_schema_validated(self):
+        row = {"title": "Bad", "section_dna": {key: scout.empty_section() for key in scout.SCHEMA_SECTIONS}}
+        row["section_dna"]["method"]["transition_patterns"] = ["free natural language"]
+        path = self.put("bad-dna.json", json.dumps([row]))
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+            self.run_scout("--offline-input", path)
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_source_types_and_missing_bibliography_are_preserved(self):
+        md = self.put("paper.md", "# Paper\n## Methodology\nText")
+        txt = self.put("paper.txt", "Text Paper\nMethodology\nText")
+        report = self.run_scout("--user-exemplars", md, "--user-exemplars", txt, "--count", "2")[1]
+        types = {row["source_type"] for row in report["exemplars"]}
+        self.assertEqual(types, {"markdown", "text"})
+        self.assertTrue(all(row["year"] is None for row in report["exemplars"]))
+        self.assertTrue(all(row["url"].startswith("file:///") for row in report["exemplars"]))
+        generic = scout.to_schema_exemplar({"title": "Generic", "venue": "Venue"}, 0)
+        self.assertIsNone(generic["source_type"])
 
     def test_pdf_fallback_and_success(self):
         path = self.put("test.pdf", "%PDF-1.6")
