@@ -1,0 +1,42 @@
+# Title、Abstract 与 Conclusion
+
+在方法、证据与引文定稿后写首尾。对照 `writing_blueprint.json` 与目标会议当届规定，再读 `exemplar_dna.json` 对应的三篇小模板。为每篇记录题名中心词、摘要字数及每句功能、首次出现方法名的位置、结果口径、结论篇幅和局限写法。以共同顺序和篇幅中位数为起点，目标会规优先。模板没有具体末句局限时，仍执行本手册的硬要求。
+
+## 共用一条压缩链
+
+**问题 → 洞察 → 核心机制 → 关键实证**。先用四句话分别回答“什么条件下出现何种问题”“哪个可检验关系值得利用”“方法实际改变了什么”“正文哪项结果支持多大的结论”。把每句映射到正文段、公式、表行或定理。写入论文前移除内部定位记录。
+
+| 位置 | 压缩动作 | 扣回证据 |
+|---|---|---|
+| Title | 以任务和最有辨识度的机制为中心，可保留决定适用范围的约束。依三篇习惯选短语或带方法名的结构 | 读题名能预测研究对象。删去无法证实的首创、普适、最优和缩写堆叠 |
+| Abstract 起句 | 一句给条件和失效，一句给洞察。极短摘要可合并 | 不把局部观察说成领域共识 |
+| Abstract 中段 | 写清输入、核心操作和预期作用，必要时给方法名及缩写 | 机制必须出现在实际方法中。避免用组件列表替代解释 |
+| Abstract 收束 | 给同协议下最有辨识力的比较，包含评测对象、基线、指标方向和必要代价 | 逐字核对表格与单位。无可核数值则删除量化结论，理论稿用假设与已证结论，不编实验 |
+
+题名无需塞入四段信息。摘要应能独立阅读，字数、引用、数学符号和匿名要求依目标会规核查。涉及相对增幅时核对分母，比例之差用百分点。若正文仅在单一预算下观察到改进，保留该预算边界。缺少支撑主结论的实证时，回到[实验盘点](experiments-viz-planner.md)，不得用“广泛实验表明”补位。
+
+## Conclusion 的硬性顺序
+
+1. 用任务和机制概括解决了哪部分问题，避免复述章节目录。
+2. 总结核心已验证贡献及其影响。将每个结果反查至正文，交代收益成立的条件与代价。禁止新增正文未出现的数字、比较对象、因果解释或未经验证的外推。未来工作若必要，放在局限句之前。
+3. **最后一个完整句子必须明确写出本研究真实、具体、可验证的 Limitation（局限性）。** 包含受限对象、触发条件或未覆盖范围、因此无法作出的判断。依据来自真实数据覆盖、假设、计算条件或已观测的失败。单列 Limitations 章节也不能替代这句话。其后不得再跟愿景、宣传、感谢或“未来将解决”。
+
+## 末句范式与反例
+
+以下是有条件的写法示范。只有右列材料确实成立时才可采用。未评估只能推出未知，实测失败才可写性能退化。
+
+| 方向 | 不合格末句 | 合格的英文末句 | 核验位置 |
+|---|---|---|---|
+| 语言与检索 | Future work will cover more languages. | A limitation of this study is that all queries were in English, leaving cross-language retrieval untested. | 查询语言清单与评测划分 |
+| 理论优化 | Our assumptions could be relaxed. | A limitation of our guarantee is that it requires convexity and therefore does not cover nonconvex objectives. | 定理假设与证明依赖 |
+| 系统 | Our method has some overhead. | One limitation is that the index must fit in device memory, so our measurements do not establish latency under disk paging. | 索引加载实现、设备配置及计时协议 |
+| 时间序列 | We expect the model to generalize well. | A limitation of our evaluation is that all test windows precede the policy change, leaving post-change forecast error unknown. | 切分日期与事件记录 |
+| 感知 | Difficult cases remain. | A limitation of the method is its lower recall than the baseline on the heavily occluded subset. | 同协议遮挡分桶与基线结果 |
+
+中文阅读稿同样以具体局限收束。例如“本研究的局限性在于所有查询均为英文，现有评测无法判断跨语言检索效果。”不得把未知改成失效，或把已观察到的退化弱化为尚待探索。
+
+## 与结构门控对应
+
+- **人工先验收**　定位 Conclusion 到下一个同级标题前的可见正文，排除注释、标签、浮动体和参考文献。读最后一个完整句子，核对局限对象、条件、后果和正文出处。仅有 “limitation” 一词、泛称仍有不足、单独的小节标题或倒数第二句写了局限，一律退回。
+- **v3.0 自动门控要求**　按[交付流程](../release-and-archive.md)调用 `scripts/validate_paper_structure.py` 做 `--scope paper` 检查，对照 `--venue`、`--blueprint` 和 `--json` 报告核查末句。缺结论、缺明确末句局限或该检查未执行时，不得标记此项通过。章节模式只作起草自检。
+- **核对实际覆盖**　先看本地 `--help` 和检查实现。只有标题检查的版本无法判定末句，须记录“自动末句门控未覆盖”并另附人工核对结果。不要猜测匹配词、报告字段或错误码。即使脚本通过，仍要回查科学真实性并检查编译后末句是否可见。
