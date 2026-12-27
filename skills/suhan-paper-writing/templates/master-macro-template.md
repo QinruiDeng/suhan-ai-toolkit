@@ -1,15 +1,21 @@
-# suhan-paper-writing v3.0 整体母模板
+# suhan-paper-writing v3.1 整体母模板
 
 从可验证的研究问题出发，先制定 `writing_blueprint.json`，再写正文。以下六节是逻辑板块。每节内按编号执行 Move，允许在同一段合并相邻动作，允许对多个机制或问题重复对应段组。篇幅、合节和实际标题按[会刊校准表](../references/venue-profiles.md)调整。任何合节都须保留六节的证据和退出检查。
 
 ## 蓝图与证据规则
 
-- 顶层只写 `schema_version` 和 `master_template_version`（均为字符串 `"3.0"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、`sections`。三条路径分别指向真实的 `repo_fact_sheet.json`、`exemplar_dna.json` 和 `suhan-paper-research` 调研证据。核验版本、项目和目标会刊一致。
+- 顶层只写 `schema_version` 和 `master_template_version`（支持 `"3.0"` / `"3.1"`，新蓝图两者默认写 `"3.1"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、`sections`。三条路径分别指向真实的 `repo_fact_sheet.json`、`exemplar_dna.json` 和 `suhan-paper-research` 调研证据。核验版本、项目和目标会刊一致。
 - `sections` 仅有下述六键。每节的 `rhetorical_plan[]` 依次写段号、动作与要回答的问题。`evidence_bindings[]` 用同一段号关联具体断言、来源定位与适用条件。`math_and_figure_slots[]` 记录公式、图表的论证用途、来源和正文引入点。`citation_keys[]` 仅收录核实过的文献键。无图式或无引用时相应数组为 `[]`。仅 `conclusion` 另写 `closing_limitation_spec`。
 - 对实现，沿 `repo_root` 下实际入口定位文件、类或函数、启用配置和版本。对前人工作，回查调研条目指向的原论文、页节或表号。对观测结果，定位运行记录、数据划分、评价脚本、结果文件的行列或样本。对理论结论，定位定义、假设、推导和证明。样文只调节表达。
 - 严格区分文献报告、代码可执行、已运行、实测、理论推导与计划。候选项、脚本和 README 不能独立证明结果。发现同一事实的代码、公式或数值不符，停在该断言并列出冲突位置，待核清后再放行。缺少证据时删去超出证据的主张或保留为待验证问题，禁止用预期值填表。
 - 将文献中的最近邻与已核验的源码、架构对照，用一句话凝练范式级研究问题（Research Question），提炼 2–3 条具名结构瓶颈。逐条说明原路径为何受限、本文改变了哪项依赖、由此直接获得什么结构性优势。证据不足时收窄问题，禁止凑数或从结构推断未测收益。
 - 文件与行号留在证据绑定中。数据文件精确行数、哨兵值、精度转换和辅助采样器内部实现一律下沉至简短的 Implementation Details 或 Appendix，严禁进入 Abstract、Introduction 和 Method 主叙事。
+
+## 按会刊校准的全长篇幅与深度门控
+
+先给六节分配正文英文实词预算，排除公式、浮动体、参考文献与附录。单栏 ICLR / NeurIPS 8–9 页推荐 **4,800–6,800 词**，双栏 CVPR / ICCV / ICML 8 页推荐 **4,500–6,200 词**。ECCV、ACL / EMNLP 长文和 TPAMI 按[分会刊预算](../references/venue-profiles.md)单列。整稿单栏 `<3,800` 词、双栏 `<3,600` 词触发告警，须逐节复查论证缺口。不得把单栏全长稿压缩为约 2,500 词的提纲。
+
+精简未测结果段后，回到假设与形式化推导、最近邻设计动机对比、失败边界与反例分析，补足可由证据支持的环节。以可证伪假设组织协议，写明对照和推翻假设的观测。禁止编造数字、重复铺陈或拆段凑词。按目标模板实编核页，偏离推荐区间须在报告中解释。论证仍不完整时标明缺口，暂缓全长稿交付。
 
 ## 1. Title & Abstract · `abstract`
 
@@ -120,4 +126,4 @@
 | 3D / World Model | 坐标系、尺度、相机或预测时域 | 视角与序列隔离、误差随时域变化 |
 | 通用 ML 与理论 | 数据生成假设、优化条件、复杂度变量 | 训练与测试隔离、同假设下的界和反例 |
 
-整稿按“标题承诺 → 引言问题 → 相关工作差异 → 方法机制 → 验证证据 → 结论限制”逐条反查。六节均通过、会刊硬规定满足、[仿写协议](../references/exemplar-imitation-protocol.md)四项自检通过后才可交付正文。
+整稿按“标题承诺 → 引言问题 → 相关工作差异 → 方法机制 → 验证证据 → 结论限制”逐条反查。必交 [`exemplar_imitation_report.md`](exemplar-imitation-report-template.md)，按蓝图段号逐段核对母模板 Move、三篇小模板 [E1/E2/E3] 的取舍、初稿与独立证据，复核词数、四项密度及实编页数。六节均通过、会刊硬规定满足、[仿写协议](../references/exemplar-imitation-protocol.md)四项自检与报告核验通过后才可交付正文。

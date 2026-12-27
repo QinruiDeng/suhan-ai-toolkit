@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "suhan-paper-writing v3.0 · 三篇同向论文的结构与风格记录",
+  "title": "suhan-paper-writing v3.1 · 三篇同向论文的结构、篇幅与风格记录",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -8,7 +8,7 @@
     "exemplars", "synthesized_style_contract"
   ],
   "properties": {
-    "schema_version": { "const": "3.0" },
+    "schema_version": { "enum": ["3.0", "3.1"] },
     "selection_mode": { "enum": ["auto_scouted", "user_provided", "hybrid"] },
     "excluded_blind_targets": {
       "description": "盲测排除标识，合并版本与别名后去重。无盲测时为空数组。",
@@ -61,6 +61,8 @@
           "description": "用自己的话说明任务、机制或评估的匹配依据。",
           "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"
         },
+        "main_body_pages": { "type": "number", "minimum": 0 },
+        "total_word_count": { "$ref": "#/$defs/count" },
         "section_dna": { "$ref": "#/$defs/sections" }
       }
     },
@@ -81,6 +83,7 @@
       "required": ["paragraph_count", "rhetorical_moves", "transition_patterns", "density_metrics", "special_devices"],
       "properties": {
         "paragraph_count": { "$ref": "#/$defs/count" },
+        "word_count": { "$ref": "#/$defs/count" },
         "rhetorical_moves": {
           "description": "按出现顺序记录功能，允许重复。",
           "type": "array", "items": { "$ref": "#/$defs/move" }
