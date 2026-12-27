@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Rank paper exemplars and create a six-section style worksheet from available text."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+from urllib.error import HTTPError
+from urllib.parse import unquote, urlencode
+import urllib.request
+import xml.etree.ElementTree as ET
+
+from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, brace_group, clean_heading,
+                                      prose, sections, strip_comments)
+
+
+API = {
+    "openalex": "https://api.openalex.org/works",
+    "arxiv": "https://export.arxiv.org/api/query",
+    "s2": "https://api.semanticscholar.org/graph/v1/paper/search",
+    "crossref": "https://api.crossref.org/works",
+}
+VENUES = {
+    "cvpr": "computer vision and pattern recognition",
+    "iccv": "international conference on computer vision",
+    "eccv": "european conference on computer vision",
+    "neurips": "neural information processing systems",
+    "iclr": "international conference on learning representations",
+    "icml": "international conference on machine learning",
+    "acl": "annual meeting of the association for computational linguistics",
+    "emnlp": "empirical methods in natural language processing",
+    "tpami": "transactions on pattern analysis and machine intelligence",
+    "ijcv": "international journal of computer vision",
+    "jmlr": "journal of machine learning research",
+    "icra": "international conference on robotics and automation",
+    "corl": "conference on robot learning",
+    "aaai": "aaai conference on artificial intelligence",
+}
+ARXIV = re.compile(r'(?<![\w.])((?:\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7}))(?:v\d+)?(?!\w)', re.I)
+DOI = re.compile(r'(?<![\w.])(10\.\d{4,9}/[^\s?#]+)', re.I)
+SECTION_NAMES = {"related work": "related_work", "methodology": "method"}
+
+
+def normalized(value):
+    return re.sub(r'[\W_]+', '', unicodedata.normalize("NFKC", str(value)).casefold())
+
+
+def identifiers(value):
+    value = unquote(str(value)).casefold()
+    keys = {"doi:" + item.rstrip(".,;") for item in DOI.findall(value)}
+    keys.update("arxiv:" + item for item in ARXIV.findall(value.replace("/arxiv.", "/arxiv:")))
+    return keys
+
+
+def row_keys(row):
+    keys = set()
+    for field in ("arxiv_id", "arxiv", "arXiv", "doi", "DOI", "url", "paper_url", "pdf_url",
+                  "id", "externalIds", "ids", "filename"):
+        value = row.get(field)
+        for item in value.values() if isinstance(value, dict) else [value]:
+            keys.update(identifiers(item))
+    if row.get("title") and normalized(row["title"]):
+        keys.add("title:" + normalized(row["title"]))
+    return keys
+
+
+def rank(rows, exclusions, venues, target, since):
+    """Join transitively by any identifier before filtering, even for incomplete records."""
+    blocked, fragments = set(), set()
+    for rule in exclusions:
+        ids = identifiers(rule)
+        if ids:
+            blocked.update(ids)
+        elif normalized(rule):
+            fragments.add(normalized(rule))
+
+    groups = {}
+    owners = {}
+    for i, row in enumerate(rows):
+        keys = row_keys(row)
+        if not keys:
+            continue
+        records = [row]
+        for owner in {owners[k] for k in keys if k in owners}:
+            other_keys, other_rows = groups.pop(owner)
+            keys.update(other_keys)
+            records.extend(other_rows)
+        groups[i] = keys, records
+        for k in keys:
+            owners[k] = i
+
+    preferred = {v.strip().casefold() for v in venues.split(",") if v.strip()}
+    target = target.strip().casefold()
+
+    def score(row):
+        venue = str(row.get("venue") or "").casefold()
+        matches = set(re.findall(r'[a-z0-9]+', venue))
+        matches.update(k for k, phrase in VENUES.items() if phrase in venue)
+        matches.add(venue)
+        formal = bool(matches & VENUES.keys()) and "workshop" not in venue
+        return (row.get("source") == "user", formal, bool(matches & preferred),
+                target in matches, bool(venue and venue not in {"arxiv", "corr", "preprint"}),
+                int(row.get("year") or 0))
+
+    selected = []
+    for keys, records in groups.values():
+        titles = [k[6:] for k in keys if k.startswith("title:")]
+        titles.extend(normalized(row["filename"]) for row in records if row.get("filename"))
+        if keys & blocked or any(f in title for title in titles for f in fragments):
+            continue
+        valid = []
+        for row in records:
+            if not row.get("title"):
+                continue
+            year = re.match(r'\d{4}', str(row.get("year", "")))
+            row = dict(row, year=int(year[0]) if year else None)
+            if not row["year"] or row["year"] >= since or row.get("source") == "user":
+                valid.append(row)
+        if valid:
+            best = max(valid, key=score).copy()
+            for k in sorted(keys):
+                kind, value = k.split(":", 1)
+                if kind != "title":
+                    field = "arxiv_id" if kind == "arxiv" else kind
+                    if not best.get(field):
+                        best[field] = value
+            selected.append(best)
+    return sorted(selected, key=score, reverse=True)
+
+
+def fetch(source, params):
+    request = urllib.request.Request(API[source] + "?" + urlencode(params),
+                                     headers={"User-Agent": "PaperWritingExemplarScout/3.0"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return response.read()
+        except HTTPError as exc:
+            if exc.fp is not None:
+                exc.close()
+            if attempt == 2 or not (exc.code == 429 or 500 <= exc.code < 600):
+                raise
+            time.sleep(2 ** attempt)
+
+
+def search(source, query, since, size):
+    if source == "arxiv":
+        terms = " AND ".join('all:"' + word.replace('"', '') + '"' for word in query.split())
+        payload = fetch(source, {"search_query": f"({terms}) AND submittedDate:[{since:04d}01010000 TO 999912312359]",
+                                 "max_results": size})
+        root = ET.fromstring(payload)
+        if root.tag != "{http://www.w3.org/2005/Atom}feed":
+            raise ValueError("invalid arXiv feed")
+        for item in root.findall("{*}entry"):
+            title = " ".join(item.findtext("{*}title", "").split())
+            if title == "Error":
+                raise ValueError(item.findtext("{*}summary", "arXiv error"))
+            yield dict(title=title, year=item.findtext("{*}published", "")[:4],
+                       venue=item.findtext("{*}journal_ref") or "arXiv", doi=item.findtext("{*}doi"),
+                       url=item.findtext("{*}id"))
+    elif source == "openalex":
+        data = json.loads(fetch(source, {"search": query, "filter": f"from_publication_date:{since:04d}-01-01",
+                                         "per_page": size}))
+        for item in data["results"]:
+            loc = item.get("primary_location") or {}
+            yield dict(title=item.get("title") or item.get("display_name"), year=item.get("publication_year"),
+                       venue=(loc.get("source") or {}).get("display_name"), doi=item.get("doi"),
+                       url=loc.get("landing_page_url") or item.get("id"), pdf_url=loc.get("pdf_url"),
+                       ids=item.get("ids"))
+    elif source == "s2":
+        data = json.loads(fetch(source, {"query": query, "year": f"{since}-", "limit": size,
+                                         "fields": "title,year,venue,externalIds,url"}))
+        for item in data["data"]:
+            ids = item.get("externalIds") or {}
+            yield dict(title=item.get("title"), year=item.get("year"), venue=item.get("venue"),
+                       doi=ids.get("DOI"), arxiv_id=ids.get("ArXiv"), url=item.get("url"))
+    else:
+        data = json.loads(fetch(source, {"query.bibliographic": query, "rows": size,
+                                         "filter": f"from-pub-date:{since:04d}-01-01"}))
+        for item in data["message"]["items"]:
+            date = next((item[key]["date-parts"][0][0] for key in
+                         ("published", "published-print", "published-online", "issued")
+                         if (item.get(key) or {}).get("date-parts", [[]])[0]), None)
+            yield dict(title=re.sub("<[^>]+>", "", (item.get("title") or [""])[0]), year=date,
+                       venue=(item.get("container-title") or [""])[0], doi=item.get("DOI"), url=item.get("URL"))
+
+
+def density(body):
+    words = len(re.findall(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*|[\u4e00-\u9fff]", prose(body)))
+    counts = dict(
+        paragraphs=sum(bool(re.search(r'\w', prose(p))) for p in re.split(r'\n\s*\n|\\par\b', body)),
+        equations=len(DISPLAY.findall(body.replace("$$", ""))) + body.count("$$") // 2
+                  + len(re.findall(r'(?<![\\$])\$(?!\$)[^$\n]+\$|\\\(.*?\\\)', body)),
+        figures=len(re.findall(r'\\begin\s*\{figure\*?\}|!\[[^]]*\]\(', body)),
+        tables=len(re.findall(r'\\begin\s*\{table\*?\}|^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?)+\s*$', body, re.M)),
+        citations=sum(len(keys.split(",")) for keys in re.findall(CITATION, body))
+                  + len(re.findall(r'(?<!\w)@[\w:.-]+|\[\d+(?:\s*[-,]\s*\d+)*\]', body)))
+    return dict(words=words, **counts, per_1000_words={
+        key: round(count * 1000 / words, 2) if words else None for key, count in counts.items()})
+
+
+def section_dna(text=None):
+    blocks = []
+    if text is not None:
+        # Plain text and pdftotext commonly use a bare, numbered section title.
+        lines = []
+        for line in text.splitlines():
+            title = clean_heading(line)
+            if not line.startswith(("#", "\\")) and (title in {"references", "bibliography", "appendix"} or
+                    any(re.fullmatch(pattern, title) for pattern in SECTIONS.values())):
+                line = "# " + line
+            lines.append(line)
+        blocks = list(sections("\n".join(lines)))
+    dna = {}
+    for name, pattern in SECTIONS.items():
+        body = next((b for title, b in blocks if re.fullmatch(pattern, title)), None)
+        dna[SECTION_NAMES.get(name, name)] = dict(rhetorical_moves=[], density_metrics=density(body) if body is not None else None)
+    dna["density_metrics"] = density(text) if text is not None else None
+    return dna
+
+
+def pdf_text(path):
+    binary = shutil.which("pdftotext")
+    if binary:
+        try:
+            data = subprocess.run([binary, "-enc", "UTF-8", str(path.resolve()), "-"],
+                                  capture_output=True, timeout=30, check=True).stdout.decode("utf-8")
+            if len(re.findall(r'[^\W\d_]', data)) >= 10 and not re.search(r'[\x00-\x08\ufffd]', data):
+                return data
+        except (subprocess.SubprocessError, OSError, UnicodeError):
+            pass
+    return None
+
+
+def user_exemplar(value):
+    path = Path(value).expanduser()
+    if not path.is_file():
+        arxiv = next((k[6:] for k in identifiers(value) if k.startswith("arxiv:")), None)
+        if not arxiv or not re.fullmatch(r'(?:(?:https?://)?(?:www\.)?arxiv\.org/(?:abs|pdf|html)/|arxiv:\s*)?'
+                                         + re.escape(arxiv) + r'(?:v\d+)?(?:\.pdf)?(?:[?#].*)?', value, re.I):
+            raise ValueError(f"expected local exemplar or arXiv ID/URL: {value}")
+        return dict(title="arXiv:" + arxiv, source="user", arxiv_id=arxiv,
+                    venue="arXiv", url="https://arxiv.org/abs/" + arxiv)
+    suffix = path.suffix.lower()
+    if suffix not in {".tex", ".md", ".txt", ".pdf"}:
+        raise ValueError(f"unsupported exemplar: {path}")
+    text = pdf_text(path) if suffix == ".pdf" else path.read_text(encoding="utf-8-sig")
+    title = path.stem
+    if text:
+        if suffix == ".tex":
+            text = strip_comments(text)
+        command = re.search(r'\\title\s*(?=\{)', text)
+        group = brace_group(text, command.end()) if command else None
+        if group:
+            title = prose(group[0])
+        elif suffix != ".tex":
+            first = next((ln.strip(" #\t") for ln in text.splitlines() if ln.strip()), "")
+            if first and not any(re.fullmatch(p, clean_heading(first)) for p in SECTIONS.values()):
+                title = first[:300]
+    row = dict(title=title, filename=path.stem, source="user", path=str(path),
+               section_dna=section_dna(text))
+    if text:
+        # Only read declared identifiers from the header, never the bibliography.
+        header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^#{1,6}\s+(?:abstract|references)\b',
+                          text[:2048], maxsplit=1, flags=re.I | re.M)[0]
+        for line in header.splitlines():
+            if re.match(r'^\s*(?:doi\s*:|arxiv\s*:|https?://(?:doi\.org|arxiv\.org)/)', line, re.I):
+                for key in identifiers(line):
+                    kind, value = key.split(":", 1)
+                    row["arxiv_id" if kind == "arxiv" else kind] = value
+    if suffix == ".pdf":
+        row["needs_agent_pdf_read"] = text is None
+    return row
+
+
+def load_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def collect(args):
+    rows = [user_exemplar(value) for value in args.user_exemplars]
+    query = args.domain
+    if args.fact_sheet:
+        fact = load_json(args.fact_sheet)
+        domain = fact.get("inferred_domain") if isinstance(fact, dict) else None
+        if not isinstance(domain, dict):
+            raise ValueError("expected inferred_domain in fact sheet")
+        keywords = domain.get("keywords") or []
+        query = query or (keywords[0] if keywords else domain.get("primary_area"))
+    if args.offline_input:
+        data = load_json(args.offline_input)
+        if isinstance(data, dict):
+            data = next((data[k] for k in ("exemplars", "candidates", "papers", "results", "items", "data")
+                         if k in data), None)
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise ValueError("expected an array of paper objects in --offline-input")
+        rows.extend(data)
+        mode = "offline"
+    elif rows:
+        mode = "user"
+    else:
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("provide --fact-sheet, --domain, --offline-input or --user-exemplars")
+        sources = list(dict.fromkeys(s.strip().lower() for s in args.sources.split(",")))
+        if not set(sources) <= API.keys():
+            raise ValueError("unknown source in --sources")
+        mode = "online"
+        for source in sources:
+            try:
+                rows.extend(dict(item, source=source) for item in search(source, query, args.since,
+                                                                        min(100, max(20, 3 * args.count))))
+            except (OSError, ValueError, ET.ParseError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                print(f"warning: {source}: {exc}", file=sys.stderr)
+    return mode, rank(rows, args.exclude, args.venues, args.target_venue, args.since)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fact-sheet", type=Path)
+    parser.add_argument("--domain")
+    parser.add_argument("--venues", default="")
+    parser.add_argument("--since", type=int, default=2023)
+    parser.add_argument("--count", type=int, default=3)
+    parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument("--user-exemplars", action="append", default=[])
+    parser.add_argument("--offline-input", type=Path)
+    parser.add_argument("--sources", default=",".join(API))
+    parser.add_argument("--target-venue", default="CVPR")
+    parser.add_argument("--out", type=Path, default=Path("./exemplar_outputs"))
+    args = parser.parse_args(argv)
+    if args.count < 1 or not 1 <= args.since <= 9999:
+        parser.error("expected positive --count and four-digit year range for --since")
+    try:
+        mode, candidates = collect(args)
+        for row in candidates:
+            if "section_dna" not in row:
+                row["section_dna"] = section_dna()
+        args.out.mkdir(parents=True, exist_ok=True)
+        for filename, rows in (("exemplar_candidates.json", candidates),
+                               ("exemplar_dna_skeleton.json", candidates[:args.count])):
+            report = dict(schema_version="3.0", selection_mode=mode, excluded_blind_targets=args.exclude,
+                          target_venue=args.target_venue, exemplars=rows,
+                          synthesized_style_contract={"section_moves": {}, "density_targets": {}})
+            (args.out / filename).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
