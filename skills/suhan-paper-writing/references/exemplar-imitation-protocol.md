@@ -1,10 +1,10 @@
-# 三篇同向标杆的学习与零抄袭仿写协议 · v3.0
+# 三篇同向标杆的学习与零抄袭仿写协议 · v3.1
 
 目标是复用抽象句法关系、段落功能、信息密度和证据出现的时机。内容、项目术语与自有数据须 100% 独立取自本研究的可核验证据。只把结构带入写作阶段。原文仅在拆解和最终比对时打开，盲测目标在这两个阶段也不得打开。
 
 ## ① 读取事实表并锁定方向
 
-1. 读取 `repo_fact_sheet.json`，核对 `schema_version` 为 `"3.0"`，用 `repo_root` 和 `project_name` 确认对象。读 `inferred_domain` 的 `primary_area`、`subtopics`、`keywords`、`confidence`、`evidence_files`，以实际文件核实推断。
+1. 读取 `repo_fact_sheet.json`，核对 `schema_version` 为 `"3.0"` 或 `"3.1"`，用 `repo_root` 和 `project_name` 确认对象。核查 `vendored_dirs_detected`，旧表缺项时回查目录与调用入口，排除第三方子仓的示例、测试与结果噪声。读 `inferred_domain` 的 `primary_area`、`subtopics`、`keywords`、`confidence`、`evidence_files`，以实际文件核实推断。
 2. 从 `architecture_graph` 的 `model_classes`、`pipeline_stages` 和 `losses_and_math_candidates[]` 提炼机制，从 `existing_experiments` 提取数据、指标、运行环境和对照。结合 `suhan-paper-research` 归纳“任务及输入输出、核心瓶颈、解决机制、评估条件”。推断不稳时回查入口和配置，事实相互矛盾时先报告冲突。不能只按相同模型名或领域标签选文。
 3. 确认 `target_venue` 和稿型。允许用户直接指定三篇 PDF、arXiv 链接或 TeX 源码，也可混合提供。先取标识与出处，经过步骤②排除后再读正文。三篇全部指定用 `user_provided`，全部检索用 `auto_scouted`，指定一或两篇并补齐用 `hybrid`。区分文献来源与选取方式，`source_type` 分别记录 `pdf`、`arxiv` 或 `tex`。
 
@@ -57,7 +57,9 @@ run_exemplar_scout() {
 
 按 [JSON Schema](../templates/micro-exemplar-schema.json) 填写版本、选择方式、排除集、会刊和三项 `exemplars`。每项写 `id`、`title`、`venue`、`year`、`url`、`source_type`、`why_direction_matched` 和 `section_dna`。优先用规范 DOI 或稳定论文编号作唯一标识。本地文件可用绝对 `file:///` URI，公开稿不得带入本地路径。仅书目身份字段保留必要原名。
 
-**统一计数**　以正式正文为准，复原跨栏与跨页的连续段落，排除页眉、脚注、图注、表内文字、独立公式、附录和参考文献的正文计数。列表中每个完整论述项按一段。按主导功能将合并章节的每段只归一处，标题不算摘要段。若确无相应功能，段数和四项密度为零，三个列表为空。无法读取与确实缺节须分开，前者退回选文。
+**统一计数**　以正式正文为准，复原跨栏与跨页的连续段落，英文实词不计标题、页眉、脚注、公式、浮动体（含题注）、附录和参考文献。列表中每个完整论述项按一段。合并章节按主导功能逐段唯一归节。若确无相应功能，词数、段数和四项密度为零，三个列表为空。无法读取与确实缺节须分开，前者退回选文。
+
+**篇幅记录**　新建 DNA 时 `schema_version` 默认写 `"3.1"`。每篇在 `exemplars[]` 对象内写 `total_word_count`（六节实词之和，非负整数）和 `main_body_pages`（按原版 PDF 核定的正文页数，非负数，可含小数）。保留正文截止页和末页占比依据，剔除另计部分。仅有 TeX 时用对应模板编译核页。上述两项与节内 `word_count` 在 Schema 中可选以兼容 v3.0，v3.1 出报告前须据原文补齐，缺测不得填零或留作“未提供”。
 
 | `section_dna` 键 | 逐篇观察并抽象的关系 | 写作时用本项目证据重建 |
 |---|---|---|
@@ -68,13 +70,14 @@ run_exemplar_scout() {
 | `experiments` | 提问、协议、比较、分析、失败案例的顺序 | 用实验盘点规划主表与补图，按可比条件解释结果 |
 | `conclusion` | 回答问题、限定范围与收束的节奏 | 从已证实发现引向具体限制，末句保留该限制 |
 
-对每一篇的每一节填写以下五项，共检查 18 组。
+对每一篇的每一节填写以下六项，共检查 18 组。
 
 1. `paragraph_count` 记录实际段数。
 2. `rhetorical_moves[]` 仅按顺序写 Schema 的功能标签，可重复。不得摘抄主题句。
 3. `transition_patterns[]` 只保留两至四个“功能标签 + 字面量 `[SLOT]`”节点，以 ` -> ` 相连，按首次出现去重。例如 `GAP[SLOT] -> ACTION[SLOT] -> EVIDENCE[SLOT]` 表示先陈述缺口再给操作和支撑。禁止原文、翻译、同义改写、专名、数值以及在原句上挖空。所有节点均须命中 Schema 白名单。
 4. `density_metrics` 以正文句数除以段数得 `sentences_per_paragraph`。分别将同处引用组数、独立陈列公式块数、正文图表指称次数乘十后除以正文句数，依次填入 `citation_groups_per_10_sentences`、`display_equations_per_10_sentences`、`figure_table_refs_per_10_sentences`。一处多篇引用算一组，公式块归其引入节，缩写与小数点不切句。保留两位小数，分母为零先复核切分。
 5. `special_devices[]` 只选实际出现的手法标签，按首次出现去重，禁止存例句、故事或图表内容。
+6. `word_count` 记录本节正文英文实词数（非负整数），逐节加总与该篇 `total_word_count` 对账。
 
 **合成共识**　填 `synthesized_style_contract.section_consensus` 的同名六节。每一数值取三篇中位数，确实缺节的零值参与计算。功能和手法每篇至多一票，保留至少两票者。重复动作按第几次出现分别投票。按支持论文中的相对位置中位数排序，顺序冲突时依母模板。无共识的列表留空。将 `anti_plagiarism_guardrails` 的 `abstract_patterns_only`、`independent_terminology`、`independent_evidence`、`overlap_review_required` 全部设为 `true`，表示必须执行的约束。
 
@@ -86,7 +89,7 @@ run_exemplar_scout() {
 
 **科学真实性与硬件边界 > 母模板硬门控 > 三篇小模板共识 > 单篇小模板特色。**
 
-1. 写入 `schema_version`、`master_template_version`（均为 `"3.0"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path` 和 `sections`。核对路径可读，目标与 DNA 一致。
+1. 写入 `schema_version`、`master_template_version`（均支持 `"3.0"` 或 `"3.1"`，新版默认写 `"3.1"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path` 和 `sections`。核对路径可读，目标与 DNA 一致。
 2. 在 `sections` 的六个同名板块内先做 `evidence_bindings[]` 与 `citation_keys[]`，再把强制动作排入 `rhetorical_plan[]`，据本研究需要写 `math_and_figure_slots[]`。结论另填 `closing_limitation_spec`。用段号交叉定位，审计说明放入已有计划或绑定项，不增设顶级键。
 3. 用共识微调衔接方式、引图位置和平均句长节奏。单篇特色仅在有明确论证用途且符合更高优先级时采用。两篇都省略限制也必须保留结论末句。三篇都报告实机测试而本项目只有仿真时，仅写仿真边界。
 4. 每一段都要能说明“要证明什么、用哪份证据、允许推出多强的结论”。逐节执行母模板门控，有冲突退回对应证据源，不能用样文填补。
@@ -95,6 +98,7 @@ run_exemplar_scout() {
 
 - 先按[实验盘点](section-playbooks/experiments-viz-planner.md)核对主对照、消融与边界证据。精简实验必须按能独立回答的问题压缩段落，合并共享同一证据的分析。
 - 仅有源码或协议、无可核实测时，建议将 Experiments 压缩为 5–8 个高密度段落，配协议表或对照设计表。每段至少回答一个实质实验问题，证据更少可再合并。即使三篇成稿中位数为 18 段，也严禁将实现细节拆成 2–3 句的碎片短段凑数。
+- 弹性缩放须服从目标会刊全长篇幅底线。压缩实验后复算整稿预算，单栏 `<3,800` 词、双栏 `<3,600` 词告警。按母模板补足有依据的设计对比、推导、反例与证伪协议，禁止把整篇缩成短文或编造结果补篇幅。
 
 ## ⑤ 逐节仿写与零抄袭四项自检
 
@@ -108,3 +112,9 @@ run_exemplar_scout() {
 | 4. 数据与引用 | 逐数回查日志、配置、图表源数据并复算差值，逐引文回查原始文献及对应论断，独立核对他人报告值 | 拒绝移植样文数字、表格、引用组合或硬件声明。无证据则删除或收窄主张 |
 
 每节四项均须给出通过依据，六节共 24 项。记录核对位置与修订结果，不保存命中原句。修订后复核受影响的摘要、图表、交叉引用与结论。任何未消解的命中、缺少全文比对或盲测污染均不得宣告通过。低相似率本身不能证明原创。
+
+## ⑥ 产出可追溯仿写对应报告 `exemplar_imitation_report.md`
+
+按[三篇小模板仿写与篇幅对照报告](../templates/exemplar-imitation-report-template.md)独立交付。将 [E1/E2/E3] 绑定到三个唯一 `id`，列出 18 组统计。按蓝图段号串联母模板 Move、样文段落位置与取舍、抽象骨架、初稿段落及本项目证据。合节、拆段或新增动作均写明理由，逐段核对无遗漏。
+
+补齐词数、四项密度与实编正文页数对照、24 项原创复核和七维自审。按 [Stage 5](release-and-archive.md) 执行 `validate_paper_structure.py`，传入 `--imitation-report exemplar_imitation_report.md` 核验报告，回填实际输出与逐页验收结论。结构检查不能替代原文比对。

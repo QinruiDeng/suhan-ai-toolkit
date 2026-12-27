@@ -9,34 +9,47 @@
 - 用户需要中文阅读稿时，同步交付 `Study-v1.2-zh.pdf` 及对应阅读稿源文件。按同一版本记录主稿、中文稿、图表及源码包的对应关系。不得用上一版译稿冒充本版。
 - 冻结时记录本次变更、输入版本、主文件、图表来源、编译环境、核验状态和产物校验值。可复用项目现有交付记录，无需改动共享 JSON 结构。
 
-## 2. 核稿与门控
+## 2. Stage 5 核稿与门控
 
 逐节对照 `repo_fact_sheet.json`、`exemplar_dna.json` 与 `writing_blueprint.json`。核对题目、作者与匿名状态、术语、贡献强度、公式符号、图表编号与面板、单位、有效数字、引用键、负结果及最后一句局限。中文阅读稿按语义对齐，允许自然语序和不同分页。英文发生科学内容变更时，两稿、图注与摘要一起复核。
 
-先从工具仓库根目录查看验证器能力。以下例子假定论文项目也是当前目录，若两者分离，保留验证器绝对路径并在实际项目根目录执行检查。
+先从工具仓库根目录取得验证器绝对路径并查看帮助。随后在实际论文项目根目录执行全文审计。
 
 ```bash
 validator="$PWD/skills/suhan-paper-writing/scripts/validate_paper_structure.py"
 python3 "$validator" --help
-python3 "$validator" main.tex --scope paper --bib references.bib
 ```
 
-v3.0 冻结契约下，在部署版本已支持对应选项、目标会议取值已确认且实际蓝图就位时，按下列形式做完整检查。`VENUE` 由当前项目提供，取值按本地帮助核实。
+v3.1 整稿必交 [`exemplar_imitation_report.md`](../templates/exemplar-imitation-report-template.md)。核齐 [E1/E2/E3]、六大板块逐段映射、篇幅与密度对照、原创复核和自审记录。`VENUE` 由项目提供，取 `cvpr|iccv|eccv|neurips|iclr|icml|acl|emnlp|ieee|auto`，已知会刊时显式指定。
 
 ```bash
 python3 "$validator" main.tex --scope paper --bib references.bib \
-  --venue "$VENUE" --blueprint writing_blueprint.json --json
+  --venue "$VENUE" --blueprint writing_blueprint.json \
+  --imitation-report exemplar_imitation_report.md --json
 ```
 
-核对真实输出和退出状态，逐项处置错误与警告。若本地版本只提供 `--scope` 与 `--bib`，只执行基础检查，注明未覆盖的新版门控并报告负责人。不得伪造 JSON 或把基础检查记为全量通过。`--scope section` 不代替全文验收。多文件工程核对脚本实际读取范围，不能仅凭入口文件推断子文件已检。另做[引文核验](research-and-citation-audit.md)、[末句核查](section-playbooks/abstract-conclusion.md)和[红队验收](quality-rubric-and-redteam.md)。
+核对输出、退出状态与多文件工程实际覆盖范围，逐项处置错误与告警。按[会刊预算](venue-profiles.md)复核严格正文英文实词数，单栏 `<3,800`、双栏 `<3,600` 词回查深度。ACL / EMNLP 表题在表上须移至表下并重编。旧版缺参或仅查 `--scope section` 时记录缺口，不能签署全文通过。另做[引文核验](research-and-citation-audit.md)、[末句核查](section-playbooks/abstract-conclusion.md)和[红队验收](quality-rubric-and-redteam.md)。
 
-## 3. Overleaf 与本地编译兼容
+## 3. Stage 5 本地编译验收与 Overleaf 兼容
+
+在干净副本解包。英文主稿按目标模板本地实编，标准 `pdflatex` + `bibtex` 流程先生成辅助文件，再处理文献，最后双遍编译。
+
+```bash
+pdflatex -interaction=nonstopmode -halt-on-error main.tex && \
+  bibtex main && \
+  pdflatex -interaction=nonstopmode -halt-on-error main.tex && \
+  pdflatex -interaction=nonstopmode -halt-on-error main.tex
+```
+
+每步须成功。复查 `main.blg` 与最后一遍 `main.log`，若仍提示重跑，处理原因并编至引用收敛。模板指定其他引擎或文献后端时遵循模板并记录实际命令，执行相同成品验收。
+
+**放行门槛**　打开本轮渲染的 PDF 逐页检查，要求 **0 未定义引用**（含引文和交叉引用）、**0 `??`、0 严重越栏**。逐处对照溢出警告，核查公式、图表及题注无截断或重叠，ACL / EMNLP 表题均在表下。记录正文截止处、实编正文页数与 PDF 总页数，核对页限、图文比例、留白及末页视觉平衡。把页码、问题与复验结论写回仿写报告第五节，更新第三节页数并重跑全文审计。未实编或未逐页检查不得放行。
 
 | 环节 | 动作 | 验收 |
 |---|---|---|
 | 准备源码包 | 从实际引用收集子文件、图片、文献库、获准分发的类与样式文件及必要生成物。核对文件名大小写、路径和字体 | 无本机绝对路径、越出项目的依赖、私有链接、无关日志或归档目录。匿名包检查文件名、批注和 PDF 元数据 |
 | 选择环境 | 按目标模板指定主文件、引擎、TeX 发行版与文献后端。中文独立编译时记录所需字体与引擎 | 两端对同一语言稿使用兼容设置，避免依赖本机专有字体或未申明的外部步骤 |
-| 本地验证 | 在干净副本解包，使用现有工具链。模板采用 pdfLaTeX 时可用 `latexmk -pdf main.tex`，采用 XeLaTeX 时可用 `latexmk -xelatex main.tex` | 检查返回状态、日志、文献处理与交叉引用收敛。定位缺字、缺图、重复标签、未定义引文和越栏 |
+| 本地验证 | 执行上述编译与逐页验收，定位缺字、缺图、重复标签和越栏 | 日志与 PDF 同版，修订后重新编译并复验 |
 | Overleaf 验证 | 在获准使用的项目中选择相同主文件和对应编译设置，从头编译，保留日志及生成的 PDF | 无权限或环境不可用时标注该端未验证，不能以另一端结果代签。未经授权不上传或覆盖项目 |
 | 成品复读 | 对照两端 PDF 的页数、关键数值、公式编号、图中文字、表格、参考文献和结论末句 | 逐页检查截断、换页、栏宽、可读性和目标会规。版本差异造成版面变化时记录原因并复核，禁止强制换页掩盖溢出 |
 
