@@ -1,11 +1,11 @@
 {
   "name": "suhan-ai-team",
   "displayName": "Suhan AI Team",
-  "description": "面向 AI / 深度学习 (PyTorch) / 具身智能科研研发的双模型协作插件：Gemini 担任唯一总指挥，强制调度 GPT-6.3-Astra (默认 high，支持 medium/high/xhigh)，内置双边省 Token 与加速引擎 (Lean + Fast + AST 预打包 + 结构化极简交接卡 + agy-dart 共享加速层)、会话自动续接、tmp/ 非破坏性归档与标准化 Skill 联动接口。",
-  "version": "2.4.0",
+  "description": "面向 AI / 深度学习 (PyTorch) / 具身智能科研研发的多模型并发协作插件：Gemini 担任唯一总指挥，可同时并行指挥多个 GPT-6.3-Astra (默认 high，支持 --fleet 并发舰队 / --worker 独立槽位 / --worktree Git 强隔离 / --merge 安全合并)，内置双边省 Token 与加速引擎、tmp/ 非破坏性归档与标准化 Skill 联动接口。",
+  "version": "2.5.0",
   "suggestedPrompts": [
     "检查一下",
-    "用 PyTorch 规划一个新实验项目：先理需求、定张量接口与验收标准，等我拍板后派给 Astra 实现",
-    "通过标准接口调用 Sol 对当前项目做一次联网文献调研 / 严谨代码终审"
+    "用 PyTorch 规划一个多模块实验项目：拆解并行模块与张量接口，等我拍板后并行指挥多个 Astra 在独立 worktree 中同步实现并合并验证",
+    "通过标准接口调用 Astra 对当前项目做一次联网文献调研 / 严谨代码终审"
   ]
 }

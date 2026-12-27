@@ -63,6 +63,12 @@ Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints 
 - **最小闭环验证（Sanity Check）**：交付前必须跑通最小可验证测试（如 dummy tensor 前向+反向梯度检查、单 batch 过拟合或 10 步显存实测），汇报真实命令与指标，严禁编造数字。
 - **具身智能/仿真专项**：写明坐标系约定（如世界系/机体系/地图正北系）、观测与动作空间维度/范围、Headless 渲染参数与 episode 终止条件。
 
+### 多 Astra 并发任务单专项模块（`--fleet` / `--worker` 并行派活必带）
+当总指挥把大任务拆成多个并行 Astra 同时执行时，每个子任务单必须包含：
+- **`<worker_boundary>` 写权白名单**：显式列出 `worker` 名称、隔离模式（`worktree` 或 `shared`）、`owned_paths`（唯一允许新建/修改的文件或目录路径）与禁止触碰的共享契约/其他 Worker 目录。
+- **冻结接口契约前置**：把跨 Worker 对接的函数签名、张量 Shape、数据/配置 Schema 写死在 `# Context`，要求遇到契约冲突立刻停下上报总指挥，绝不私自修改对方模块或共享定义。
+- **独立闭环测试**：每个 Worker 的 `# Done When` 必须只依赖自身模块 + Mock/Dummy 输入就能独立跑通单元测试/Sanity Check，不等待其他并发 Worker 完成。
+
 ## Step 4 输出前静默审查
 - **剪枝**：删掉 GPT-6.3-Astra 默认就会做到的废话（请礼貌、请仔细、请一步步思考）。
 - **闭环审计**：确认 `# Done When` 里至少有一条可机器验证或逐条核对的完成标准。
@@ -71,4 +77,6 @@ Antigravity 传给 GPT-6.3-Astra 的任务单以 **Goal / Context / Constraints 
 ## Step 5 交付、修复与 Skill 联动接口
 - **新 Prompt**：代码块给出成品，并标注建议的 `--effort medium|high|xhigh` 及 2–3 条补齐的隐含条件。
 - **修旧 Prompt**：先引用致错原句，再做最小修改，不破坏原本生效的规则。
-- **Skill 联动**：通过 `bash ~/.local/bin/ask-sol --spec <task.json|md> --pack auto --effort high --json --caller <skill名>` 派发（默认 `gpt-6.3-astra` + `high` + Lean + Fast + 极简交接卡），结果自动落盘至 `<项目目录>/.ask-sol/last-digest.md`、`last-result.json` 与 `dialogs/dialog_v1.xxxx.md`，前代对话与废弃文件自动归档至 `<项目目录>/tmp/suhan-ai-team/`。
+- **Skill / 多 Astra 舰队联动**：
+  - 单 Worker：`bash ~/.local/bin/ask-sol [--worker <名> --worktree] --spec <task.json|md> --pack auto --effort high --json --caller <skill名>`
+  - 多 Astra 并发舰队：`bash ~/.local/bin/ask-sol --fleet <项目目录> <fleet.json> --max-parallel 3`（自动并发调度、worktree 隔离并产出联合交接卡 `.ask-sol/fleet-digest.md`，随后用 `ask-sol --merge <项目目录>` 安全合并；前代文件与补丁自动归档至 `<项目目录>/tmp/suhan-ai-team/`）。

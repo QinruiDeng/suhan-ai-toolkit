@@ -138,7 +138,12 @@ bash ~/.local/bin/ask-sol --cleanup /path/to/project
 bash ~/.local/bin/ask-sol --bump major /path/to/project "大版本重构任务"
 ```
 
-### 双边省 Token 与加速机制（v2.4.0 新增 · 严格保留 Astra `high` 推理强度）
+### 多 Astra 并发指挥与 Worktree 隔离说明（v2.5.0 新增）
+- **什么时候会同时开多个 Astra？** 当一个科研/工程大任务可以拆成互不耦合的子块（如编码器模块 + 数据管线 + 评测脚本，或多路线文献调研）时，Gemini 会在拍板阶段给出并行拆解方案，经你确认后用 `ask-sol --fleet` 或多个 `--worker --worktree` 同步开工加速。
+- **会互相改乱代码吗？** 不会。Git 仓库下多个写手默认在各自独立的 `.ask-sol/worktrees/<worker>` 分支干活，非 Git 或共享目录写手会强制校验 `owned_paths` 互不重叠；完工后 Gemini 先看一屏联合交接卡 `.ask-sol/fleet-digest.md`，再用 `ask-sol --merge` 安全合入主分支（合并前自动把各分支 patch 备份到 `<项目目录>/tmp/suhan-ai-team/worktrees/`），最后跑通集成测试并统一终审。
+- **并发度可控**：默认 `--max-parallel 3`（可按需调大或调小），且所有并发 Astra 默认保持 `--effort high` 不降级。
+
+### 双边省 Token 与加速机制（v2.4.0 · 严格保留 Astra `high` 推理强度）
 - **Lean + Fast 默认开启**：`ask-sol` 默认保留 `gpt-6.3-astra` + `--effort high`，无头批处理时自动关闭无关及受审批阻塞的插件/MCP、开启 `model_verbosity="low"` 与 `service_tier="fast"`（Codex 桌面端交互仍保留 `agy-dart`，如需在 `ask-sol` 启用可加 `--with-mcp`）。
 - **去程零 Token 预打包（`--pack`）**：加 `--pack auto` 或 `--pack "model.py,train.py:1-120"` 直接把本地 Python AST 符号骨架和行号锚点送给 Astra；`--review` 自动预打包精简 `git diff`。
 - **回程极简交接卡（`last-digest.md`）**：默认通过 `--output-schema` 强制 Astra 返回结构化字段，并由脚本在本地拼出 ≤2500 字的 `<项目目录>/.ask-sol/last-digest.md`（附真实 Token 数与去噪日志），让 Gemini 只读 1 屏即可验收。

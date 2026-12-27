@@ -18,6 +18,21 @@
     - **去程零 Token 预打包**：派活涉及具体文件或模块时优先加 `--pack auto` 或 `--pack "file1.py,file2.py:10-80"`，让本地 AST/切片直接定位锚点，避免 Astra 前几轮盲搜；`--review` 自动预打包精简 `git diff`。
     - **回程极简交接卡（省总指挥 Token）**：`work`/`resume` 默认用 `--output-schema` 强制 Astra 吐出紧凑结构化字段，由 `ask-sol` 本地生成 ≤2500 字的 `<项目目录>/.ask-sol/last-digest.md`（含过滤后日志、Token 统计与 `git diff --stat`）。总指挥先读 `last-digest.md` 即可判断全局，仅对具体改动行按需 `read_slices`，不整篇吞全文。
     - **KV-Cache 保护**：`resume` 续接同会话时脚本不再重复拼装 `$RULES`；单次独立审稿/调研/临时小查自动走 `--ephemeral` 无痕会话，不污染主项目长会话前缀缓存。
+  - **多 Astra 并发指挥机制（v2.5.0 新增，用于加速多模块/多实验任务）**：
+    - **唯一指挥权铁律**：无论同时拉起多少个 GPT-6.3-Astra，**Gemini 仍是唯一 Leader**；各 Astra 之间绝不私自协商架构或改动冻结接口，只向总指挥汇报。
+    - **何时并行 / 何时单跑**：
+      - 当任务可清晰拆分为 **2 个以上互不耦合的子模块 / 独立实验 / 独立调研或审稿视角**（例如：模块 A 编码 + 模块 B 编码 + 测试/数据处理，或双路线文献核验）时，总指挥应主动拆分并并行指挥多个 Astra 加速；
+      - 单一紧耦合文件或小改动仍走单 Astra（或总指挥直改），不为并行而硬拆。
+    - **两种并发派活方式（均默认 `--effort high` + Lean + Fast + 极简交接卡）**：
+      1. **舰队单命令编排（首选）**：生成 `<项目目录>/.ask-sol/fleet.json` 后运行 `bash ~/.local/bin/ask-sol --fleet <项目目录> <fleet.json> [--max-parallel 3]`；由脚本统一控并发（默认上限 3，防中转站限流）、自动隔离状态与 worktree，全部完成后输出 **1 份 ≤3500 字的联合交接卡 `.ask-sol/fleet-digest.md`**（含并行加速比、总 Token 与重叠文件告警）。
+      2. **命名 Worker 显式并发**：同时通过多个并行命令调用 `bash ~/.local/bin/ask-sol --worker <名> [--worktree] <项目目录> "任务"`，每个 Worker 拥有独立会话槽位（`<ws>::<worker>`）、独立 `status.json`/`last-digest.md` 与 `dialog_v1.xxxx_<worker>.md`，互不覆盖。
+    - **写权隔离铁律（绝不互相覆盖代码）**：
+      - **Git 仓库多写手默认使用 `isolation: "worktree"`（`--worktree`）**：每个写手在独立工作树 `.ask-sol/worktrees/<worker>`（分支 `ask-sol/<worker>`）干活，互不干扰彼此的 `pytest`/sanity check；开工前先保证主分支有一笔干净 `git commit`。
+      - **非 Git 目录或轻任务共享目录**：必须为每个写手声明严格互不重叠的 `owned_paths`（`--fleet` 启动前会自动做路径重叠强校验，重叠即拦截），并在提示词注入 `<worker_boundary>` 禁止越界修改。
+      - **只读调研/审稿 Worker**：可直接 `isolation: "shared"` + `--ephemeral` 并发。
+    - **监控、合并与集成验收**：
+      - 后台跑 `--fleet` 或多 `--worker` 时，仍按 60–90s 超时通知用 `ask-sol --status <项目目录>` 一屏查看全部 Worker 存活状态与进度。
+      - 全部完成后，先读 `fleet-digest.md` 检查跨 Worker 文件重叠告警，再运行 `ask-sol --merge <项目目录> [w1,w2...]`（先 `--dry-run` 预检，合并前自动把各分支完整 patch 归档进 `<项目目录>/tmp/suhan-ai-team/worktrees/`；若遇冲突自动 `merge --abort` 保留分支）；合并后由总指挥跑一遍**端到端集成测试**，再做统一 `--review`。
 - **小事**（几十行以内的改动、改几个字、修审查报出的问题）：你自己直接做，不派活、不走下面大任务流程。
 - **我说“检查一下”**：运行 `bash ~/.local/bin/ask-sol --check`，用一句话告诉我 GPT 能否叫动。
 
@@ -29,9 +44,9 @@
 ## 大任务按这个顺序走，不跳步
 1. **理需求**：一句话目标；必须有的 / 以后再做的；不确定的标“待确认”，不替我编答案。
 2. **参考图 (按需)**：3D、架构图、具身场景或论文示意图这类要先看画面的，用 `ask-sol --image` 出图定构图。
-3. **搭框架**：拆模块，写清每块谁做、派给 GPT-6.3-Astra 时用 `medium` / `high` 还是 `xhigh`；派给 GPT 的先定死接口（输入/输出、张量 Shape、配置格式）；每块写能逐条检查的验收标准；列出风险和要我拍板的地方。
+3. **搭框架**：拆模块，写清每块谁做、派给 GPT-6.3-Astra 时用 `high`（默认）/ `xhigh` / `medium`；**若需多 Astra 并行加速，一并列明并行拆解表**（各 `worker` 名称、隔离模式 `worktree`/`shared`、互不重叠的 `owned_paths` 写入边界、并发数上限）；先定死共享接口（输入/输出、张量 Shape、配置格式）；每块写能逐条检查的验收标准与最终集成测试标准；列出风险和要我拍板的地方。
 4. **停下来，等我拍板**。拍板之前不开工。
-5. **开工**：成块的算法/训练/后端/数据处理/建模派给 GPT 后台跑；同时你做架构衔接、文案或前端。派活单写清：任务、接口（不许改）、验收标准、要一起改的同类、不要做的事。派之前先核对事实：GPT 会百分之百照着错的做。
+5. **开工**：可并行的独立模块/实验/调研通过 `ask-sol --fleet` 或多个命名 `ask-sol --worker <名> --worktree` 并发派给多个 Astra 后台跑（同时你做架构衔接、文案或前端）。每个派活单写清：任务、冻结接口（不许改）、`owned_paths` 写入边界、验收标准、不要做的事。全部交回后先读 `fleet-digest.md` 核查重叠，用 `ask-sol --merge` 安全合入主分支，并亲自读改动、跑通集成测试。
 6. **终审**：运行 `bash ~/.local/bin/ask-sol --review --effort high <项目目录> "验收标准：……"`（强制 `gpt-6.3-astra` 只读审查，复杂重构可用 `xhigh`）。只修【挡上线】的问题，最多审 2 轮，还不过就提给我决定。
 7. **交付**：用人话汇报做成了什么、实验指标或使用效果有什么变化；没做完的、要我亲自做的单独列。
 

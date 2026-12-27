@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# ask-sol: Suhan AI Team v2.4.0 — 总指挥 (Gemini) 调度 GPT (Codex CLI: 强制 gpt-6.3-astra，默认 high，双边省 Token & 提速引擎)
+# ask-sol: Suhan AI Team v2.5.0 — 总指挥 (Gemini) 调度单个或多个并发 GPT-6.3-Astra (默认 high + 双边省 Token + Worktree 隔离)
 #
-# 基础用法:
-#   ask-sol <目录> "任务"                          写代码/跑实验 (强制 gpt-6.3-astra，默认 high + Lean + Fast + 极简交接卡)
+# 单 Worker 用法:
+#   ask-sol <目录> "任务"                          写代码/跑实验 (默认 gpt-6.3-astra + high + Lean + Fast + 极简交接卡)
+#   ask-sol --worker <名> [--worktree] <目录> "任务" 命名 Worker 独立会话/状态槽位 (可并发拉起多个，加 --worktree 强隔离代码)
 #   ask-sol --resume <会话ID> <目录> "追加"        指定会话续接 (KV-Cache 友好：不再重复注入规则)
 #   ask-sol --review <目录> ["补充要求"]           只读终审 (自动预打包精简 git diff，默认 high + --ephemeral)
 #   ask-sol --image <目录> "画面要求"              出图，存进 <目录>/images (默认 high)
 #   ask-sol --research <目录> "问题"               上网查资料，结论附来源 (默认 high + --ephemeral)
 #   ask-sol --check                                极速连通性自检 (无痕 + 全免 MCP)
-#   ask-sol --status <目录>                        实时检测 GPT 是否已输出完毕及最新日志摘要
-#   ask-sol --cleanup <目录>                       手动将老旧/废弃/前代文件归档移入 <目录>/tmp/suhan-ai-team/
-#   ask-sol --session-info <目录>                  查询目录当前绑定的 Codex 会话 ID
 #
-# 双边省 Token 与提速选项 (均默认开启最佳平衡档，且严格保持 --effort high 默认):
+# 多 Astra 并发舰队编排 (v2.5.0 新增):
+#   ask-sol --fleet <目录> <fleet.json>            按任务清单并发拉起多个命名 Astra (自动控并发、worktree 隔离、输出联合交接卡)
+#   ask-sol --merge <目录> [w1,w2...]              安全校验并合并已完成的 worktree 分支回主分支 (合并前先归档 patch 至 tmp/)
+#   ask-sol --worktree-clean <目录> [worker]       归档残留 patch 至 tmp/ 并清理临时 worktree 与分支
+#   ask-sol --status <目录>                        实时查看主任务 + 全部并发 Worker / Fleet 状态看板
+#   ask-sol --cleanup <目录>                       手动将老旧/废弃/前代文件归档移入 <目录>/tmp/suhan-ai-team/
+#   ask-sol --session-info <目录> [--worker <名>]  查询目录 (或指定 worker) 绑定的 Codex 会话 ID
+#
+# 双边省 Token 与加速选项 (均默认开启最佳平衡档，且严格保持 --effort high 默认):
 #   --pack <auto|路径列表>                         去程 0-Token AST 骨架/行段预打包 (例: --pack auto 或 --pack a.py,b.py:10-80)
 #   --lean / --full                                Lean 模式默认开 (禁用非交互无用/受审批阻塞的插件与 MCP + verbosity=low)
 #   --with-mcp                                     显式允许 ask-sol 加载 agy_dart MCP (默认仅 Codex 桌面端交互使用)
@@ -20,11 +26,15 @@
 #   --compact / --verbose                          回程结构化极简交接卡默认开 (--output-schema + last-digest.md <=2500字)
 #   --ephemeral / --persist                        无痕单次会话 (不写会话磁盘、不污染主会话 KV-Cache)
 #   --allow-subagents                              允许 Codex 拉起内部 subagent (默认 --no-subagents 控成本)
+#   --max-parallel <N>                             --fleet 最大并发 Astra 数 (默认 3，可通过 ASK_SOL_MAX_PARALLEL 调整)
+#   --dry-run                                      配合 --merge 仅做冲突预检与 diff 统计，不实际合并
 #
 # 高级选项与 Skill 联动接口:
+#   -w, --worker <名称>                            命名并发 Worker 槽位 (独立 session/status/digest/dialog)
+#       --worktree                                 为该 Worker 创建隔离 Git worktree (.ask-sol/worktrees/<worker>)
 #   -m, --model astra|<模型名>                     保留兼容参数；强制锁定 gpt-6.3-astra
 #       --effort medium|high|xhigh                 推理强度 (默认 high，严格 >= medium)
-#       --new                                      强制为该目录开启全新 Codex 会话
+#       --new                                      强制为该目录/Worker 开启全新 Codex 会话
 #       --session <会话ID>                         指定要续接的 Codex 会话 ID
 #       --bump minor|major                         版本号递增方式 (默认 minor: v1.0001 -> v1.0002; major: -> v2.0000)
 #       --spec <文件路径>                          从 .md/.txt/.json 任务单文件读取任务
@@ -33,6 +43,7 @@
 #       --caller <skill名>                         标记调用方 Skill 名称
 set -euo pipefail
 
+SCRIPT_SELF="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")"
 CODEX="$(command -v codex || true)"
 APP=/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app
 [ -n "$CODEX" ] || CODEX="$APP/Contents/MacOS/codex"
@@ -47,27 +58,32 @@ FAST_TIER="${ASK_SOL_FAST_TIER:-true}"
 COMPACT_HANDOFF="${ASK_SOL_COMPACT:-true}"
 ALLOW_SUBAGENTS="${ASK_SOL_ALLOW_SUBAGENTS:-false}"
 WITH_MCP="${ASK_SOL_WITH_MCP:-false}"
+MAX_PARALLEL_DEFAULT="${ASK_SOL_MAX_PARALLEL:-3}"
+MAX_PARALLEL_CLI=""
 EPHEMERAL_MODE="auto"
 PACK_SPEC=""
+WORKER_ID=""
+USE_WORKTREE="false"
+DRY_RUN="false"
 LOG_DIR="$HOME/.ask-sol"
 SESSIONS_FILE="$LOG_DIR/sessions.json"
+SESSIONS_LOCK="$LOG_DIR/.sessions.lock"
 HANDOFF_SCHEMA="$LOG_DIR/handoff-schema.json"
-LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$LOG_DIR"
 
 RULES='规则：你是执行官 (GPT-6.3-Astra)，总指挥 (Gemini) 负责决策。只做任务写明的，不顺手加功能、不擅自改架构；接口已定死的不改。
+若任务单声明了 <worker_boundary>（owned_paths 写权边界），严禁修改边界之外的任何文件；发现跨模块依赖冲突时立即停下上报总指挥，不得擅自修改共享契约。
 优先依据预打包的 <context_pack> 与原生高效命令（rg / sed -n / apply_patch）精准定位并最小化读取，避免整文件盲读、重复查目录或打印长日志。
 改动后必须运行任务单指定的本地验证命令，失败先自主定位修复（最多 3 轮）再汇报。
 每次更新迭代产生的废弃文件、老旧文件与前代版本文件，统一移入项目根目录下的 tmp/ 文件夹（保留子目录或版本号便于追溯），严禁直接永久删除。
 任务里的事实、公式、数据或代码对不上时，先停下来如实指出，不要自作主张改方案。不装未要求依赖、不提交、不推送。
 最后用简洁中文交回：结论先行、改动文件、验证命令与真实指标、未决阻塞项。'
 
-REVIEW_ASK='你是终审，只看不改。优先依据下方预打包的变更摘要与 diff（必要时按需用 read_slices/git 核实细节或跑测试），对照验收标准逐条审查。问题分两级：
+REVIEW_ASK='你是终审，只看不改。优先依据下方预打包的变更摘要与 diff（必要时按需用 rg/sed/git 核实细节或跑测试），对照验收标准逐条审查。问题分两级：
 【挡上线】= 会算错钱/算错指标、丢数据、不可复现、张量/维度错误、越权、发错消息、让发布或实验出事故，且说得清怎么发生；
 其他都是【建议】，不挡上线。简洁中文输出：先写结论 (通过/不通过)，再列两级问题，不写空话。'
 
 resolve_model() {
-  # 强制统一使用 gpt-6.3-astra（兼容旧调用传入 astra/sol/gpt-6.2-*）
   echo "$MODEL_ASTRA"
 }
 
@@ -79,8 +95,20 @@ enforce_effort() {
   esac
 }
 
+sanitize_worker_id() {
+  python3 - "$1" <<'PY'
+import re, sys
+raw = sys.argv[1].strip()
+clean = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip(".-")
+if not clean or clean in (".", ".."):
+    raise SystemExit("无效的 --worker 名称（仅允许字母/数字/._-）")
+print(clean[:48])
+PY
+}
+
 ensure_handoff_schema() {
-  cat > "$HANDOFF_SCHEMA" <<'JSON'
+  local tmp_s="$LOG_DIR/.handoff-schema.$$.tmp"
+  cat > "$tmp_s" <<'JSON'
 {
   "type": "object",
   "additionalProperties": false,
@@ -108,6 +136,7 @@ ensure_handoff_schema() {
   }
 }
 JSON
+  mv -f "$tmp_s" "$HANDOFF_SCHEMA"
 }
 
 canonical_dir() {
@@ -118,68 +147,78 @@ PY
 }
 
 find_workspace_session() {
-  local ws="$1"
-  python3 - "$ws" "$SESSIONS_FILE" <<'PY'
-import glob, json, os, sys
-ws = os.path.realpath(sys.argv[1])
-reg = sys.argv[2]
+  local ws="$1" worker="${2:-}"
+  python3 - "$ws" "$worker" "$SESSIONS_FILE" "$SESSIONS_LOCK" <<'PY'
+import fcntl, glob, json, os, sys
+ws, worker, reg, lockp = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+slot_key = f"{ws}::{worker}" if worker else ws
 
-if os.path.exists(reg):
-    try:
-        with open(reg, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        val = data.get(ws)
-        sid = val.get("session_id") if isinstance(val, dict) else val
-        if sid:
-            print(sid)
-            sys.exit(0)
-    except Exception:
-        pass
-
-root = os.path.expanduser("~/.codex/sessions")
-if os.path.isdir(root):
-    files = sorted(glob.glob(os.path.join(root, "*", "*", "*", "*.jsonl")), reverse=True)
-    for fp in files:
+with open(lockp, "a+") as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_SH)
+    if os.path.exists(reg):
         try:
-            with open(fp, "r", encoding="utf-8") as f:
-                first = f.readline()
-            if not first:
-                continue
-            obj = json.loads(first)
-            if obj.get("type") == "session_meta":
-                payload = obj.get("payload", {})
-                cwd = payload.get("cwd")
-                sid = payload.get("session_id") or payload.get("id")
-                if cwd and sid and os.path.realpath(cwd) == ws:
-                    print(sid)
-                    sys.exit(0)
+            with open(reg, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            val = data.get(slot_key)
+            sid = val.get("session_id") if isinstance(val, dict) else val
+            if sid:
+                print(sid)
+                sys.exit(0)
         except Exception:
-            continue
+            pass
+
+# Only fall back to scanning Codex desktop sessions for the default (unnamed) slot.
+# Named workers MUST NEVER share the default session slot to prevent concurrent rollout corruption.
+if not worker:
+    root = os.path.expanduser("~/.codex/sessions")
+    if os.path.isdir(root):
+        files = sorted(glob.glob(os.path.join(root, "*", "*", "*", "*.jsonl")), reverse=True)
+        for fp in files:
+            try:
+                with open(fp, "r", encoding="utf-8") as f:
+                    first = f.readline()
+                if not first:
+                    continue
+                obj = json.loads(first)
+                if obj.get("type") == "session_meta":
+                    payload = obj.get("payload", {})
+                    cwd = payload.get("cwd")
+                    sid = payload.get("session_id") or payload.get("id")
+                    if cwd and sid and os.path.realpath(cwd) == ws:
+                        print(sid)
+                        sys.exit(0)
+            except Exception:
+                continue
 PY
 }
 
 save_workspace_session() {
-  local ws="$1" sid="$2" effort="${3:-high}"
+  local ws="$1" sid="$2" effort="${3:-high}" worker="${4:-}"
   [ -n "$ws" ] && [ -n "$sid" ] || return 0
-  python3 - "$ws" "$sid" "$effort" "$SESSIONS_FILE" <<'PY'
-import datetime, json, os, sys
-ws, sid, effort, reg = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-data = {}
-if os.path.exists(reg):
-    try:
-        with open(reg, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        data = {}
-data[ws] = {
-    "session_id": sid,
-    "effort": effort,
-    "updated_at": datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(),
-}
-tmp = reg + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f, ensure_ascii=False, indent=2)
-os.replace(tmp, reg)
+  python3 - "$ws" "$sid" "$effort" "$worker" "$SESSIONS_FILE" "$SESSIONS_LOCK" <<'PY'
+import datetime, fcntl, json, os, sys
+ws, sid, effort, worker, reg, lockp = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+slot_key = f"{ws}::{worker}" if worker else ws
+
+with open(lockp, "a+") as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    data = {}
+    if os.path.exists(reg):
+        try:
+            with open(reg, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+    data[slot_key] = {
+        "session_id": sid,
+        "worker": worker or "default",
+        "effort": effort,
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(),
+    }
+    tmp = f"{reg}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, reg)
 PY
 }
 
@@ -193,6 +232,101 @@ ensure_git_exclude() {
       grep -qxF "tmp/" "$ex" 2>/dev/null || echo "tmp/" >> "$ex"
     fi
   fi
+}
+
+prepare_worker_worktree() {
+  local ws="$1" worker="$2"
+  git -C "$ws" rev-parse --is-inside-work-tree >/dev/null 2>&1 || \
+    { echo "使用 --worktree 要求工作区必须是 git 仓库且至少有一次提交" >&2; exit 1; }
+  git -C "$ws" rev-parse --verify HEAD >/dev/null 2>&1 || \
+    { echo "使用 --worktree 要求 git 仓库至少有一次提交 (git commit)" >&2; exit 1; }
+
+  ensure_git_exclude "$ws"
+  local wt_root="$ws/.ask-sol/worktrees"
+  local wt_dir="$wt_root/$worker"
+  local branch="ask-sol/$worker"
+  mkdir -p "$wt_root"
+
+  # Serialize worktree creation across concurrent workers so git worktree metadata never races
+  python3 - "$ws" "$wt_dir" "$branch" <<'PY'
+import datetime, fcntl, os, subprocess, sys
+
+ws, wt_dir, branch = sys.argv[1], sys.argv[2], sys.argv[3]
+lockp = os.path.join(ws, ".ask-sol", ".git-worktree.lock")
+os.makedirs(os.path.dirname(lockp), exist_ok=True)
+
+def run_git(*args, cwd=ws, check=True):
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, check=check)
+
+with open(lockp, "a+") as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    # Warn (non-fatal) if main workspace has uncommitted edits to tracked files
+    dirty = run_git("status", "--porcelain", "--untracked-files=no", check=False).stdout.strip()
+    if dirty:
+        print(f"[warn] 主工作区存在未提交改动；worktree ({branch}) 将基于 HEAD 创建，不包含未提交改动。", file=sys.stderr)
+
+    # Reuse existing valid worktree if already checked out on this worker's branch; otherwise recreate cleanly
+    if os.path.isdir(wt_dir) and os.path.exists(os.path.join(wt_dir, ".git")):
+        cur_br = run_git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt_dir, check=False).stdout.strip()
+        if cur_br == branch:
+            print(f"{wt_dir}\t{branch}")
+            sys.exit(0)
+        run_git("worktree", "remove", "--force", wt_dir, check=False)
+
+    run_git("worktree", "prune", check=False)
+    # Check if branch exists already
+    br_exists = run_git("show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
+    if br_exists:
+        # Archive existing unmerged diff if any before resetting branch to HEAD
+        diff_old = run_git("diff", f"HEAD..{branch}", check=False).stdout
+        if diff_old.strip():
+            arch = os.path.join(ws, "tmp", "suhan-ai-team", "worktrees")
+            os.makedirs(arch, exist_ok=True)
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            safe_br = branch.replace("/", "_")
+            with open(os.path.join(arch, f"{safe_br}_{stamp}.patch"), "w", encoding="utf-8") as pf:
+                pf.write(diff_old)
+        run_git("branch", "-D", branch, check=False)
+
+    res = run_git("worktree", "add", "-b", branch, wt_dir, "HEAD", check=False)
+    if res.returncode != 0:
+        sys.stderr.write(f"创建 worktree 失败 ({wt_dir}): {res.stderr}\n")
+        sys.exit(1)
+    print(f"{wt_dir}\t{branch}")
+PY
+}
+
+commit_worker_worktree_changes() {
+  local wt_dir="$1" worker="$2" ver="${3:-}"
+  [ -n "$wt_dir" ] && [ -d "$wt_dir" ] || return 0
+  python3 - "$wt_dir" "$worker" "$ver" <<'PY'
+import os, subprocess, sys
+wt_dir, worker, ver = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def run_git(*args):
+    return subprocess.run(["git", "-C", wt_dir, *args], capture_output=True, text=True)
+
+st = run_git("status", "--porcelain", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp").stdout.strip()
+if not st:
+    sys.exit(0)
+
+# Stage all worker changes excluding .ask-sol and tmp
+run_git("add", "-A", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp")
+staged = run_git("diff", "--cached", "--name-only").stdout.strip()
+if not staged:
+    sys.exit(0)
+
+# Ensure git author exists for worktree commit
+name = run_git("config", "user.name").stdout.strip() or "Suhan AI Team"
+email = run_git("config", "user.email").stdout.strip() or "ask-sol@local"
+msg = f"ask-sol({worker}): checkpoint {ver or 'work'}"
+res = subprocess.run(
+    ["git", "-C", wt_dir, "-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-m", msg],
+    capture_output=True, text=True
+)
+if res.returncode != 0:
+    sys.stderr.write(f"[warn] worktree 自动暂存提交失败: {res.stderr}\n")
+PY
 }
 
 build_context_pack() {
@@ -210,7 +344,7 @@ def py_outline(path, rel):
         src = open(path, "r", encoding="utf-8", errors="replace").read()
         tree = ast.parse(src)
     except Exception:
-        return [f"- `{rel}` (无法解析 AST，按需 read_slices)"]
+        return [f"- `{rel}` (无法解析 AST)"]
     lines = [f"- `{rel}` ({len(src.splitlines())} lines):"]
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -244,7 +378,7 @@ out = ["<context_pack note=\"本地零 Token 预打包骨架，优先直接定�
 
 if spec == "auto":
     targets = []
-    if os.path.isdir(os.path.join(ws, ".git")):
+    if os.path.exists(os.path.join(ws, ".git")):
         p = subprocess.run(["git", "-C", ws, "status", "--porcelain"], capture_output=True, text=True, timeout=5)
         if p.returncode == 0:
             for line in p.stdout.splitlines():
@@ -315,7 +449,7 @@ PY
 
 build_review_diff_pack() {
   local ws="$1"
-  [ -n "$ws" ] && [ -d "$ws/.git" ] || return 0
+  [ -n "$ws" ] && [ -e "$ws/.git" ] || return 0
   python3 - "$ws" <<'PY'
 import subprocess, sys
 
@@ -334,14 +468,14 @@ diff = run_git("diff", "-U2", "HEAD", "--", ".", ":(exclude).ask-sol", ":(exclud
 if not diff:
     diff = run_git("diff", "-U2", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp", ":(exclude)*.lock", ":(exclude)package-lock.json")
 
-parts = ["<review_diff_pack note=\"本地预打包变更摘要，减少审稿初期 shell 轮次；如需更多上下文可按需 read_slices\">"]
+parts = ["<review_diff_pack note=\"本地预打包变更摘要，减少审稿初期 shell 轮次；如需更多上下文可按需 rg/sed 核实\">"]
 if status:
     parts.append("### git status --short\n```text\n" + status[:1000] + "\n```")
 if stat:
     parts.append("### git diff --stat\n```text\n" + stat[:1000] + "\n```")
 if diff:
     if len(diff) > MAX_DIFF:
-        diff = diff[:MAX_DIFF] + "\n... [diff truncated; inspect specific files with read_slices if needed]"
+        diff = diff[:MAX_DIFF] + "\n... [diff truncated; inspect specific files if needed]"
     parts.append("### git diff -U2\n```diff\n" + diff + "\n```")
 parts.append("</review_diff_pack>")
 print("\n".join(parts))
@@ -349,11 +483,12 @@ PY
 }
 
 auto_cleanup() {
-  local ws="${1:-}"
-  python3 - "$ws" "$LOG_DIR" "$KEEP_VERSIONS" "$KEEP_LOGS" <<'PY'
-import datetime, glob, json, os, shutil, sys
-ws, log_dir, keep_ver, keep_logs = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+  local ws="${1:-}" worker="${2:-}"
+  python3 - "$ws" "$worker" "$LOG_DIR" "$KEEP_VERSIONS" "$KEEP_LOGS" <<'PY'
+import datetime, fcntl, glob, json, os, re, shutil, sys, time
+ws, worker, log_dir, keep_ver, keep_logs = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 archived = []
+now_ts = time.time()
 
 def archive_file(src, dst_dir):
     os.makedirs(dst_dir, exist_ok=True)
@@ -370,42 +505,58 @@ def archive_file(src, dst_dir):
     shutil.move(src, dst)
     archived.append({"from": src, "to": dst})
 
-# 1. Move stale temp files and superseded previous-generation dialog MDs into <workspace>/tmp/suhan-ai-team/
+def dialog_worker_group(path):
+    base = os.path.basename(path)
+    m = re.match(r"^dialog_v\d+\.\d+(?:_(.+))?\.md$", base)
+    return (m.group(1) or "default") if m else "default"
+
+# 1. Concurrency-safe workspace archive (per-worker dialog retention + ignore active .tmp < 120s)
 if ws and os.path.isdir(os.path.join(ws, ".ask-sol")):
     ws_dir = os.path.join(ws, ".ask-sol")
+    lockp = os.path.join(ws_dir, ".state.lock")
     ws_tmp_root = os.path.join(ws, "tmp", "suhan-ai-team")
-    for tmpf in glob.glob(os.path.join(ws_dir, "*.tmp")):
-        try:
-            archive_file(tmpf, os.path.join(ws_tmp_root, "stale"))
-        except OSError:
-            pass
-    dlg_dir = os.path.join(ws_dir, "dialogs")
-    if os.path.isdir(dlg_dir):
-        dlgs = sorted(
-            glob.glob(os.path.join(dlg_dir, "dialog_v*.md")),
-            key=lambda p: (os.path.getmtime(p), os.path.basename(p)),
-            reverse=True,
-        )
-        for old in dlgs[max(keep_ver, 1):]:
+    with open(lockp, "a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        for tmpf in glob.glob(os.path.join(ws_dir, "*.tmp")):
             try:
-                archive_file(old, os.path.join(ws_tmp_root, "dialogs"))
+                if now_ts - os.path.getmtime(tmpf) > 120:
+                    archive_file(tmpf, os.path.join(ws_tmp_root, "stale"))
             except OSError:
                 pass
+        dlg_dir = os.path.join(ws_dir, "dialogs")
+        if os.path.isdir(dlg_dir):
+            by_group = {}
+            for p in glob.glob(os.path.join(dlg_dir, "dialog_v*.md")):
+                grp = dialog_worker_group(p)
+                if worker and grp != worker:
+                    continue
+                by_group.setdefault(grp, []).append(p)
+            for grp, dlgs in by_group.items():
+                dlgs.sort(key=lambda p: (os.path.getmtime(p), os.path.basename(p)), reverse=True)
+                for old in dlgs[max(keep_ver, 1):]:
+                    try:
+                        archive_file(old, os.path.join(ws_tmp_root, "dialogs"))
+                    except OSError:
+                        pass
 
-# 2. Archive expired global run logs/reports into ~/.ask-sol/tmp/ (never delete user data)
+# 2. Archive expired global run logs/reports into ~/.ask-sol/tmp/ (locked & never touches active files <120s)
 if os.path.isdir(log_dir):
+    glock = os.path.join(log_dir, ".cleanup.lock")
     global_tmp = os.path.join(log_dir, "tmp")
-    for ext in ("*.log", "*.md"):
-        files = sorted(
-            glob.glob(os.path.join(log_dir, "20*-" + ext)),
-            key=lambda p: os.path.getmtime(p),
-            reverse=True,
-        )
-        for old in files[max(keep_logs, 1):]:
-            try:
-                archive_file(old, global_tmp)
-            except OSError:
-                pass
+    with open(glock, "a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        for ext in ("*.log", "*.md"):
+            files = sorted(
+                glob.glob(os.path.join(log_dir, "20*-" + ext)),
+                key=lambda p: os.path.getmtime(p),
+                reverse=True,
+            )
+            for old in files[max(keep_logs, 1):]:
+                try:
+                    if now_ts - os.path.getmtime(old) > 120:
+                        archive_file(old, global_tmp)
+                except OSError:
+                    pass
 
 print(json.dumps(archived, ensure_ascii=False))
 PY
@@ -414,43 +565,51 @@ PY
 next_version() {
   local ws="$1" bump="$2"
   python3 - "$ws" "$bump" <<'PY'
-import json, os, sys
+import fcntl, json, os, sys
 ws, bump = sys.argv[1], sys.argv[2]
 vdir = os.path.join(ws, ".ask-sol")
 os.makedirs(vdir, exist_ok=True)
+lockp = os.path.join(vdir, ".state.lock")
 vf = os.path.join(vdir, "versions.json")
-major, minor = 1, 0
-if os.path.exists(vf):
-    try:
-        with open(vf, "r", encoding="utf-8") as f:
-            d = json.load(f)
-        major = int(d.get("major", 1))
-        minor = int(d.get("minor", 0))
-    except Exception:
-        pass
-if bump == "major":
-    major += 1
-    minor = 0
-else:
-    minor += 1
-ver_str = f"v{major}.{minor:04d}"
-tmp = vf + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump({"major": major, "minor": minor, "latest": ver_str}, f, ensure_ascii=False, indent=2)
-os.replace(tmp, vf)
-print(ver_str)
+
+with open(lockp, "a+") as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    major, minor = 1, 0
+    if os.path.exists(vf):
+        try:
+            with open(vf, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            major = int(d.get("major", 1))
+            minor = int(d.get("minor", 0))
+        except Exception:
+            pass
+    if bump == "major":
+        major += 1
+        minor = 0
+    else:
+        minor += 1
+    ver_str = f"v{major}.{minor:04d}"
+    tmp = f"{vf}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"major": major, "minor": minor, "latest": ver_str}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, vf)
+    print(ver_str)
 PY
 }
 
 write_status() {
-  local ws="$1" state="$2" mode="$3" model="$4" out_md="$5" err_log="$6" ver="${7:-}" dlg="${8:-}" dur="${9:-0}"
+  local ws="$1" state="$2" mode="$3" model="$4" out_md="$5" err_log="$6" ver="${7:-}" dlg="${8:-}" dur="${9:-0}" worker="${10:-}" wt_dir="${11:-}" wt_branch="${12:-}"
   [ -n "$ws" ] && [ -d "$ws" ] || return 0
   ensure_git_exclude "$ws"
-  mkdir -p "$ws/.ask-sol"
-  python3 - "$ws" "$state" "$mode" "$model" "$out_md" "$err_log" "$$" "$ver" "$dlg" "$dur" "$EFFORT_LEVEL" <<'PY'
+  local state_dir="$ws/.ask-sol"
+  if [ -n "$worker" ]; then
+    state_dir="$ws/.ask-sol/workers/$worker"
+  fi
+  mkdir -p "$state_dir"
+  python3 - "$state_dir" "$state" "$mode" "$model" "$out_md" "$err_log" "$$" "$ver" "$dlg" "$dur" "$EFFORT_LEVEL" "$worker" "$wt_dir" "$wt_branch" <<'PY'
 import datetime, json, os, sys
-ws, state, mode, model, out_md, err_log, pid, ver, dlg, dur, effort = sys.argv[1:12]
-sf = os.path.join(ws, ".ask-sol", "status.json")
+state_dir, state, mode, model, out_md, err_log, pid, ver, dlg, dur, effort, worker, wt_dir, wt_branch = sys.argv[1:15]
+sf = os.path.join(state_dir, "status.json")
 now = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat()
 prev = {}
 if os.path.exists(sf):
@@ -460,22 +619,25 @@ if os.path.exists(sf):
     except Exception:
         prev = {}
 payload = {
+    "worker": worker or "default",
     "state": state,
     "pid": int(pid),
     "mode": mode,
     "model": model,
     "effort": effort,
+    "worktree_path": wt_dir or None,
+    "worktree_branch": wt_branch or None,
     "started_at": prev.get("started_at", now) if state != "running" else now,
     "updated_at": now,
     "finished_at": now if state in ("done", "failed") else None,
     "duration_sec": float(dur) if dur else 0.0,
     "version": ver or None,
     "dialog_file": dlg or None,
-    "digest_file": os.path.join(ws, ".ask-sol", "last-digest.md"),
+    "digest_file": os.path.join(state_dir, "last-digest.md"),
     "report_path": out_md,
     "log_path": err_log,
 }
-tmp = sf + ".tmp"
+tmp = f"{sf}.{os.getpid()}.tmp"
 with open(tmp, "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, indent=2)
 os.replace(tmp, sf)
@@ -483,31 +645,38 @@ PY
 }
 
 write_result_and_dialog() {
-  local ws="$1" mode="$2" model="$3" sid="$4" resumed="$5" out_md="$6" err_log="$7" caller="$8" ok="$9" json_out="${10}" prompt_txt="${11}" ver="${12}" dur="${13}" cleaned_json="${14}" is_eph="${15}"
-  local result_file="" dialog_file="" digest_file=""
+  local ws="$1" mode="$2" model="$3" sid="$4" resumed="$5" out_md="$6" err_log="$7" caller="$8" ok="$9" json_out="${10}" prompt_txt="${11}" ver="${12}" dur="${13}" cleaned_json="${14}" is_eph="${15}" worker="${16}" exec_ws="${17}" wt_branch="${18}"
+  local result_file="" dialog_file="" digest_file="" state_dir=""
   if [ -n "$ws" ] && [ -d "$ws" ] && [ "$mode" != "check" ]; then
     ensure_git_exclude "$ws"
-    mkdir -p "$ws/.ask-sol/dialogs"
-    result_file="$ws/.ask-sol/last-result.json"
-    digest_file="$ws/.ask-sol/last-digest.md"
-    cp "$out_md" "$ws/.ask-sol/last-report.md" 2>/dev/null || true
+    state_dir="$ws/.ask-sol"
+    [ -n "$worker" ] && state_dir="$ws/.ask-sol/workers/$worker"
+    mkdir -p "$state_dir" "$ws/.ask-sol/dialogs"
+    result_file="$state_dir/last-result.json"
+    digest_file="$state_dir/last-digest.md"
+    cp "$out_md" "$state_dir/last-report.md" 2>/dev/null || true
     if [ -n "$ver" ]; then
-      dialog_file="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+      if [ -n "$worker" ]; then
+        dialog_file="$ws/.ask-sol/dialogs/dialog_${ver}_${worker}.md"
+      else
+        dialog_file="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+      fi
     fi
   fi
-  python3 - "$ws" "$mode" "$model" "$sid" "$resumed" "$out_md" "$err_log" "$caller" "$ok" "$result_file" "$dialog_file" "$digest_file" "$json_out" "$prompt_txt" "$ver" "$dur" "$cleaned_json" "$EFFORT_LEVEL" "$LEAN_MODE" "$FAST_TIER" "$COMPACT_HANDOFF" "$is_eph" <<'PY'
+  python3 - "$ws" "$exec_ws" "$mode" "$model" "$sid" "$resumed" "$out_md" "$err_log" "$caller" "$ok" "$result_file" "$dialog_file" "$digest_file" "$json_out" "$prompt_txt" "$ver" "$dur" "$cleaned_json" "$EFFORT_LEVEL" "$LEAN_MODE" "$FAST_TIER" "$COMPACT_HANDOFF" "$is_eph" "$worker" "$wt_branch" <<'PY'
 import datetime, json, os, re, subprocess, sys
 
 (
-    ws, mode, model, sid, resumed, out_md, err_log, caller, ok,
+    ws, exec_ws, mode, model, sid, resumed, out_md, err_log, caller, ok,
     result_file, dialog_file, digest_file, json_out, prompt_txt, ver, dur,
-    cleaned_json, effort, lean_mode, fast_tier, compact_handoff, is_eph
-) = sys.argv[1:23]
+    cleaned_json, effort, lean_mode, fast_tier, compact_handoff, is_eph, worker, wt_branch
+) = sys.argv[1:26]
 
+git_target = exec_ws if (exec_ws and os.path.isdir(exec_ws)) else ws
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 TQDM_RE = re.compile(r"(?:\d+%\|[█▏▎▍▌▋▊▉\s#=-]+\||\b\d+/\d+\s+\[\d+:\d+<)")
 
-def filter_log_lines(raw_text, max_lines=20):
+def filter_log_lines(raw_text, max_lines=18):
     cleaned_lines = []
     prev = None
     dup_count = 0
@@ -587,18 +756,37 @@ log_tail = filter_log_lines(raw_err, max_lines=18)
 
 changed = []
 diff_stat = ""
-if ws and os.path.isdir(os.path.join(ws, ".git")):
+if git_target and os.path.exists(os.path.join(git_target, ".git")):
     try:
-        p = subprocess.run(["git", "-C", ws, "status", "--porcelain"], capture_output=True, text=True, timeout=5)
-        if p.returncode == 0:
-            for line in p.stdout.splitlines():
+        if wt_branch and ws and os.path.exists(os.path.join(ws, ".git")):
+            # Worktree changes may already be committed on wt_branch relative to main HEAD
+            p_names = subprocess.run(["git", "-C", git_target, "diff", "--name-only", "HEAD", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp"], capture_output=True, text=True, timeout=5)
+            p_base = subprocess.run(["git", "-C", ws, "diff", "--name-only", f"HEAD..{wt_branch}", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp"], capture_output=True, text=True, timeout=5)
+            p_untr = subprocess.run(["git", "-C", git_target, "status", "--porcelain", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp"], capture_output=True, text=True, timeout=5)
+            seen = set()
+            for txt in (p_base.stdout, p_names.stdout):
+                for rel in txt.splitlines():
+                    rel = rel.strip()
+                    if rel and rel not in seen:
+                        seen.add(rel); changed.append(rel)
+            for line in p_untr.stdout.splitlines():
                 if len(line) > 3:
                     rel = line[3:].strip()
-                    if not rel.startswith(("tmp/", ".ask-sol/")):
-                        changed.append(rel)
-        p2 = subprocess.run(["git", "-C", ws, "diff", "--stat", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp"], capture_output=True, text=True, timeout=5)
-        if p2.returncode == 0:
+                    if rel and rel not in seen and not rel.startswith(("tmp/", ".ask-sol/")):
+                        seen.add(rel); changed.append(rel)
+            p2 = subprocess.run(["git", "-C", ws, "diff", "--stat", f"HEAD..{wt_branch}", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp"], capture_output=True, text=True, timeout=5)
             diff_stat = p2.stdout.strip()
+        else:
+            p = subprocess.run(["git", "-C", git_target, "status", "--porcelain"], capture_output=True, text=True, timeout=5)
+            if p.returncode == 0:
+                for line in p.stdout.splitlines():
+                    if len(line) > 3:
+                        rel = line[3:].strip()
+                        if not rel.startswith(("tmp/", ".ask-sol/")):
+                            changed.append(rel)
+            p2 = subprocess.run(["git", "-C", git_target, "diff", "--stat", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp"], capture_output=True, text=True, timeout=5)
+            if p2.returncode == 0:
+                diff_stat = p2.stdout.strip()
     except Exception:
         pass
 
@@ -608,6 +796,7 @@ except Exception:
     cleaned = []
 
 now = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat()
+w_label = worker or "default"
 
 if dialog_file:
     changed_md = "\n".join(f"- `{c}`" for c in changed) if changed else "- （无文件变更）"
@@ -619,21 +808,23 @@ if dialog_file:
         cleaned_md = "\n".join(cleaned_lines)
     else:
         cleaned_md = "- （无老旧或前代文件需要移入 tmp/）"
-    dlg_content = f"""# Suhan AI Team 对话记录 ({ver})
+    wt_row = f"| Worktree 分支 | `{wt_branch}` (`{exec_ws}`) |\n" if wt_branch else ""
+    dlg_content = f"""# Suhan AI Team 对话记录 ({ver} · {w_label})
 
 ## 元信息
 | 字段 | 值 |
 | :--- | :--- |
 | 版本号 | `{ver}` |
-| 时间 | `{now}` |
+| Worker | `{w_label}` |
+{wt_row}| 时间 | `{now}` |
 | 状态 | `{"成功" if ok == "true" else "失败"}` |
 | 模式 | `{mode}` |
 | 执行模型 | `{model}` (`effort={effort}`, `lean={lean_mode}`, `fast={fast_tier}`, `ephemeral={is_eph}`) |
 | Tokens | `{tokens_used if tokens_used is not None else "N/A"}` |
-| 会话 ID | `{sid or "N/A"}` ({"续接同工作区会话" if resumed == "true" else "新建/无痕会话"}) |
+| 会话 ID | `{sid or "N/A"}` ({"续接同槽位会话" if resumed == "true" else "新建/无痕会话"}) |
 | 调用方 | `{caller or "direct"}` |
 | 耗时 | `{dur}s` |
-| 工作区 | `{ws}` |
+| 主工作区 | `{ws}` |
 | 过程日志 | `{err_log}` |
 
 ---
@@ -645,12 +836,12 @@ if dialog_file:
 
 ---
 
-## 二、执行官 (GPT: {model}) 的汇报
+## 二、执行官 (GPT: {model} · {w_label}) 的汇报
 {summary or "（无正文输出）"}
 
 ---
 
-## 三、工作区变更文件
+## 三、变更文件
 {changed_md}
 
 ---
@@ -665,15 +856,15 @@ if dialog_file:
 {log_tail}
 ```
 """
-    tmp_d = dialog_file + ".tmp"
+    tmp_d = f"{dialog_file}.{os.getpid()}.tmp"
     with open(tmp_d, "w", encoding="utf-8") as df:
         df.write(dlg_content)
     os.replace(tmp_d, dialog_file)
 
-# Build compact <=2500-char Handoff Digest for Gemini (saves Leader input tokens)
+wt_meta = f" | 分支: `{wt_branch}`" if wt_branch else ""
 digest_lines = [
-    f"# Handoff Digest ({ver or mode}) | {model} ({effort}) | {dur}s | tokens={tokens_used if tokens_used is not None else 'N/A'}",
-    f"- 会话: `{sid or 'ephemeral'}` ({'续接' if resumed == 'true' else '新会话'}) | 模式: `{mode}` | 完整归档: `{dialog_file or out_md}`",
+    f"# Handoff Digest ({ver or mode} · {w_label}) | {model} ({effort}) | {dur}s | tokens={tokens_used if tokens_used is not None else 'N/A'}",
+    f"- Worker: `{w_label}`{wt_meta} | 会话: `{sid or 'ephemeral'}` ({'续接' if resumed == 'true' else '新会话'}) | 完整归档: `{dialog_file or out_md}`",
 ]
 if changed:
     digest_lines.append("- 变更文件: " + ", ".join(f"`{c}`" for c in changed[:12]) + (f" (+{len(changed)-12})" if len(changed) > 12 else ""))
@@ -686,13 +877,14 @@ if len(digest_text) > 2500:
     digest_text = digest_text[:2420] + f"\n\n... [已截断以节省总指挥 Token，完整版见 {dialog_file or out_md}]"
 
 if digest_file:
-    tmp_dg = digest_file + ".tmp"
+    tmp_dg = f"{digest_file}.{os.getpid()}.tmp"
     with open(tmp_dg, "w", encoding="utf-8") as dgf:
         dgf.write(digest_text + "\n")
     os.replace(tmp_dg, digest_file)
 
 payload = {
     "ok": ok == "true",
+    "worker": w_label,
     "version": ver or None,
     "timestamp": now,
     "duration_sec": float(dur) if dur else 0.0,
@@ -705,6 +897,8 @@ payload = {
     "ephemeral": is_eph == "true",
     "tokens_used": tokens_used,
     "workspace": ws,
+    "exec_workspace": git_target,
+    "worktree_branch": wt_branch or None,
     "session_id": sid,
     "resumed": resumed == "true",
     "caller": caller or "direct",
@@ -722,7 +916,7 @@ payload = {
 }
 
 if result_file:
-    tmp = result_file + ".tmp"
+    tmp = f"{result_file}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
     os.replace(tmp, result_file)
@@ -746,8 +940,18 @@ POS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --check|--resume|--review|--image|--research|--session-info|--status|--cleanup)
+    --check|--resume|--review|--image|--research|--session-info|--status|--cleanup|--fleet|--merge|--worktree-clean)
       MODE="${1#--}"; shift ;;
+    -w|--worker)
+      [ $# -ge 2 ] || { echo "缺少 --worker 参数" >&2; exit 2; }
+      WORKER_ID="$(sanitize_worker_id "$2")"; shift 2 ;;
+    --worktree)
+      USE_WORKTREE="true"; shift ;;
+    --max-parallel)
+      [ $# -ge 2 ] || { echo "缺少 --max-parallel 参数" >&2; exit 2; }
+      MAX_PARALLEL_CLI="$2"; shift 2 ;;
+    --dry-run)
+      DRY_RUN="true"; shift ;;
     -m|--model)
       [ $# -ge 2 ] || { echo "缺少 --model 参数" >&2; exit 2; }
       MODEL_OVERRIDE="$(resolve_model "$2")"; shift 2 ;;
@@ -797,7 +1001,7 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo "缺少 --caller 参数" >&2; exit 2; }
       CALLER="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,35p' "$0"; exit 0 ;;
+      sed -n '2,45p' "$0"; exit 0 ;;
     --)
       shift; while [ $# -gt 0 ]; do POS+=("$1"); shift; done ;;
     -*)
@@ -825,6 +1029,7 @@ for k, vname in [
     ("caller", "SPEC_CALLER"),
     ("session_id", "SPEC_SESSION"),
     ("pack", "SPEC_PACK"),
+    ("worker", "SPEC_WORKER"),
 ]:
     if d.get(k):
         val = ",".join(d[k]) if isinstance(d[k], list) else str(d[k])
@@ -833,6 +1038,8 @@ if d.get("new_session") is True:
     print('SPEC_NEW=true')
 if d.get("ephemeral") is True:
     print('SPEC_EPHEMERAL=true')
+if d.get("worktree") is True or d.get("isolation") == "worktree":
+    print('SPEC_WORKTREE=true')
 if d.get("lean") is False:
     print('SPEC_LEAN=false')
 if d.get("compact") is False:
@@ -842,6 +1049,13 @@ for att in d.get("attachments", []) or []:
 parts = []
 if d.get("task"):
     parts.append(str(d["task"]))
+if d.get("owned_paths"):
+    op = d["owned_paths"]
+    if isinstance(op, list):
+        op_str = ", ".join(str(x) for x in op)
+    else:
+        op_str = str(op)
+    parts.append(f"<worker_boundary>\n- worker: {d.get('worker', 'default')}\n- owned_paths (仅允许写入以下路径): {op_str}\n- 严禁修改 owned_paths 之外的文件；如需改动共享接口立即停下上报总指挥。\n</worker_boundary>")
 if d.get("acceptance"):
     acc = d["acceptance"]
     if isinstance(acc, list):
@@ -858,8 +1072,10 @@ PY
     [ -n "${SPEC_CALLER:-}" ] && [ -z "$CALLER" ] && CALLER="$SPEC_CALLER"
     [ -n "${SPEC_SESSION:-}" ] && [ -z "$SESSION_OVERRIDE" ] && SESSION_OVERRIDE="$SPEC_SESSION"
     [ -n "${SPEC_PACK:-}" ] && [ -z "$PACK_SPEC" ] && PACK_SPEC="$SPEC_PACK"
+    [ -n "${SPEC_WORKER:-}" ] && [ -z "$WORKER_ID" ] && WORKER_ID="$(sanitize_worker_id "$SPEC_WORKER")"
     [ "${SPEC_NEW:-false}" = "true" ] && FORCE_NEW="true"
     [ "${SPEC_EPHEMERAL:-false}" = "true" ] && EPHEMERAL_MODE="true"
+    [ "${SPEC_WORKTREE:-false}" = "true" ] && USE_WORKTREE="true"
     [ "${SPEC_LEAN:-true}" = "false" ] && LEAN_MODE="false"
     [ "${SPEC_COMPACT:-true}" = "false" ] && COMPACT_HANDOFF="false"
   else
@@ -870,50 +1086,590 @@ fi
 EFFORT_LEVEL="$(enforce_effort "$EFFORT_LEVEL")"
 EFFORT="model_reasoning_effort=\"${EFFORT_LEVEL}\""
 
-# Handle --status (real-time check whether GPT finished)
+# Build unique collision-free log prefix per invocation (resolved worker + PID)
+WORKER_SLUG="${WORKER_ID:-default}"
+LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-${WORKER_SLUG}-$$"
+
+# ==============================================================================
+# Handle --fleet (Multi-Astra Parallel Orchestrator)
+# ==============================================================================
+if [ "$MODE" = "fleet" ]; then
+  WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+  FLEET_FILE="${POS[1]:-}"
+  [ -n "$WS_ARG" ] && [ -n "$FLEET_FILE" ] || { echo "用法: ask-sol --fleet <目录> <fleet.json> [--max-parallel N] [--json]" >&2; exit 2; }
+  [ -f "$FLEET_FILE" ] || { echo "找不到舰队清单文件: $FLEET_FILE" >&2; exit 2; }
+  WS="$(canonical_dir "$WS_ARG")"
+  ensure_git_exclude "$WS"
+  mkdir -p "$WS/.ask-sol/workers" "$WS/.ask-sol/fleet_specs"
+
+  python3 - "$SCRIPT_SELF" "$WS" "$FLEET_FILE" "$MAX_PARALLEL_CLI" "$MAX_PARALLEL_DEFAULT" "$EFFORT_LEVEL" "$JSON_OUT" "$CALLER" <<'PY'
+import concurrent.futures, datetime, json, os, re, shutil, subprocess, sys, threading, time
+
+script_self, ws, fleet_file, cli_max_p, default_max_p, cli_effort, json_out_s, cli_caller = sys.argv[1:9]
+json_out = json_out_s == "true"
+
+with open(fleet_file, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+
+tasks = cfg.get("tasks", [])
+if not isinstance(tasks, list) or not tasks:
+    sys.stderr.write("fleet.json 的 tasks 必须是非空列表\n")
+    sys.exit(2)
+
+if cli_max_p.strip():
+    max_parallel = max(1, int(cli_max_p))
+elif cfg.get("max_parallel") is not None:
+    max_parallel = max(1, int(cfg["max_parallel"]))
+else:
+    max_parallel = max(1, int(default_max_p or 3))
+default_effort = cfg.get("default_effort") or cli_effort or "high"
+default_iso = cfg.get("default_isolation", "worktree")
+stagger_sec = float(cfg.get("stagger_sec", 0.5))
+is_git_repo = os.path.exists(os.path.join(ws, ".git"))
+
+# 1. Validate unique worker IDs & detect disjoint-workspace path overlap BEFORE launching
+seen_workers = set()
+shared_writers = []
+normalized_tasks = []
+for idx, t in enumerate(tasks, 1):
+    raw_w = str(t.get("worker") or f"astra-{idx}").strip()
+    w = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_w).strip(".-")[:48]
+    if not w or w in seen_workers:
+        sys.stderr.write(f"fleet.json worker 名称缺失或重复: {raw_w}\n")
+        sys.exit(2)
+    seen_workers.add(w)
+    mode = str(t.get("mode") or "work")
+    iso = str(t.get("isolation") or ("shared" if mode in ("review", "research") else default_iso))
+    if iso == "worktree" and not is_git_repo:
+        iso = "shared"
+    owned = t.get("owned_paths") or []
+    if isinstance(owned, str):
+        owned = [owned]
+    owned_norm = [os.path.normpath(str(p).strip()).lstrip("./") for p in owned if str(p).strip()]
+    if mode in ("work", "resume") and iso != "worktree":
+        shared_writers.append((w, owned_norm))
+    normalized_tasks.append({
+        "worker": w,
+        "mode": mode,
+        "effort": str(t.get("effort") or default_effort),
+        "isolation": iso,
+        "pack": t.get("pack"),
+        "owned_paths": owned_norm,
+        "attachments": t.get("attachments") or [],
+        "ephemeral": bool(t.get("ephemeral", False)),
+        "new_session": bool(t.get("new_session", False)),
+        "task": str(t.get("task") or ""),
+        "acceptance": t.get("acceptance") or [],
+        "caller": str(t.get("caller") or cli_caller or "fleet"),
+    })
+
+def paths_overlap(a, b):
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+if len(shared_writers) > 1:
+    for i in range(len(shared_writers)):
+        wi, pi = shared_writers[i]
+        if not pi:
+            sys.stderr.write(f"共享工作区并发写手 '{wi}' 必须声明 owned_paths 或改用 isolation='worktree'\n")
+            sys.exit(2)
+        for j in range(i + 1, len(shared_writers)):
+            wj, pj = shared_writers[j]
+            for a in pi:
+                for b in pj:
+                    if paths_overlap(a, b):
+                        sys.stderr.write(f"共享工作区并发写手路径重叠: {wi}({a}) vs {wj}({b})；请拆清边界或改用 isolation='worktree'\n")
+                        sys.exit(2)
+
+# Archive previous fleet digest/result to <ws>/tmp/suhan-ai-team/fleet/ before overwriting
+fleet_status_file = os.path.join(ws, ".ask-sol", "fleet-status.json")
+fleet_result_file = os.path.join(ws, ".ask-sol", "fleet-result.json")
+fleet_digest_file = os.path.join(ws, ".ask-sol", "fleet-digest.md")
+fleet_tmp_dir = os.path.join(ws, "tmp", "suhan-ai-team", "fleet")
+stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+for prev_f in (fleet_result_file, fleet_digest_file):
+    if os.path.exists(prev_f):
+        os.makedirs(fleet_tmp_dir, exist_ok=True)
+        base = os.path.basename(prev_f)
+        stem, ext = os.path.splitext(base)
+        shutil.move(prev_f, os.path.join(fleet_tmp_dir, f"{stem}_{stamp}{ext}"))
+
+fleet_id = f"fleet-{stamp}"
+start_wall = time.time()
+status_lock = threading.Lock()
+fleet_state = {
+    "fleet_id": fleet_id,
+    "workspace": ws,
+    "state": "running",
+    "max_parallel": max_parallel,
+    "total": len(normalized_tasks),
+    "started_at": datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(),
+    "updated_at": datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(),
+    "workers": {
+        t["worker"]: {
+            "state": "queued",
+            "mode": t["mode"],
+            "effort": t["effort"],
+            "isolation": t["isolation"],
+            "duration_sec": 0.0,
+            "tokens_used": None,
+            "worktree_branch": None,
+            "ok": None,
+        }
+        for t in normalized_tasks
+    },
+}
+
+def flush_fleet_status():
+    fleet_state["updated_at"] = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat()
+    tmp = f"{fleet_status_file}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as sf:
+        json.dump(fleet_state, sf, ensure_ascii=False, indent=2)
+    os.replace(tmp, fleet_status_file)
+
+flush_fleet_status()
+
+launch_counter = 0
+launch_lock = threading.Lock()
+
+def run_one(t):
+    global launch_counter
+    with launch_lock:
+        my_idx = launch_counter
+        launch_counter += 1
+    if my_idx > 0 and stagger_sec > 0:
+        time.sleep(min(stagger_sec * my_idx, 3.0))
+
+    w = t["worker"]
+    spec_path = os.path.join(ws, ".ask-sol", "fleet_specs", f"{fleet_id}_{w}.json")
+    spec_payload = {
+        "worker": w,
+        "mode": t["mode"],
+        "effort": t["effort"],
+        "workspace": ws,
+        "caller": t["caller"],
+        "worktree": t["isolation"] == "worktree",
+        "ephemeral": t["ephemeral"],
+        "new_session": t["new_session"],
+        "owned_paths": t["owned_paths"],
+        "attachments": t["attachments"],
+        "task": t["task"],
+        "acceptance": t["acceptance"],
+    }
+    if t["pack"]:
+        spec_payload["pack"] = t["pack"]
+    with open(spec_path, "w", encoding="utf-8") as sf:
+        json.dump(spec_payload, sf, ensure_ascii=False, indent=2)
+
+    with status_lock:
+        fleet_state["workers"][w]["state"] = "running"
+        flush_fleet_status()
+
+    cmd = ["bash", script_self, "--spec", spec_path, "--json"]
+    if t["mode"] in ("review", "research", "image"):
+        cmd.append(f"--{t['mode']}")
+    t0 = time.time()
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    dur = round(time.time() - t0, 2)
+
+    parsed = None
+    out_str = proc.stdout.strip()
+    if out_str:
+        try:
+            parsed = json.loads(out_str)
+        except Exception:
+            # Try parsing last JSON object in stdout if any stray lines appeared
+            brace = out_str.rfind("\n{")
+            if brace >= 0:
+                try:
+                    parsed = json.loads(out_str[brace + 1:])
+                except Exception:
+                    parsed = None
+
+    if not parsed:
+        parsed = {
+            "ok": proc.returncode == 0,
+            "worker": w,
+            "mode": t["mode"],
+            "effort": t["effort"],
+            "duration_sec": dur,
+            "tokens_used": None,
+            "changed_files": [],
+            "worktree_branch": None,
+            "summary": (proc.stderr.strip() or out_str or f"exit code {proc.returncode}")[:600],
+            "stderr": proc.stderr.strip()[:600],
+        }
+
+    with status_lock:
+        fleet_state["workers"][w].update({
+            "state": "done" if parsed.get("ok") else "failed",
+            "ok": bool(parsed.get("ok")),
+            "duration_sec": parsed.get("duration_sec", dur),
+            "tokens_used": parsed.get("tokens_used"),
+            "worktree_branch": parsed.get("worktree_branch"),
+            "digest_file": parsed.get("digest_file"),
+            "dialog_file": parsed.get("dialog_file"),
+        })
+        flush_fleet_status()
+
+    # Archive temporary fleet spec to tmp/
+    try:
+        os.makedirs(fleet_tmp_dir, exist_ok=True)
+        shutil.move(spec_path, os.path.join(fleet_tmp_dir, os.path.basename(spec_path)))
+    except OSError:
+        pass
+    return parsed
+
+results = []
+with concurrent.futures.ThreadPoolExecutor(max_workers=max_parallel) as pool:
+    futs = [pool.submit(run_one, t) for t in normalized_tasks]
+    for fut in concurrent.futures.as_completed(futs):
+        results.append(fut.result())
+
+# Preserve original task order in output
+order = {t["worker"]: i for i, t in enumerate(normalized_tasks)}
+results.sort(key=lambda r: order.get(r.get("worker", ""), 999))
+
+wall_sec = round(time.time() - start_wall, 2)
+sum_dur = round(sum(float(r.get("duration_sec") or 0) for r in results), 2)
+total_tokens = sum(int(r["tokens_used"]) for r in results if isinstance(r.get("tokens_used"), int))
+all_ok = all(r.get("ok") for r in results)
+
+# Detect cross-worker changed-file overlaps
+file_owners = {}
+for r in results:
+    w = r.get("worker", "unknown")
+    for fpath in r.get("changed_files") or []:
+        file_owners.setdefault(fpath, []).append(w)
+overlaps = {fp: ws_list for fp, ws_list in file_owners.items() if len(ws_list) > 1}
+merge_branches = [r["worker"] for r in results if r.get("ok") and r.get("worktree_branch") and (r.get("changed_files") or [])]
+
+fleet_state["state"] = "done" if all_ok else "partial_failed"
+fleet_state["wall_sec"] = wall_sec
+fleet_state["sum_worker_sec"] = sum_dur
+fleet_state["total_tokens"] = total_tokens
+flush_fleet_status()
+
+fleet_payload = {
+    "ok": all_ok,
+    "fleet_id": fleet_id,
+    "workspace": ws,
+    "max_parallel": max_parallel,
+    "wall_sec": wall_sec,
+    "sum_worker_sec": sum_dur,
+    "parallel_speedup": round(sum_dur / wall_sec, 2) if wall_sec > 0 else 1.0,
+    "total_tokens": total_tokens,
+    "overlaps": overlaps,
+    "mergeable_workers": merge_branches,
+    "digest_file": fleet_digest_file,
+    "result_file": fleet_result_file,
+    "workers": results,
+}
+
+with open(fleet_result_file, "w", encoding="utf-8") as rf:
+    json.dump(fleet_payload, rf, ensure_ascii=False, indent=2)
+
+# Build <=3500-char combined Fleet Digest for Gemini (Leader reads 1 file instead of N*3!)
+speedup = fleet_payload["parallel_speedup"]
+lines = [
+    f"# Suhan AI Team Fleet Digest (`{fleet_id}`)",
+    f"- 总结: `{'全部成功' if all_ok else '部分失败'}` | 并发数: `{max_parallel}` | 墙钟耗时: **`{wall_sec}s`** (累计单核耗时 `{sum_dur}s`，并行加速 **`{speedup}x`**) | 总 Tokens: `{total_tokens}`",
+    "",
+    "| Worker | 模式 | 强度 | 状态 | 耗时 | Tokens | Worktree 分支 | 变更文件数 |",
+    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+]
+for r in results:
+    st_icon = "OK" if r.get("ok") else "FAIL"
+    lines.append(
+        f"| `{r.get('worker')}` | `{r.get('mode')}` | `{r.get('effort')}` | `{st_icon}` | `{r.get('duration_sec')}s` | `{r.get('tokens_used') or 'N/A'}` | `{r.get('worktree_branch') or '-'}` | `{len(r.get('changed_files') or [])}` |"
+    )
+
+if overlaps:
+    lines.append("\n## ⚠️ 跨 Worker 文件重叠警告（合并前请人工或总指挥裁决）")
+    for fp, ws_list in overlaps.items():
+        lines.append(f"- `{fp}` 同时被修改：{', '.join(ws_list)}")
+
+if merge_branches:
+    lines.append(f"\n## 下一步安全合并命令\n```bash\nbash ~/.local/bin/ask-sol --merge {ws} {','.join(merge_branches)}\n```")
+
+lines.append("\n## 各 Worker 摘要")
+for r in results:
+    w = r.get("worker")
+    sr = r.get("structured_report")
+    one_line = (sr.get("summary") if isinstance(sr, dict) else (r.get("summary") or "").splitlines()[0]) if (sr or r.get("summary")) else "（无摘要）"
+    lines.append(f"- **`{w}`** (`{'OK' if r.get('ok') else 'FAIL'}`): {one_line[:220]}")
+    if isinstance(sr, dict) and sr.get("blockers"):
+        lines.append(f"  - 阻塞: {'; '.join(str(b) for b in sr['blockers'][:3])}")
+    if r.get("digest_file"):
+        lines.append(f"  - 详卡: `{r['digest_file']}`")
+
+digest_txt = "\n".join(lines)
+if len(digest_txt) > 3500:
+    digest_txt = digest_txt[:3420] + f"\n\n... [已截断，完整结果见 {fleet_result_file}]"
+with open(fleet_digest_file, "w", encoding="utf-8") as df:
+    df.write(digest_txt + "\n")
+
+if json_out:
+    print(json.dumps(fleet_payload, ensure_ascii=False, indent=2))
+else:
+    print(digest_txt)
+
+sys.exit(0 if all_ok else 1)
+PY
+  exit $?
+fi
+
+# ==============================================================================
+# Handle --merge (Safely merge worktree branches into main workspace)
+# ==============================================================================
+if [ "$MODE" = "merge" ]; then
+  WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+  WORKERS_ARG="${POS[1]:-}"
+  [ -n "$WS_ARG" ] || { echo "用法: ask-sol --merge <目录> [worker1,worker2,...] [--dry-run] [--json]" >&2; exit 2; }
+  WS="$(canonical_dir "$WS_ARG")"
+  git -C "$WS" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "不是 git 仓库" >&2; exit 1; }
+
+  python3 - "$WS" "$WORKERS_ARG" "$DRY_RUN" "$JSON_OUT" <<'PY'
+import datetime, glob, json, os, subprocess, sys
+
+ws, workers_arg, dry_run_s, json_out_s = sys.argv[1:5]
+dry_run = dry_run_s == "true"
+json_out = json_out_s == "true"
+
+def run_git(*args, check=False):
+    return subprocess.run(["git", "-C", ws, *args], capture_output=True, text=True, check=check)
+
+# Discover target worktree branches
+if workers_arg.strip():
+    targets = [w.strip() for w in workers_arg.split(",") if w.strip()]
+else:
+    targets = []
+    p = run_git("for-each-ref", "--format=%(refname:short)", "refs/heads/ask-sol/")
+    for br in p.stdout.splitlines():
+        br = br.strip()
+        if br.startswith("ask-sol/"):
+            targets.append(br[len("ask-sol/"):])
+
+if not targets:
+    msg = {"ok": True, "workspace": ws, "merged": [], "message": "没有待合并的 ask-sol/* worktree 分支"}
+    print(json.dumps(msg, ensure_ascii=False, indent=2) if json_out else msg["message"])
+    sys.exit(0)
+
+# Collect per-branch diffs & cross-branch overlap check
+branch_files = {}
+valid_targets = []
+all_incoming_files = set()
+for w in targets:
+    br = f"ask-sol/{w}"
+    if run_git("show-ref", "--verify", "--quiet", f"refs/heads/{br}").returncode != 0:
+        continue
+    ahead = run_git("rev-list", "--count", f"HEAD..{br}").stdout.strip()
+    if not ahead or int(ahead) == 0:
+        continue
+    files = [x.strip() for x in run_git("diff", "--name-only", f"HEAD..{br}").stdout.splitlines() if x.strip()]
+    branch_files[w] = files
+    all_incoming_files.update(files)
+    valid_targets.append((w, br, files))
+
+# Ensure main working tree has no uncommitted tracked edits and no colliding untracked files before actual merge
+dirty_tracked = run_git("status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).ask-sol", ":(exclude)tmp").stdout.strip()
+untracked_all = [x.strip() for x in run_git("ls-files", "--others", "--exclude-standard").stdout.splitlines() if x.strip()]
+colliding_untracked = [u for u in untracked_all if u in all_incoming_files]
+if (dirty_tracked or colliding_untracked) and not dry_run:
+    reasons = dirty_tracked.splitlines() + [f"?? {u} (与待合并文件冲突)" for u in colliding_untracked]
+    err = {"ok": False, "error": "主工作区存在未提交改动或与待合并文件同名的未跟踪文件，请先处理后再执行 --merge", "dirty": reasons}
+    print(json.dumps(err, ensure_ascii=False, indent=2) if json_out else f"错误：{err['error']}\n" + "\n".join(reasons), file=sys.stderr)
+    sys.exit(1)
+
+file_map = {}
+for w, _, files in valid_targets:
+    for f in files:
+        file_map.setdefault(f, []).append(w)
+overlaps = {f: ws_list for f, ws_list in file_map.items() if len(ws_list) > 1}
+
+if dry_run:
+    out = {"ok": True, "dry_run": True, "workspace": ws, "candidates": branch_files, "overlaps": overlaps}
+    if json_out:
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print(f"预检目录: {ws}")
+        for w, _, files in valid_targets:
+            print(f"- ask-sol/{w}: {len(files)} 个文件 -> {', '.join(files[:8])}")
+        if overlaps:
+            print("警告 - 存在跨分支重叠文件:", overlaps)
+        else:
+            print("跨分支文件无重叠，可安全合并。")
+    sys.exit(0)
+
+arch_dir = os.path.join(ws, "tmp", "suhan-ai-team", "worktrees")
+os.makedirs(arch_dir, exist_ok=True)
+stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+merged = []
+conflicts = []
+for w, br, files in valid_targets:
+    # Archive full patch to tmp/ BEFORE merging & cleaning up worktree
+    patch = run_git("diff", f"HEAD..{br}").stdout
+    patch_file = os.path.join(arch_dir, f"{w}_{stamp}.patch")
+    with open(patch_file, "w", encoding="utf-8") as pf:
+        pf.write(patch)
+
+    mres = run_git("merge", "--no-ff", "-m", f"merge(suhan-ai-team): integrate worker {w}", br)
+    if mres.returncode != 0:
+        cfiles = [x.strip() for x in run_git("diff", "--name-only", "--diff-filter=U").stdout.splitlines() if x.strip()]
+        run_git("merge", "--abort")
+        conflicts.append({"worker": w, "branch": br, "conflicting_files": cfiles, "patch_archive": patch_file, "stderr": mres.stderr.strip()})
+        continue
+
+    wt_dir = os.path.join(ws, ".ask-sol", "worktrees", w)
+    if os.path.isdir(wt_dir):
+        run_git("worktree", "remove", "--force", wt_dir)
+    run_git("branch", "-d", br)
+    merged.append({"worker": w, "branch": br, "files": files, "patch_archive": patch_file})
+
+run_git("worktree", "prune")
+ok = len(conflicts) == 0
+res_obj = {"ok": ok, "workspace": ws, "merged": merged, "conflicts": conflicts, "overlaps": overlaps}
+if json_out:
+    print(json.dumps(res_obj, ensure_ascii=False, indent=2))
+else:
+    print(f"合并完成 ({len(merged)} 成功 / {len(conflicts)} 冲突):")
+    for m in merged:
+        print(f"  [OK] {m['branch']} ({len(m['files'])} files, patch archived -> {m['patch_archive']})")
+    for c in conflicts:
+        print(f"  [CONFLICT] {c['branch']} 冲突文件: {c['conflicting_files']} (已自动 abort 保留分支，请处理)")
+sys.exit(0 if ok else 1)
+PY
+  exit $?
+fi
+
+# ==============================================================================
+# Handle --worktree-clean (Archive patches to tmp/ & remove temporary worktrees)
+# ==============================================================================
+if [ "$MODE" = "worktree-clean" ]; then
+  WS_ARG="${POS[0]:-${SPEC_WS:-}}"
+  TARGET_W="${POS[1]:-${WORKER_ID:-}}"
+  [ -n "$WS_ARG" ] || { echo "用法: ask-sol --worktree-clean <目录> [worker]" >&2; exit 2; }
+  WS="$(canonical_dir "$WS_ARG")"
+  git -C "$WS" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "不是 git 仓库" >&2; exit 1; }
+
+  python3 - "$WS" "$TARGET_W" <<'PY'
+import datetime, glob, os, subprocess, sys
+ws, target_w = sys.argv[1], sys.argv[2].strip()
+wt_root = os.path.join(ws, ".ask-sol", "worktrees")
+arch_dir = os.path.join(ws, "tmp", "suhan-ai-team", "worktrees")
+stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+def run_git(*args):
+    return subprocess.run(["git", "-C", ws, *args], capture_output=True, text=True)
+
+names = [target_w] if target_w else []
+if not names:
+    if os.path.isdir(wt_root):
+        names.extend(d for d in os.listdir(wt_root) if os.path.isdir(os.path.join(wt_root, d)))
+    for br in run_git("for-each-ref", "--format=%(refname:short)", "refs/heads/ask-sol/").stdout.splitlines():
+        if br.startswith("ask-sol/"):
+            w = br[len("ask-sol/"):]
+            if w not in names:
+                names.append(w)
+
+cleaned = []
+for w in sorted(set(names)):
+    br = f"ask-sol/{w}"
+    wt_dir = os.path.join(wt_root, w)
+    # Archive unmerged diff to tmp/ before removing
+    if run_git("show-ref", "--verify", "--quiet", f"refs/heads/{br}").returncode == 0:
+        diff = run_git("diff", f"HEAD..{br}").stdout
+        if diff.strip():
+            os.makedirs(arch_dir, exist_ok=True)
+            with open(os.path.join(arch_dir, f"{w}_cleaned_{stamp}.patch"), "w", encoding="utf-8") as pf:
+                pf.write(diff)
+    if os.path.isdir(wt_dir):
+        run_git("worktree", "remove", "--force", wt_dir)
+    run_git("branch", "-D", br)
+    cleaned.append(w)
+
+run_git("worktree", "prune")
+print(f"已清理并归档 worktree/分支: {cleaned} (补丁存档位置: {arch_dir})")
+PY
+  exit 0
+fi
+
+# ==============================================================================
+# Handle --status (Multi-Worker + Fleet real-time dashboard)
+# ==============================================================================
 if [ "$MODE" = "status" ]; then
   WS_ARG="${POS[0]:-${SPEC_WS:-}}"
   [ -n "$WS_ARG" ] || { echo "用法: ask-sol --status <目录>" >&2; exit 2; }
   WS="$(canonical_dir "$WS_ARG")"
   python3 - "$WS" "$JSON_OUT" <<'PY'
-import json, os, sys
+import glob, json, os, sys
 ws, json_out = sys.argv[1], sys.argv[2] == "true"
-sf = os.path.join(ws, ".ask-sol", "status.json")
-if not os.path.exists(sf):
-    out = {"workspace": ws, "state": "idle", "alive": False, "message": "尚无运行记录"}
+
+def load_status(sf):
+    if not os.path.exists(sf):
+        return None
+    with open(sf, "r", encoding="utf-8") as f:
+        st = json.load(f)
+    pid = st.get("pid")
+    alive = False
+    if pid:
+        try:
+            os.kill(int(pid), 0)
+            alive = True
+        except OSError:
+            alive = False
+    if st.get("state") == "running" and not alive:
+        st["state"] = "stale_or_exited"
+    st["alive"] = alive
+    tail = []
+    lp = st.get("log_path")
+    if lp and os.path.exists(lp):
+        with open(lp, "r", encoding="utf-8", errors="replace") as lf:
+            tail = [l.rstrip("\n") for l in lf.readlines()[-6:]]
+    st["log_tail"] = tail
+    return st
+
+main_st = load_status(os.path.join(ws, ".ask-sol", "status.json"))
+workers = {}
+for sf in sorted(glob.glob(os.path.join(ws, ".ask-sol", "workers", "*", "status.json"))):
+    wname = os.path.basename(os.path.dirname(sf))
+    workers[wname] = load_status(sf)
+
+fleet_st = None
+fsf = os.path.join(ws, ".ask-sol", "fleet-status.json")
+if os.path.exists(fsf):
+    try:
+        fleet_st = json.load(open(fsf, "r", encoding="utf-8"))
+    except Exception:
+        fleet_st = None
+
+if not main_st and not workers and not fleet_st:
+    out = {"workspace": ws, "state": "idle", "alive": False, "workers": {}, "fleet": None, "message": "尚无运行记录"}
     print(json.dumps(out, ensure_ascii=False, indent=2) if json_out else f"工作区: {ws}\n状态: idle (尚无运行记录)")
     sys.exit(0)
-with open(sf, "r", encoding="utf-8") as f:
-    st = json.load(f)
-pid = st.get("pid")
-alive = False
-if pid:
-    try:
-        os.kill(int(pid), 0)
-        alive = True
-    except OSError:
-        alive = False
-if st.get("state") == "running" and not alive:
-    st["state"] = "stale_or_exited"
-st["alive"] = alive
-tail = []
-lp = st.get("log_path")
-if lp and os.path.exists(lp):
-    with open(lp, "r", encoding="utf-8", errors="replace") as lf:
-        tail = [l.rstrip("\n") for l in lf.readlines()[-8:]]
-st["log_tail"] = tail
+
 if json_out:
-    print(json.dumps(st, ensure_ascii=False, indent=2))
+    out = {"workspace": ws, "default": main_st, "workers": workers, "fleet": fleet_st}
+    print(json.dumps(out, ensure_ascii=False, indent=2))
 else:
     print(f"工作区: {ws}")
-    print(f"状态: {st.get('state')} (进程存活: {alive}) | 模型: {st.get('model')} ({st.get('effort', 'high')}) | 版本: {st.get('version')}")
-    if st.get("digest_file") and os.path.exists(st["digest_file"]):
-        print(f"极简交接卡: {st.get('digest_file')}")
-    if st.get("dialog_file"):
-        print(f"对话记录: {st.get('dialog_file')}")
-    if tail:
+    if fleet_st:
+        print(f"Fleet `{fleet_st.get('fleet_id')}`: state={fleet_st.get('state')} | max_parallel={fleet_st.get('max_parallel')} | total={fleet_st.get('total')}")
+    if main_st:
+        print(f"[default] 状态: {main_st.get('state')} (存活: {main_st.get('alive')}) | {main_st.get('model')} ({main_st.get('effort', 'high')}) | 版本: {main_st.get('version')}")
+        if main_st.get("digest_file") and os.path.exists(main_st["digest_file"]):
+            print(f"  极简交接卡: {main_st.get('digest_file')}")
+    if workers:
+        print("--- 并发 Workers 状态 ---")
+        for wname, st in workers.items():
+            br = f" | branch={st.get('worktree_branch')}" if st.get("worktree_branch") else ""
+            print(f"  [{wname}] {st.get('state')} (存活: {st.get('alive')}) | {st.get('effort', 'high')} | {st.get('duration_sec')}s{br}")
+            if st.get("digest_file") and os.path.exists(st["digest_file"]):
+                print(f"    交接卡: {st.get('digest_file')}")
+    active_tail = (main_st or {}).get("log_tail") or []
+    if active_tail and not workers:
         print("--- 最新日志尾部 ---")
-        for l in tail:
+        for l in active_tail:
             print(l)
 PY
   exit 0
@@ -924,7 +1680,7 @@ if [ "$MODE" = "cleanup" ]; then
   WS_ARG="${POS[0]:-${SPEC_WS:-}}"
   WS=""
   [ -n "$WS_ARG" ] && WS="$(canonical_dir "$WS_ARG")"
-  CLEANED="$(auto_cleanup "$WS")"
+  CLEANED="$(auto_cleanup "$WS" "$WORKER_ID")"
   if [ "$JSON_OUT" = "true" ]; then
     python3 - "$WS" "$CLEANED" <<'PY'
 import json, os, sys
@@ -946,16 +1702,16 @@ fi
 # Handle --session-info
 if [ "$MODE" = "session-info" ]; then
   WS_ARG="${POS[0]:-${SPEC_WS:-}}"
-  [ -n "$WS_ARG" ] || { echo "用法: ask-sol --session-info <目录>" >&2; exit 2; }
+  [ -n "$WS_ARG" ] || { echo "用法: ask-sol --session-info <目录> [--worker <名称>]" >&2; exit 2; }
   WS="$(canonical_dir "$WS_ARG")"
-  SID="$(find_workspace_session "$WS" || true)"
+  SID="$(find_workspace_session "$WS" "$WORKER_ID" || true)"
   if [ "$JSON_OUT" = "true" ]; then
-    python3 - "$WS" "$SID" <<'PY'
+    python3 - "$WS" "$WORKER_ID" "$SID" <<'PY'
 import json, sys
-print(json.dumps({"workspace": sys.argv[1], "session_id": sys.argv[2], "has_session": bool(sys.argv[2])}, ensure_ascii=False, indent=2))
+print(json.dumps({"workspace": sys.argv[1], "worker": sys.argv[2] or "default", "session_id": sys.argv[3], "has_session": bool(sys.argv[3])}, ensure_ascii=False, indent=2))
 PY
   else
-    echo "工作区: $WS"
+    echo "工作区: $WS (worker: ${WORKER_ID:-default})"
     echo "绑定会话ID: ${SID:-<无，下次派活将自动新建>}"
   fi
   exit 0
@@ -992,15 +1748,15 @@ if [ "$ALLOW_SUBAGENTS" != "true" ]; then
 fi
 
 run_codex() {
-  local name="$1" ws="$2" model="$3" resumed="$4" is_eph="$5" display_prompt="$6"; shift 6
+  local name="$1" ws="$2" exec_ws="$3" wt_branch="$4" model="$5" resumed="$6" is_eph="$7" display_prompt="$8"; shift 8
   local out="$LOG-$name.md" err="$LOG-$name.log"
   local start_ts end_ts dur ver="" dlg="" cleaned_json="[]"
 
-  cleaned_json="$(auto_cleanup "$ws" || echo "[]")"
+  cleaned_json="$(auto_cleanup "$ws" "$WORKER_ID" || echo "[]")"
 
   start_ts="$(date +%s)"
   if [ -n "$ws" ] && [ -d "$ws" ] && [ "$name" != "check" ]; then
-    write_status "$ws" "running" "$name" "$model" "$out" "$err" "" "" "0"
+    write_status "$ws" "running" "$name" "$model" "$out" "$err" "" "" "0" "$WORKER_ID" "$exec_ws" "$wt_branch"
   fi
 
   if ! "$CODEX" "$@" -o "$out" </dev/null >/dev/null 2>"$err"; then
@@ -1008,13 +1764,17 @@ run_codex() {
     dur="$((end_ts - start_ts))"
     if [ -n "$ws" ] && [ -d "$ws" ] && [ "$name" != "check" ]; then
       ver="$(next_version "$ws" "$BUMP_TYPE")"
-      dlg="$ws/.ask-sol/dialogs/dialog_${ver}.md"
-      write_status "$ws" "failed" "$name" "$model" "$out" "$err" "$ver" "$dlg" "$dur"
+      if [ -n "$WORKER_ID" ]; then
+        dlg="$ws/.ask-sol/dialogs/dialog_${ver}_${WORKER_ID}.md"
+      else
+        dlg="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+      fi
+      write_status "$ws" "failed" "$name" "$model" "$out" "$err" "$ver" "$dlg" "$dur" "$WORKER_ID" "$exec_ws" "$wt_branch"
     fi
     if [ "$JSON_OUT" = "true" ]; then
-      write_result_and_dialog "$ws" "$name" "$model" "" "$resumed" "$out" "$err" "$CALLER" "false" "true" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph"
+      write_result_and_dialog "$ws" "$name" "$model" "" "$resumed" "$out" "$err" "$CALLER" "false" "true" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph" "$WORKER_ID" "$exec_ws" "$wt_branch"
     else
-      write_result_and_dialog "$ws" "$name" "$model" "" "$resumed" "$out" "$err" "$CALLER" "false" "false" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph"
+      write_result_and_dialog "$ws" "$name" "$model" "" "$resumed" "$out" "$err" "$CALLER" "false" "false" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph" "$WORKER_ID" "$exec_ws" "$wt_branch"
       echo "Codex 运行失败，日志: $err" >&2; tail -n 20 "$err" >&2
     fi
     exit 1
@@ -1025,24 +1785,35 @@ run_codex() {
   local sid
   sid="$(awk '/^session id:/{print $3; exit}' "$err" || true)"
   if [ -n "$ws" ] && [ -n "$sid" ] && [ "$is_eph" != "true" ] && [ "$name" = "work" -o "$name" = "resume" ]; then
-    save_workspace_session "$ws" "$sid" "$EFFORT_LEVEL"
+    save_workspace_session "$ws" "$sid" "$EFFORT_LEVEL" "$WORKER_ID"
   fi
 
   if [ -n "$ws" ] && [ -d "$ws" ] && [ "$name" != "check" ]; then
     ver="$(next_version "$ws" "$BUMP_TYPE")"
-    dlg="$ws/.ask-sol/dialogs/dialog_${ver}.md"
-    write_status "$ws" "done" "$name" "$model" "$out" "$err" "$ver" "$dlg" "$dur"
+    if [ -n "$WORKER_ID" ]; then
+      dlg="$ws/.ask-sol/dialogs/dialog_${ver}_${WORKER_ID}.md"
+    else
+      dlg="$ws/.ask-sol/dialogs/dialog_${ver}.md"
+    fi
+    # Auto-commit worktree changes to worker branch for clean --merge / diff isolation
+    if [ -n "$wt_branch" ] && [ -n "$exec_ws" ]; then
+      commit_worker_worktree_changes "$exec_ws" "${WORKER_ID:-worker}" "$ver"
+    fi
+    write_status "$ws" "done" "$name" "$model" "$out" "$err" "$ver" "$dlg" "$dur" "$WORKER_ID" "$exec_ws" "$wt_branch"
   fi
 
+  local state_dir="$ws/.ask-sol"
+  [ -n "$WORKER_ID" ] && state_dir="$ws/.ask-sol/workers/$WORKER_ID"
+
   if [ "$JSON_OUT" = "true" ]; then
-    write_result_and_dialog "$ws" "$name" "$model" "$sid" "$resumed" "$out" "$err" "$CALLER" "true" "true" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph"
+    write_result_and_dialog "$ws" "$name" "$model" "$sid" "$resumed" "$out" "$err" "$CALLER" "true" "true" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph" "$WORKER_ID" "$exec_ws" "$wt_branch"
   else
-    write_result_and_dialog "$ws" "$name" "$model" "$sid" "$resumed" "$out" "$err" "$CALLER" "true" "false" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph"
+    write_result_and_dialog "$ws" "$name" "$model" "$sid" "$resumed" "$out" "$err" "$CALLER" "true" "false" "$display_prompt" "$ver" "$dur" "$cleaned_json" "$is_eph" "$WORKER_ID" "$exec_ws" "$wt_branch"
     if [ "$name" = "check" ]; then
       echo "模型: $model | 耗时: ${dur}s | Lean=$LEAN_MODE | Fast=$FAST_TIER"
       cat "$out"; echo
-    elif [ -n "$ws" ] && [ -f "$ws/.ask-sol/last-digest.md" ]; then
-      cat "$ws/.ask-sol/last-digest.md"
+    elif [ -n "$ws" ] && [ -f "$state_dir/last-digest.md" ]; then
+      cat "$state_dir/last-digest.md"
     else
       echo "模型: $model ($EFFORT_LEVEL) | 耗时: ${dur}s$([ -n "$ver" ] && echo " | 版本: $ver")"
       [ -n "$dlg" ] && echo "对话记录: $dlg"
@@ -1050,8 +1821,7 @@ run_codex() {
     fi
   fi
 
-  # Post-run cleanup so retention count stays exact after creating the new dialog file
-  auto_cleanup "$ws" >/dev/null 2>&1 || true
+  auto_cleanup "$ws" "$WORKER_ID" >/dev/null 2>&1 || true
 }
 
 case "$MODE" in
@@ -1061,7 +1831,7 @@ case "$MODE" in
       { echo "Codex 未登录：打开 ChatGPT 桌面版登录" >&2; exit 1; }
     MODEL="$MODEL_ASTRA"
     TMPD="$(mktemp -d)"
-    run_codex check "" "$MODEL" "false" "true" "只回复这一句：GPT 已接通" \
+    run_codex check "" "" "" "$MODEL" "false" "true" "只回复这一句：GPT 已接通" \
       exec -m "$MODEL" -c 'model_reasoning_effort="medium"' \
       ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
       -c 'mcp_servers.agy_dart_fast.enabled=false' \
@@ -1076,9 +1846,15 @@ case "$MODE" in
     TASK="${POS[2]:-${SPEC_TASK:-}}"
     [ -n "$SID" ] && [ -n "$WS_ARG" ] && [ -n "$TASK" ] || { echo "参数不对，用法: ask-sol --resume <会话ID> <目录> \"追加\"" >&2; exit 2; }
     WS="$(canonical_dir "$WS_ARG")"
+    EXEC_WS="$WS"
+    WT_BRANCH=""
+    if [ "$USE_WORKTREE" = "true" ]; then
+      [ -n "$WORKER_ID" ] || WORKER_ID="wt-$$"
+      IFS=$'\t' read -r EXEC_WS WT_BRANCH < <(prepare_worker_worktree "$WS" "$WORKER_ID")
+    fi
     MODEL="${MODEL_OVERRIDE:-$MODEL_ASTRA}"
     PACK_BLOCK=""
-    [ -n "$PACK_SPEC" ] && PACK_BLOCK="$(build_context_pack "$WS" "$PACK_SPEC")"
+    [ -n "$PACK_SPEC" ] && PACK_BLOCK="$(build_context_pack "$EXEC_WS" "$PACK_SPEC")"
     FULL_PROMPT="$TASK"
     [ -n "$PACK_BLOCK" ] && FULL_PROMPT="${TASK}
 
@@ -1088,9 +1864,8 @@ ${PACK_BLOCK}"
       ensure_handoff_schema
       SCHEMA_ARGS=(--output-schema "$HANDOFF_SCHEMA")
     fi
-    cd "$WS"
-    # KV-Cache friendly: do NOT re-append $RULES on resumed turns
-    run_codex resume "$WS" "$MODEL" "true" "false" "$FULL_PROMPT" \
+    cd "$EXEC_WS"
+    run_codex resume "$WS" "$EXEC_WS" "$WT_BRANCH" "$MODEL" "true" "false" "$FULL_PROMPT" \
       exec resume "$SID" -m "$MODEL" -c "$EFFORT" \
       ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
       -c 'sandbox_mode="workspace-write"' \
@@ -1117,7 +1892,7 @@ ${DIFF_PACK}"
     else
       EPH_ARGS=(--ephemeral)
     fi
-    run_codex review "$WS" "$MODEL" "false" "$IS_EPH" "$REVIEW_PROMPT" \
+    run_codex review "$WS" "$WS" "" "$MODEL" "false" "$IS_EPH" "$REVIEW_PROMPT" \
       exec -m "$MODEL" -c "$EFFORT" \
       ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
       ${EXEC_ONLY_OPT_ARGS[@]+"${EXEC_ONLY_OPT_ARGS[@]}"} \
@@ -1139,7 +1914,7 @@ ${DIFF_PACK}"
     else
       EPH_ARGS=(--ephemeral)
     fi
-    run_codex image "$WS" "$MODEL" "false" "$IS_EPH" "$REQ" \
+    run_codex image "$WS" "$WS" "" "$MODEL" "false" "$IS_EPH" "$REQ" \
       exec -m "$MODEL" -c "$EFFORT" \
       ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
       ${EXEC_ONLY_OPT_ARGS[@]+"${EXEC_ONLY_OPT_ARGS[@]}"} \
@@ -1161,7 +1936,7 @@ ${DIFF_PACK}"
     else
       EPH_ARGS=(--ephemeral)
     fi
-    run_codex research "$WS" "$MODEL" "false" "$IS_EPH" "$QUESTION" \
+    run_codex research "$WS" "$WS" "" "$MODEL" "false" "$IS_EPH" "$QUESTION" \
       exec -m "$MODEL" -c "$EFFORT" \
       ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
       ${EXEC_ONLY_OPT_ARGS[@]+"${EXEC_ONLY_OPT_ARGS[@]}"} \
@@ -1175,10 +1950,16 @@ ${DIFF_PACK}"
     TASK="${POS[1]:-${SPEC_TASK:-}}"
     [ -n "$WS_ARG" ] && [ -n "$TASK" ] || { echo "参数不对，用法: ask-sol <目录> \"任务\" (或 --spec <文件>)" >&2; exit 2; }
     WS="$(canonical_dir "$WS_ARG")"
+    EXEC_WS="$WS"
+    WT_BRANCH=""
+    if [ "$USE_WORKTREE" = "true" ]; then
+      [ -n "$WORKER_ID" ] || WORKER_ID="wt-$$"
+      IFS=$'\t' read -r EXEC_WS WT_BRANCH < <(prepare_worker_worktree "$WS" "$WORKER_ID")
+    fi
     MODEL="${MODEL_OVERRIDE:-$MODEL_ASTRA}"
 
     PACK_BLOCK=""
-    [ -n "$PACK_SPEC" ] && PACK_BLOCK="$(build_context_pack "$WS" "$PACK_SPEC")"
+    [ -n "$PACK_SPEC" ] && PACK_BLOCK="$(build_context_pack "$EXEC_WS" "$PACK_SPEC")"
 
     SCHEMA_ARGS=()
     if [ "$COMPACT_HANDOFF" = "true" ]; then
@@ -1198,7 +1979,7 @@ ${DIFF_PACK}"
       if [ -n "$SESSION_OVERRIDE" ]; then
         TARGET_SID="$SESSION_OVERRIDE"
       else
-        TARGET_SID="$(find_workspace_session "$WS" || true)"
+        TARGET_SID="$(find_workspace_session "$WS" "$WORKER_ID" || true)"
       fi
     fi
 
@@ -1207,9 +1988,8 @@ ${DIFF_PACK}"
       [ -n "$PACK_BLOCK" ] && FULL_PROMPT="${TASK}
 
 ${PACK_BLOCK}"
-      cd "$WS"
-      # KV-Cache friendly: do NOT re-append $RULES on resumed turns
-      run_codex work "$WS" "$MODEL" "true" "false" "$FULL_PROMPT" \
+      cd "$EXEC_WS"
+      run_codex work "$WS" "$EXEC_WS" "$WT_BRANCH" "$MODEL" "true" "false" "$FULL_PROMPT" \
         exec resume "$TARGET_SID" -m "$MODEL" -c "$EFFORT" \
         ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
         -c 'sandbox_mode="workspace-write"' \
@@ -1223,12 +2003,12 @@ ${PACK_BLOCK}"
       FULL_PROMPT="${FULL_PROMPT}
 
 ${RULES}"
-      run_codex work "$WS" "$MODEL" "false" "$IS_EPH" "$FULL_PROMPT" \
+      run_codex work "$WS" "$EXEC_WS" "$WT_BRANCH" "$MODEL" "false" "$IS_EPH" "$FULL_PROMPT" \
         exec -m "$MODEL" -c "$EFFORT" \
         ${COMMON_OPT_ARGS[@]+"${COMMON_OPT_ARGS[@]}"} \
         ${EXEC_ONLY_OPT_ARGS[@]+"${EXEC_ONLY_OPT_ARGS[@]}"} \
         ${EPH_ARGS[@]+"${EPH_ARGS[@]}"} \
-        -s workspace-write --skip-git-repo-check -C "$WS" \
+        -s workspace-write --skip-git-repo-check -C "$EXEC_WS" \
         ${SCHEMA_ARGS[@]+"${SCHEMA_ARGS[@]}"} \
         ${ATTACH_ARGS[@]+"${ATTACH_ARGS[@]}"} "$FULL_PROMPT"
     fi ;;

@@ -15,12 +15,20 @@
 | 严谨终审 (只读) | `ask-sol --review <dir> ["<criteria>"]` | `gpt-6.3-astra`（默认 `high`，大重构可用 `xhigh`） | 代码/公式/论文逐条审稿，输出 `通过/不通过` 与 `【挡上线】/【建议】` |
 | 联网调研 | `ask-sol --research <dir> "<question>"` | `gpt-6.3-astra`（默认 `high`） | 论文检索、出版状态与源码核验、SOTA 对比（附来源网址） |
 | 科研配图/参考图 | `ask-sol --image <dir> "<prompt>"` | `gpt-6.3-astra`（默认 `high`） | 架构图概念稿、3D/具身场景参考图（存 `<dir>/images/`） |
-| 查询项目会话 | `ask-sol --session-info <dir>` | — | 查询该工作区当前绑定的 Codex 会话 ID |
-| 实时状态检测 | `ask-sol --status <dir>` | — | 检测 GPT 当前是否在跑、是否已完成及最新日志尾部 |
+| 并发舰队编排 (多 Astra) | `ask-sol --fleet <dir> <fleet.json>` | `gpt-6.3-astra`（默认 `high`，默认 `--max-parallel 3`） | 同时并发驱动多个命名 Astra（自动 worktree 隔离或路径边界校验），汇总 `fleet-digest.md` |
+| 命名 Worker 并发执行 | `ask-sol --worker <名> [--worktree] <dir> "<task>"` | `gpt-6.3-astra`（默认 `high`） | 独立会话/状态/日志槽位，可由总指挥多路并行调用而不互相覆盖 |
+| 安全合并 Worktree | `ask-sol --merge <dir> [w1,w2...] [--dry-run]` | — | 校验跨分支重叠、归档 patch 至 `tmp/` 后合入主分支，遇冲突自动中止保留分支 |
+| 清理临时 Worktree | `ask-sol --worktree-clean <dir> [worker]` | — | 归档未合入 patch 至 `tmp/` 并清理临时 worktree 目录与分支 |
+| 查询项目会话 | `ask-sol --session-info <dir> [--worker <名>]` | — | 查询该工作区（或指定 worker 槽位）当前绑定的 Codex 会话 ID |
+| 实时状态检测 | `ask-sol --status <dir>` | — | 一屏查看主任务 + 全部并发 Worker 与 Fleet 存活状态及交接卡路径 |
 | 手动归档旧版至 `tmp/` | `ask-sol --cleanup <dir>` | — | 立即将 `.ask-sol/dialogs/` 前代版本与废弃缓存移入 `<dir>/tmp/suhan-ai-team/`（不永久删除） |
 | 连通性自检 | `ask-sol --check` | `gpt-6.3-astra`（`medium`） | 检查 Codex CLI 与登录状态 |
 
 ### 通用联动参数（可任意组合）
+- `-w, --worker <name>`：指定命名 Worker 槽位（会话键 `<ws>::<name>`、状态目录 `.ask-sol/workers/<name>/`、对话文件 `dialog_v1.xxxx_<name>.md`），支持安全并发。
+- `--worktree`：为当前 Worker 创建隔离 Git worktree（`.ask-sol/worktrees/<name>`，分支 `ask-sol/<name>`），完工后自动提交暂存点供 `--merge` 安全合并。
+- `--max-parallel <N>`：控制 `--fleet` 最大并发 Astra 数（默认 `3`，支持环境变量 `ASK_SOL_MAX_PARALLEL`）。
+- `--dry-run`：配合 `--merge` 仅做跨分支文件重叠预检与列表输出，不改动主分支。
 - `-m, --model astra|<model>`：保留向后兼容；脚本强制锁定使用 `gpt-6.3-astra`。
 - `--effort medium|high|xhigh`：推理强度（默认 `high`；传入 `low`/`none` 会自动提升为 `medium`）。
 - `--pack <auto|路径列表>`：去程 0-Token 本地 AST 符号骨架/行段预打包（支持 `auto` 或 `a.py,b.py:10-80`），减少 Astra 前期探索轮次。
@@ -62,6 +70,41 @@
 ```
 
 > 也支持直接传纯文本/Markdown 文件（`--spec prompt.md`），此时通过命令行提供 `<dir>` 和模式参数。
+
+### 2.1 多 Astra 舰队清单契约（`--fleet <dir> fleet.json`）
+
+```json
+{
+  "max_parallel": 3,
+  "default_effort": "high",
+  "default_isolation": "worktree",
+  "stagger_sec": 0.5,
+  "tasks": [
+    {
+      "worker": "encoder",
+      "mode": "work",
+      "effort": "high",
+      "isolation": "worktree",
+      "pack": "src/encoder.py",
+      "owned_paths": ["src/encoder.py", "tests/test_encoder.py"],
+      "task": "实现多尺度特征编码器并跑通单 batch 梯度检查。",
+      "acceptance": ["pytest tests/test_encoder.py 通过"]
+    },
+    {
+      "worker": "evaluator",
+      "mode": "work",
+      "effort": "high",
+      "isolation": "worktree",
+      "pack": "src/metrics.py",
+      "owned_paths": ["src/metrics.py", "tests/test_metrics.py"],
+      "task": "实现 mIoU 与边界 F1 评测指标并跑通单元测试。",
+      "acceptance": ["pytest tests/test_metrics.py 通过"]
+    }
+  ]
+}
+```
+
+- **联合产物落盘**：`<workspace>/.ask-sol/fleet-digest.md`（≤3500 字一屏汇总表 + 加速比 + 重叠文件告警 + 合并命令）、`fleet-result.json` 与 `fleet-status.json`；前代舰队产物自动归档至 `<workspace>/tmp/suhan-ai-team/fleet/`。
 
 ---
 

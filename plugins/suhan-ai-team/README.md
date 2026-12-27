@@ -1,6 +1,6 @@
-# Suhan AI Team (`suhan-ai-team` / `ask-sol`) v2.4.0
+# Suhan AI Team (`suhan-ai-team` / `ask-sol`) v2.5.0
 
-面向 **AI 算法 / 深度学习（PyTorch）/ 具身智能（Embodied AI）** 科研与工程研发的双模型协作 Antigravity 插件：由 **Gemini 4 Neon** 担任唯一总指挥（Leader），通过 `ask-sol` 强制调度 **GPT-6.3-Astra（Codex CLI，`>= medium`）** 落地执行，内置 **`gpt-prompt-architect`** 提示词编译器与标准化跨 Skill 联动接口。
+面向 **AI 算法 / 深度学习（PyTorch）/ 具身智能（Embodied AI）** 科研与工程研发的多执行官并发协作 Antigravity 插件：由 **Gemini 4 Neon** 担任唯一总指挥（Leader），通过 `ask-sol` 调度单个或**多个并发 GPT-6.3-Astra（Codex CLI，默认 `high`，严格 `>= medium`）** 落地执行，内置 **`gpt-prompt-architect`** 提示词编译器、**Git Worktree 并行隔离与安全合并**、**双边省 Token 加速引擎**与标准化跨 Skill 联动接口。
 
 ---
 
@@ -24,7 +24,23 @@
 
 ---
 
-## 双边省 Token 与提速引擎（v2.4.0 新增 · 默认开启且保持 `high`）
+## 多 Astra 并发指挥引擎（v2.5.0 新增 · 提速多模块/多实验任务）
+
+在不稀释 Gemini 唯一总指挥权、且保持默认 **`--effort high`** 的前提下，支持同时并发驱动多个 GPT-6.3-Astra 协同加速：
+
+1. **两种并发编排方式**：
+   - **舰队编排（`--fleet <dir> <fleet.json>`，首选）**：按任务清单自动并发拉起多个命名 Astra（默认 `--max-parallel 3` 防限流，带错峰启动），完成后自动汇总 **1 份 ≤3500 字联合交接卡（`.ask-sol/fleet-digest.md`）**，含并行加速比、总 Token 统计与跨 Worker 文件重叠告警。
+   - **命名 Worker 显式并发（`--worker <名> [--worktree]`）**：每个 Worker 拥有独立会话槽位（`<ws>::<worker>`）、独立 `status.json` / `last-digest.md` / `dialog_v1.xxxx_<worker>.md`，并通过 `fcntl.flock` 文件锁杜绝版本号、会话表与清理归档的并发竞态。
+2. **双模式写权隔离（防互相覆盖）**：
+   - **Git Worktree 强隔离（`--worktree`，多写手默认）**：每个写手在 `.ask-sol/worktrees/<worker>`（独立分支 `ask-sol/<worker>`）内独立编码与跑单测，互不干扰。
+   - **互不重叠路径共享模式（`owned_paths`）**：非 Git 目录或只读调研/审稿 Worker 可共享目录，`--fleet` 启动前自动强校验路径无重叠并在提示词注入 `<worker_boundary>`。
+3. **安全合并与一屏看板**：
+   - `ask-sol --status <dir>` 一屏查看主任务 + 全部并发 Worker 与 Fleet 实时状态。
+   - `ask-sol --merge <dir> [w1,w2...]`（支持 `--dry-run` 预检）：合并前自动将各分支完整 patch 归档至 `<dir>/tmp/suhan-ai-team/worktrees/`，采用 `--no-ff` 合并；若遇冲突自动 `merge --abort` 保留分支并列出冲突文件。
+
+---
+
+## 双边省 Token 与提速引擎（v2.4.0 · 默认开启且保持 `high`）
 
 在**不降级 GPT-6.3-Astra `high` 推理深度**的前提下，同时降低 Gemini（总指挥）与 Astra（执行官）双边的 Token 消耗与端到端延迟：
 
@@ -103,7 +119,7 @@
 
 ```text
 suhan-ai-team/
-├── plugin.json                            # 插件清单 (v2.4.0)
+├── plugin.json                            # 插件清单 (v2.5.0)
 ├── README.md                              # 本说明文档
 ├── USER_GUIDE.md                          # 日常使用说明书与科研场景示例
 ├── INTERFACES.md                          # 跨 Skill 联动标准 CLI / JSON 接口规范
@@ -147,6 +163,13 @@ bash ~/.local/bin/ask-sol --image --effort high /path/to/project "架构图/场�
 
 # 跨 Skill 联动调用（任务单文件 + 附图 + JSON 返回）
 bash ~/.local/bin/ask-sol --spec task.json --attach fig1.png --effort high --caller suhan-paper-research --json
+
+# 多 Astra 并发舰队编排 + 一屏状态看板 + 安全合并（v2.5.0）
+bash ~/.local/bin/ask-sol --fleet /path/to/project /path/to/fleet.json --max-parallel 3
+bash ~/.local/bin/ask-sol --worker encoder --worktree /path/to/project "编码器模块任务单"
+bash ~/.local/bin/ask-sol --status /path/to/project
+bash ~/.local/bin/ask-sol --merge /path/to/project --dry-run
+bash ~/.local/bin/ask-sol --merge /path/to/project encoder,decoder
 
 # 会话查询 / 实时状态检测 / 手动归档旧版至 tmp/ / 升大版本号
 bash ~/.local/bin/ask-sol --session-info /path/to/project
