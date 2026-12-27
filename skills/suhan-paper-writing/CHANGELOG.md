@@ -3,7 +3,7 @@
 基于 **FlightGPT (EMNLP 2025, UAV VLN)**、**INSID3 (CVPR 2026 Oral, 免训练语义分割)** 与 **DiffusionNFT (ICLR 2026 Oral, 扩散强化学习)** 三场跨领域顶会盲测及用户评审反馈完成精准增强。旧版 v3.0 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.0-backup/`。
 
 - **解决单栏/双栏篇幅过薄问题（会刊校准全长预算 + 自动薄稿告警）**：
-  - 在 `templates/master-macro-template.md` 与 `references/venue-profiles.md` 中确立六大会刊正文英文实词预算（单栏 ICLR/NeurIPS 8–9 页推荐 **4,800–6,800 词**、`<3,800` 词告警；单栏 ECCV 14 页推荐 **5,200–7,500 词**；双栏 CVPR/ICCV/ICML/ACL/EMNLP 8 页推荐 **4,500–6,200 词**、`<3,600` 词告警；IEEE TPAMI 12 页推荐 **6,000–8,500 词**），明确如何在零数字编造下通过形式推导、反例边界与假设驱动对照达成饱满顶会体量。
+  - 在 `templates/master-macro-template.md` 与 `references/venue-profiles.md` 中确立六大会刊正文英文实词预算（单栏 ICLR/NeurIPS 8–9 页推荐 **4,800–6,800 词**、`<3,800` 词告警；单栏 ECCV 14 页推荐 **5,200–7,500 词**；双栏 CVPR/ICCV/ICML 8 页推荐 **4,500–6,200 词**、ACL/EMNLP 长文 8 页推荐 **4,500–6,000 词**、双栏 `<3,600` 词告警；IEEE TPAMI 12 页推荐 **6,000–8,500 词**），明确如何在零数字编造下通过形式推导、反例边界与假设驱动对照达成饱满顶会体量。
   - 升级 `scripts/validate_paper_structure.py` 新增严格正文词数统计 `count_prose_words()`、JSON 输出字段（`word_count`、`section_word_counts`、`venue_word_budget`、`imitation_report_checked`）、10 种 `--venue` 取值（新增 `iccv`/`eccv`/`emnlp`）、单/双栏薄稿告警与 ACL/EMNLP 表题在表下检查。
 - **强制交付可追溯《三篇小模板仿写对应报告》(`exemplar_imitation_report.md`)**：
   - 新增标准模板 `templates/exemplar-imitation-report-template.md`，升级 `templates/micro-exemplar-schema.json` 至 v3.1（兼容 `"3.0"`/`"3.1"`，新增每节可选 `word_count` 与每篇可选 `main_body_pages` / `total_word_count`），升级 `scripts/exemplar_scout.py` 自动计算每节正文词数与全文词数并在共识中取中位数。
@@ -14,7 +14,7 @@
 - **写作规范精细化与本机 `pdflatex` 渲染验收门控**：
   - 在 `references/section-playbooks/method-visual-math.md` 与 `references/anti-defensive-writing.md` 新增“工程瑕疵与边缘实现隔离原则”（代码小缺陷下沉至 Implementation Details / Appendix，保持 Method 主叙事聚焦范式与数学）；在 `experiments-viz-planner.md` 新增协议态“可证伪科学假设分组”指引。
   - 在 `SKILL.md` 与 `references/release-and-archive.md` 固化本机 `pdflatex` + `bibtex` 双遍编译与 PDF 逐页视觉核查门控。
-- **跨三方向全量回归验收**：纯标准库 `unittest` 扩展至 **62 项**全部通过；在 FlightGPT（9 页双栏 PDF，4,903 词，盲测综合 **89.5/100**）、INSID3 CVPR 2026 Oral（8 页双栏 PDF，4,899 词，盲测综合 **92/100**）与 DiffusionNFT Round 2 三套真实代码仓/初稿上完成端到端回归验证。
+- **跨三方向全量回归验收**：纯标准库 `unittest` 扩展至 **68 项**全部通过；在 FlightGPT（9 页双栏 PDF，4,903 词，盲测综合 **89.5/100**）、INSID3 CVPR 2026 Oral（8 页双栏 PDF，4,899 词，盲测综合 **92/100**）与 DiffusionNFT Round 2 三套真实代码仓/初稿上完成端到端回归验证。
 
 # v3.0 — 2026-12-28
 

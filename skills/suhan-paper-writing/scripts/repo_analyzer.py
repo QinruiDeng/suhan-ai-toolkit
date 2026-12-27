@@ -30,14 +30,19 @@ CONFIG = {".yaml", ".yml", ".toml", ".json", ".ini", ".cfg"}
 CONFIG_DIRS = {"config", "configs", "conf"}
 DATASET_DIRS = {"dataset", "datasets"}
 DATASET_HELPERS = set("__init__ base utils common transforms registry builder sampler collate dataset datasets "
-                      "misc helpers factory loader dataloader wrapper config constants types".split())
+                      "misc helpers factory loader dataloader wrapper config constants types "
+                      "episode episodes generate generator trajectory trajectories mturk_trajectory "
+                      "preprocess prepare download split splits parser reader writer io schema record records "
+                      "annotation annotations benchmark eval evaluate metrics metric vis visualize visualization".split())
 NON_RESULTS = DATASET_DIRS | {"data", "test_cases", "tests", "assets", "examples", "data_examples", "data_jsonl"}
 NON_RESULT_NAMES = {"mapping.json", "example.json", "sample.json", "demo.json", "schema.json",
                     "package.json", "tsconfig.json"}
-VENDOR_PREFIXES = ("third_party", "thirdparty", "vendor", "external", "extern", "submodules", "deps",
-                   "llama-factory", "llamafactory", "open-r1", "open_r1", "transformers", "diffusers",
-                   "mmcv", "mmdetection", "mmsegmentation", "verl", "megatron", "deepspeed", "detectron2",
-                   "accelerate", "peft", "trl", "vllm", "sglang", "ultralytics")
+VENDOR_CONTAINERS = {"third_party", "thirdparty", "vendor", "external", "extern", "submodules", "deps"}
+VENDOR_FRAMEWORKS = ("llama-factory", "llamafactory", "open-r1", "open_r1", "transformers", "diffusers",
+                     "mmcv", "mmdetection", "mmsegmentation", "verl", "megatron", "deepspeed", "detectron2",
+                     "accelerate", "peft", "trl", "vllm", "sglang", "ultralytics")
+VENDOR_PATCH_SUFFIXES = ("_patch", "-patch", "_wrapper", "-wrapper", "_adapter", "-adapter",
+                         "_utils", "-utils", "_plugin", "-plugin")
 RESULT = {".csv", ".json", ".jsonl", ".log"}
 SKIP = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist", ".tox", ".cache",
         "tmp", ".ask-sol"}
@@ -66,6 +71,15 @@ VIZ = {
 }
 
 
+def _matches_vendor_name(name):
+    lower = name.lower()
+    if any(lower == c or lower.startswith((c + "-", c + "_")) for c in VENDOR_CONTAINERS):
+        return True
+    if lower.endswith(VENDOR_PATCH_SUFFIXES):
+        return False
+    return any(lower == fw or lower.startswith((fw + "-", fw + "_")) for fw in VENDOR_FRAMEWORKS)
+
+
 def detect_vendored_dirs(root):
     root = Path(root)
     found = []
@@ -75,7 +89,7 @@ def detect_vendored_dirs(root):
         if relative.parts:
             markers = {"setup.py", "setup.cfg", "pyproject.toml", ".git"}
             package = bool(markers.intersection(names) or ".git" in dirs)
-            if path.name.lower().startswith(VENDOR_PREFIXES) or (
+            if _matches_vendor_name(path.name) or (
                     package and any(n.upper().startswith("LICENSE") and (path / n).is_file() for n in names)):
                 found.append(relative.as_posix())
         dirs[:] = [d for d in dirs if d not in SKIP and not d.startswith(".")] if len(relative.parts) < 2 else []
@@ -85,7 +99,7 @@ def detect_vendored_dirs(root):
 def _is_vendored(file, vendored):
     parts = Path(file).parts[:-1]
     if vendored is None:
-        return any(part.lower().startswith(VENDOR_PREFIXES) for part in parts[:2])
+        return any(_matches_vendor_name(part) for part in parts[:2])
     return any("/".join(parts[:i]) in vendored for i in range(1, min(2, len(parts)) + 1))
 
 
@@ -309,6 +323,27 @@ def inspect_python(source, file):
     return models, candidates, stages, " ".join(symbols)
 
 
+def _is_dataset_python_module(source):
+    """Return True if a datasets/*.py file defines or registers a dataset (or is an empty stub)."""
+    if not source.strip():
+        return True
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            bases = [expression(b).lower() for b in node.bases]
+            methods = {m.name for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            if (any("dataset" in b for b in bases) or "dataset" in node.name.lower()
+                    or ("__getitem__" in methods and "__len__" in methods) or "sample_episode" in methods):
+                return True
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if re.search(r"(?:load|build|get|make)_.*dataset|sample_episode", node.name, re.I):
+                return True
+    return False
+
+
 def analyze(root, max_files=400, output=None):
     root = Path(root).resolve()
     models, math, stages = [], [], []
@@ -323,8 +358,6 @@ def analyze(root, max_files=400, output=None):
         file, suffix = path.relative_to(root).as_posix(), path.suffix.lower()
         vendor = _is_vendored(file, vendor_set)
         folders = set(Path(file.lower()).parts[:-1])
-        if not vendor and suffix == ".py" and folders & DATASET_DIRS and path.stem.lower() not in DATASET_HELPERS:
-            datasets.add(path.stem.lower())
         config_path = bool(folders & CONFIG_DIRS) or "config" in path.stem.lower()
         python_config = suffix == ".py" and config_path
         readme = path.name.lower().startswith("readme")
@@ -343,6 +376,9 @@ def analyze(root, max_files=400, output=None):
                     content = stream.read(65536).decode("utf-8", "replace")
         except (OSError, ValueError, SyntaxError, RecursionError, LookupError):
             continue
+        if (not vendor and suffix == ".py" and folders & DATASET_DIRS
+                and path.stem.lower() not in DATASET_HELPERS and _is_dataset_python_module(content)):
+            datasets.add(path.stem.lower())
         if suffix in {".py", ".sh", ".bash"}:
             for key, pattern in (("train_scripts", r"train(?:er|ing)?|pretrain|finetune|fine_tune|fit"),
                                  ("eval_scripts", r"eval(?:uate|uation)?|test|benchmark|infer(?:ence)?|predict")):
@@ -362,8 +398,8 @@ def analyze(root, max_files=400, output=None):
                 line.strip()[:300] for line in content.splitlines()
                 if line.count("|") >= 2 or METRIC.search(line))
         sample = file + "\n" + content[:65536]
-        metrics.update(m.group().lower() for m in METRIC.finditer(sample.replace("_", " ")))
         if not vendor:
+            metrics.update(m.group().lower() for m in METRIC.finditer(sample.replace("_", " ")))
             datasets.update(m.group() for m in DATASET.finditer(sample.replace("_", " ")))
             if suffix in CONFIG and not result:
                 names = re.findall(r"""(?im)\b(?:dataset|dataset_name|data_set)["']?\s*[:=]\s*["']?([^\s'",}\]]+)""", content)
@@ -373,7 +409,7 @@ def analyze(root, max_files=400, output=None):
         # Preserve mixed-case acronyms such as NeRF alongside split CamelCase names.
         expanded = re.sub(r"(?<=[a-z])(?=[A-Z][a-z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", evidence)
         normalized = " " + re.sub(r"[\W_]+", " ", (evidence + " " + expanded).lower()) + " "
-        if not readme and not folders & NON_RESULTS:
+        if not vendor and not readme and not folders & NON_RESULTS:
             for category, (pattern, _) in VIZ.items():
                 if category not in viz_sources and re.search(r"\b(?:" + pattern + r")\b", normalized):
                     viz_sources[category] = file

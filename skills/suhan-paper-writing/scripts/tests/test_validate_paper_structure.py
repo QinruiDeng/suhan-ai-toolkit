@@ -26,6 +26,7 @@ REPORT = """# E1 E2 E3
 | --- | ---: | ---: |
 | [E2] | 5000 | 未载 |
 ## Originality review
+All six sections were independently authored from repository code and verified citations.
 """
 
 
@@ -295,12 +296,50 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
                     tab = r"\begin{tabularx}data\end{tabularx}"
                     caption = r"\caption[short]{Title}"
                     row = {"above": caption + tab, "below": tab + caption, "missing": tab}[position]
-                    comment = r"\begin{comment}\caption{hidden}\end{comment}" + "% \\caption{comment}\n"
+                    comment = (r"\begin{comment}\caption{hidden}\end{comment}"
+                               r"\begin{verbatim}\begin{table}\caption{ex}\begin{tabular}a\end{tabular}\end{table}\end{verbatim}"
+                               "% \\caption{comment}\n")
                     text = rf"\begin{{{env}}}" + comment + row + rf"\end{{{env}}}"
                     errors, warnings = self.check(text, scope="section", venue=venue)
                     self.assertFalse(errors)
                     self.assertEqual(any("below the table" in w for w in warnings),
                                      position == "above" and venue in ("acl", "emnlp"))
+        tblr = r"\begin{table}\caption{Top}\begin{tblr}{cc}a&b\end{tblr}\end{table}"
+        self.assertTrue(any("below the table" in w for w in self.check(tblr, scope="section", venue="acl")[1]))
+        verb_only = r"\begin{verbatim}\begin{table}\caption{Top}\begin{tabular}{c}a\end{tabular}\end{table}\end{verbatim}"
+        self.assertFalse(any("below the table" in w for w in self.check(verb_only, scope="section", venue="acl")[1]))
+
+    def test_prose_word_count_excludes_extra_math_refs_and_keeps_md_percent(self):
+        tex = (r"\begin{document}\begin{abstract}Alpha.\end{abstract}\section{Introduction}Beta."
+               r"\begin{flalign}a &= b\end{flalign}\begin{IEEEeqnarray}{rCl}c &=& d\end{IEEEeqnarray}"
+               r"\section*{References}Smith et al. Reference entry words.\end{document}")
+        self.assertEqual(validator.count_prose_words(tex, tex=True), 2)
+        md = "# Abstract\nAccuracy reaches 95% on CityNav.\n# References\nRef words."
+        self.assertEqual(validator.count_prose_words(md, tex=False), 4)
+
+    def test_section_word_counts_no_nested_double_count_and_counts_siblings(self):
+        nested = paper().replace(
+            r"\section{Evaluation}Results.",
+            r"\section{Experiments}One two.\subsection{Experimental Setup}Three four five.",
+        )
+        _, _, stats = validator._validate(self.put("nested.tex", nested), "paper", None, "cvpr", None, None)
+        self.assertEqual(stats["section_word_counts"]["experiments"], 5)
+        sibling = paper().replace(
+            r"\section{Evaluation}Results.",
+            r"\section{Experiments}One two.\section{Evaluation}Three four five.",
+        )
+        _, _, stats_sib = validator._validate(self.put("sib.tex", sibling), "paper", None, "cvpr", None, None)
+        self.assertEqual(stats_sib["section_word_counts"]["experiments"], 5)
+
+    def test_imitation_rejects_unfilled_template_and_empty_originality(self):
+        tpl = (SCRIPTS.parent / "templates" / "exemplar-imitation-report-template.md").read_text(encoding="utf-8")
+        bypass = self.put("tpl_bypass.md", tpl.replace("P_〈填〉", "P01", 1))
+        errors, _ = self.check(paper(), imitation_report=bypass)
+        self.assertTrue(any("placeholder" in e.lower() for e in errors))
+        empty_orig = self.put("empty_orig.md", REPORT.replace(
+            "All six sections were independently authored from repository code and verified citations.", ""))
+        errors_orig, _ = self.check(paper(), imitation_report=empty_orig)
+        self.assertTrue(any("originality" in e.lower() for e in errors_orig))
 
     def test_imitation_required_elements(self):
         missing = self.root / "missing.md"
@@ -334,7 +373,8 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
 |对象|正文英文词|
 |---|---|
 |[E1]|未提供|
-## 六节四项独立性复核"""
+## 六节四项独立性复核
+六节四项均已完成独立源码与引文核对。"""
         for value in ("未提供", "未载"):
             report = self.put("report.md", chinese.replace("未提供", value))
             errors, warnings = self.check(paper(), imitation_report=report)

@@ -17,8 +17,9 @@ from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, brace_group, clean_heading,
-                                      count_prose_words, prose, sections, strip_comments)
+from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, _section_spans, brace_group,
+                                      clean_heading, count_prose_words, matched_section_bodies, prose,
+                                      strip_comments)
 
 
 API = {
@@ -316,7 +317,7 @@ def _strip_non_prose(body):
     return cleaned
 
 
-def density(body):
+def density(body, tex=True):
     clean_body = _strip_non_prose(body)
     paragraphs = sum(bool(re.search(r'\w', prose(p))) for p in re.split(r'\n\s*\n|\\par\b', clean_body))
     sentences = count_sentences(clean_body)
@@ -327,7 +328,7 @@ def density(body):
     fig_tab_refs = len(FIG_TAB_REF.findall(clean_body))
     scale = (10.0 / sentences) if sentences else 0.0
     return {
-        "word_count": count_prose_words(body),
+        "word_count": count_prose_words(body, tex=tex),
         "paragraph_count": paragraphs,
         "density_metrics": {
             "sentences_per_paragraph": round(sentences / paragraphs, 2) if paragraphs else 0.0,
@@ -338,8 +339,8 @@ def density(body):
     }
 
 
-def section_dna(text=None):
-    blocks = []
+def section_dna(text=None, tex=True):
+    spans = []
     if text is not None:
         # Plain text and pdftotext commonly use a bare, numbered section title.
         lines = []
@@ -349,14 +350,14 @@ def section_dna(text=None):
                     any(re.fullmatch(pattern, title) for pattern in SECTIONS.values())):
                 line = "# " + line
             lines.append(line)
-        blocks = list(sections("\n".join(lines)))
+        spans = list(_section_spans("\n".join(lines)))
     dna = {}
     for name, pattern in SECTIONS.items():
         key = SECTION_NAMES.get(name, name)
-        body = next((b for title, b in blocks if re.fullmatch(pattern, title)), None)
+        bodies = matched_section_bodies(spans, pattern)
         entry = empty_section()
-        if body is not None:
-            entry.update(density(body))
+        if bodies:
+            entry.update(density("\n\n".join(bodies), tex=tex))
         dna[key] = entry
     return dna
 
@@ -463,7 +464,7 @@ def user_exemplar(value, exclusions=None):
             if first and not any(re.fullmatch(p, clean_heading(first)) for p in SECTIONS.values()):
                 title = first[:300]
     row = dict(title=title, filename=path.stem, source="user", path=str(path),
-               section_dna=section_dna(text))
+               section_dna=section_dna(text, tex=(suffix == ".tex")))
     if text:
         # Only read declared identifiers from the header, never the bibliography.
         header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^#{1,6}\s+(?:abstract|references)\b',
@@ -610,7 +611,15 @@ def to_schema_exemplar(row, index):
         print(f"warning: exemplar {ex_id} is missing year or url. Manual or retrieval completion is required.",
               file=sys.stderr)
     dna = validate_section_dna(row["section_dna"]) if row.get("section_dna") else section_dna()
-    return {
+    section_total = sum(section["word_count"] for section in dna.values())
+    raw_total = row.get("total_word_count")
+    if raw_total is not None:
+        if type(raw_total) is not int or raw_total < 0:
+            raise ValueError(f"exemplar {ex_id} total_word_count must be a non-negative integer")
+        total_words = section_total if section_total > 0 else raw_total
+    else:
+        total_words = section_total
+    out = {
         "id": ex_id,
         "title": str(row.get("title") or f"Exemplar {index + 1}").strip(),
         "venue": str(row.get("venue") or "Unknown").strip(),
@@ -619,8 +628,14 @@ def to_schema_exemplar(row, index):
         "source_type": source_type,
         "why_direction_matched": str(row.get("why_direction_matched") or "Pending full-text direction verification by agent.").strip(),
         "section_dna": dna,
-        "total_word_count": sum(section["word_count"] for section in dna.values()),
+        "total_word_count": total_words,
     }
+    if "main_body_pages" in row and row["main_body_pages"] is not None:
+        pages = row["main_body_pages"]
+        if isinstance(pages, bool) or not isinstance(pages, (int, float)) or pages < 0:
+            raise ValueError(f"exemplar {ex_id} main_body_pages must be a non-negative number")
+        out["main_body_pages"] = pages
+    return out
 
 
 def synthesize_contract(exemplars):

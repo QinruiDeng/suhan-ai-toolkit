@@ -329,6 +329,21 @@ def unrelated():
         self.assertFalse(data["existing_experiments"]["configs"])
         self.assertEqual(subprocess.run(cmd + ["--max-files", "0"], capture_output=True).returncode, 2)
 
+    def test_patch_dir_not_vendored_and_vendor_metrics_isolated(self):
+        self.put("flow_grpo/diffusers_patch/sd3_pipeline.py", "class PatchedPipe:\n    pass\n")
+        self.put("datasets/isaid.py", "class DatasetISAID(Dataset):\n    def __getitem__(self, i): return i\n    def __len__(self): return 1\n")
+        self.put("dataset/episode.py", "class Episode:\n    x: int = 1\n")
+        self.put("dataset/generate.py", "def build_trajectories():\n    return []\n")
+        self.put("LLaMA-Factory/src/eval_bleu.py", "def compute_bleu_rouge_perplexity():\n    return 'training curves'\n")
+        self.put("train.py", "def train():\n    miou = 0.5\n    return miou\n")
+        sheet = analyzer.analyze(self.root)
+        self.assertEqual(sheet["vendored_dirs_detected"], ["LLaMA-Factory"])
+        self.assertEqual(analyzer.path_weight("flow_grpo/diffusers_patch/sd3_pipeline.py", set(sheet["vendored_dirs_detected"])), 1)
+        self.assertEqual(sheet["existing_experiments"]["datasets_detected"], ["isaid"])
+        self.assertEqual(sheet["existing_experiments"]["metrics_detected"], ["miou"])
+        scaling = next(g for g in sheet["viz_gap_signals"] if g["category"] == "scaling_or_convergence")
+        self.assertEqual(scaling["status"], "missing_recommended")
+
 
 if __name__ == "__main__":
     unittest.main()

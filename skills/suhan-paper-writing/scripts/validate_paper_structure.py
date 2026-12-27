@@ -94,7 +94,7 @@ HEADING = re.compile(
 BACK_MATTER = re.compile(
     r'\\(?:appendix\b|bibliographystyle\b|bibliography\b|printbibliography\b|'
     r'begin\s*\{(?:thebibliography|appendices|acknowledgments?)\}|end\s*\{document\})'
-    r'|\\(?:paragraph|chapter)\*?\s*\{(?:acknowledg[e]?ments?|references|appendix)\}', re.I)
+    r'|\\(?:(?:sub)*section|paragraph|chapter)\*?\s*\{(?:acknowledg[e]?ments?|references|bibliography|appendix|参考文献|致谢|附录)\}', re.I)
 DISPLAY = re.compile(r'\\begin\s*\{(?:equation|align(?:at)?|gather|multline|displaymath|eqnarray|IEEEeqnarray|flalign)\*?\}|\\\[|\$\$')
 CITATION = r'\\(?:[cC]ite[a-zA-Z]*|parencite|textcite|autocite|nocite)\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]+)\}'
 REFERENCE = r'\\(?:ref|eqref|autoref|pageref|[cC]ref|[vV]ref)\*?\s*\{([^}]+)\}'
@@ -117,8 +117,8 @@ def clean_heading(title):
     return ' '.join(title.split()).strip(' .:').lower()
 
 
-def sections(text):
-    """Return titles and bodies, keeping lower-level headings inside their parent."""
+def _section_spans(text):
+    """Yield (heading_start, stop, depth, title, body), keeping subsections inside parents."""
     starts = []
     for m in HEADING.finditer(text):
         if m[1]:
@@ -132,13 +132,31 @@ def sections(text):
         else:
             title, depth, end = 'abstract', 1, m.end()
         starts.append((m.start(), end, depth, clean_heading(title)))
-    for i, (_, start, depth, title) in enumerate(starts):
+    for i, (heading_start, start, depth, title) in enumerate(starts):
         stop = next((p for p, _, d, t in starts[i+1:] if d <= depth or
-                     re.fullmatch(r'references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢', t)), len(text))
+                     re.fullmatch(r'references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢|附录', t)), len(text))
         body = BACK_MATTER.split(text[start:stop], maxsplit=1)[0]
         if title == 'abstract':
             body = body.split(r'\end{abstract}', 1)[0]
+        yield heading_start, stop, depth, title, body
+
+
+def sections(text):
+    """Return titles and bodies, keeping lower-level headings inside their parent."""
+    for _, _, _, title, body in _section_spans(text):
         yield title, body
+
+
+def matched_section_bodies(spans, title_pattern):
+    """Return matching section bodies without double-counting subsections inside a matched parent."""
+    kept = []
+    for start, stop, _, title, body in spans:
+        if not re.fullmatch(title_pattern, title, re.I):
+            continue
+        if any(a_start <= start and stop <= a_stop for a_start, a_stop, _ in kept):
+            continue
+        kept.append((start, stop, body))
+    return [body for _, _, body in kept]
 
 
 def headings(text):
@@ -166,7 +184,10 @@ def remove_arguments(text, commands):
 
 
 def remove_blocks(text):
-    text = re.sub(r'\\begin\{(figure\*?|table\*?|equation\*?|align\*?|gather\*?|comment)\}.*?\\end\{\1\}', ' ', text, flags=re.S)
+    text = re.sub(
+        r'\\begin\s*\{((?:figure|table|equation|align(?:ed|at)?|flalign|gather|multline|eqnarray|'
+        r'IEEEeqnarray|displaymath|comment|verbatim|lstlisting|minted)\*?)\}.*?\\end\s*\{\1\}',
+        ' ', text, flags=re.S)
     return re.sub(r'\\\[.*?\\\]|\$\$.*?\$\$|<!--.*?-->', ' ', text, flags=re.S)
 
 
@@ -181,17 +202,19 @@ def prose(text):
 
 PROSE_WORD = re.compile(r"\b[A-Za-z]+(?:[-'][A-Za-z]+)*\b|[\u3400-\u4dbf\u4e00-\u9fff]")
 NON_PROSE_ENV = re.compile(
-    r'\\begin\s*\{((?:figure|table|tabularx?|equation|align(?:ed|at)?|gather|multline|eqnarray|'
-    r'displaymath|math|algorithm(?:ic)?|comment)\*?)\}.*?\\end\s*\{\1\}', re.S)
+    r'\\begin\s*\{((?:figure|table|tabularx?|longtable|tblr|equation|align(?:ed|at)?|flalign|'
+    r'gather|multline|eqnarray|IEEEeqnarray|displaymath|math|algorithm(?:ic)?|comment|'
+    r'verbatim|lstlisting|minted)\*?)\}.*?\\end\s*\{\1\}', re.S)
 
 
-def count_prose_words(text):
+def count_prose_words(text, tex=True):
     """Count visible prose, keeping the text inside inline formatting commands."""
-    text = strip_comments(text)
+    if tex:
+        text = strip_comments(text)
     text = re.split(r'\\begin\s*\{document\}', text, maxsplit=1)[-1]
     text = NON_PROSE_ENV.sub(' ', text)
     text = BACK_MATTER.split(text, maxsplit=1)[0]
-    text = re.split(r'^#{1,6}\s+(?:references|bibliography|appendix|参考文献|附录)\s*$',
+    text = re.split(r'^#{1,6}\s+(?:references|bibliography|appendix|acknowledg[e]?ments?|参考文献|致谢|附录)\s*$',
                     text, maxsplit=1, flags=re.I | re.M)[0]
     text = re.sub(r'^[ \t]*(?:#{1,6}[ \t]+.*|\|.*\|[ \t]*)$', ' ', text, flags=re.M)
     text = re.sub(r'\\\$|\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$|\$[^$]*\$', ' ', text, flags=re.S)
@@ -385,6 +408,9 @@ def markdown_rows(text):
         previous = cells
 
 
+REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]*填[^〉\n]*〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b')
+
+
 def audit_imitation_report(path, errors, warnings):
     try:
         report = Path(path).read_text(encoding='utf-8-sig').strip()
@@ -394,22 +420,32 @@ def audit_imitation_report(path, errors, warnings):
     if not report:
         errors.append('Imitation report is empty')
         return
+    placeholder = REPORT_PLACEHOLDER.search(report)
+    if placeholder:
+        errors.append(f'Imitation report contains unfilled template placeholder: {placeholder.group()!r}')
     for tag in ('E1', 'E2', 'E3'):
         if not re.search(rf'(?<![a-z0-9]){tag}(?![a-z0-9])', report, re.I):
             errors.append(f'Imitation report missing exemplar {tag}')
-    titles = re.findall(r'^[ \t]*#{1,6}[ \t]+(.+)$', report, re.M)
+    headings_with_spans = list(re.finditer(r'^[ \t]*#{1,6}[ \t]+(.+)$', report, re.M))
+    titles = [m[1].strip() for m in headings_with_spans]
     labels = list(titles)
     mapping = missing_words = False
     for header, cells in markdown_rows(report):
         labels.append(cells[0])
+        has_pid = False
+        filled_other = 0
         for column, cell in zip(header, cells):
             if (re.search(r'(?<![a-z0-9])P[_ -]?\d+(?![a-z0-9])|第\s*\d+\s*段', cell, re.I)
                     or (re.search(r'段号|段落|paragraph', column, re.I) and cell.isdigit())):
-                mapping = True
+                has_pid = True
+            elif cell and not re.fullmatch(r'[-—–]+|n/?a', cell, re.I) and not REPORT_PLACEHOLDER.search(cell):
+                filled_other += 1
             if (re.search(r'词数|英文词|字数|words?\b|word_count', column, re.I)
                     and re.search(r'未提供|未载', cell)
                     and not re.search(r'初稿|本文|本稿|\bdraft\b', column + ' ' + cells[0], re.I)):
                 missing_words = True
+        if has_pid and filled_other >= 1:
+            mapping = True
     for name, pattern in SECTIONS.items():
         if name == 'abstract':
             pattern += '|题摘'
@@ -419,8 +455,16 @@ def audit_imitation_report(path, errors, warnings):
         errors.append('Imitation report missing Markdown paragraph mapping table with paragraph IDs')
     if not any(re.search(r'篇幅|体量|词数|密度|全篇对标|length|word count|density', t, re.I) for t in titles):
         errors.append('Imitation report missing length/density comparison section')
-    if not any(re.search(r'原创|零抄袭|独立性|originality|plagiarism', t, re.I) for t in titles):
+    orig_idx = next((i for i, t in enumerate(titles)
+                     if re.search(r'原创|零抄袭|独立性|originality|plagiarism', t, re.I)), None)
+    if orig_idx is None:
         errors.append('Imitation report missing originality/zero-plagiarism review section')
+    else:
+        orig_start = headings_with_spans[orig_idx].end()
+        orig_end = headings_with_spans[orig_idx + 1].start() if orig_idx + 1 < len(headings_with_spans) else len(report)
+        orig_body = report[orig_start:orig_end].strip()
+        if not re.search(r'[^\W_]', orig_body):
+            errors.append('Imitation report originality/zero-plagiarism review section has no substantive content')
     if missing_words:
         warnings.append('Imitation report: exemplar word counts unavailable (未提供/未载)')
 
@@ -440,19 +484,19 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
     if venue == 'auto' and re.search(r'\\documentclass(?:\[[^\]]*\])?\{IEEEtran\}', text, re.I):
         venue = 'ieee'
     budget = venue_word_budget(venue)
-    total = count_prose_words(text)
+    total = count_prose_words(text, tex=tex)
     counts = {}
     if imitation_report is not None:
         audit_imitation_report(imitation_report, errors, warnings)
     if scope == 'paper' and total < budget['min_warning']:
         warnings.append(f'{venue.upper()}: short paper ({total} words < {budget["min_warning"]}). '
                         f'Recommended full-length range: {budget["recommended_min"]}-{budget["recommended_max"]} words.')
-    blocks = list(sections(text))
+    spans = list(_section_spans(text))
     for name, pattern in SECTIONS.items():
-        bodies = [body for title, body in blocks if re.fullmatch(pattern, title, re.I)]
+        bodies = matched_section_bodies(spans, pattern)
         key = {'related work': 'related_work', 'methodology': 'method'}.get(name, name)
         if bodies or scope == 'paper':
-            counts[key] = sum(count_prose_words(body) for body in bodies)
+            counts[key] = sum(count_prose_words(body, tex=tex) for body in bodies)
         if scope == 'paper':
             if not bodies:
                 errors.append(f'missing required section: {name}')
@@ -464,9 +508,10 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
                 audit_experiments(bodies[0], warnings)
             elif name == 'conclusion' and not concrete_limitation(final_sentence(bodies[-1])):
                 errors.append(LIMIT_ERROR)
-    for title, body in blocks:
-        if title in ('limitations', '局限性'):
-            counts[title] = count_prose_words(body)
+    for lim_name in ('limitations', '局限性'):
+        lim_bodies = matched_section_bodies(spans, lim_name)
+        if lim_bodies:
+            counts[lim_name] = sum(count_prose_words(body, tex=tex) for body in lim_bodies)
     for m in PLACEHOLDER.finditer(text):
         errors.append(f'line {line_no(text, m.start())}: unfinished placeholder {m.group()!r}')
     audit_style(text, warnings)
@@ -504,11 +549,11 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
         for key in sorted(floats - refs):
             warnings.append(f'unreferenced figure/table label: {key}')
     if venue in ('acl', 'emnlp'):
-        visible = re.sub(r'\\begin\s*\{comment\}.*?\\end\s*\{comment\}',
-                         lambda m: ' ' * len(m[0]), text, flags=re.S)
+        visible = re.sub(r'\\begin\s*\{(comment|verbatim|lstlisting|minted)\}.*?\\end\s*\{\1\}',
+                         lambda m: re.sub(r'[^\n]', ' ', m[0]), text, flags=re.S)
         for table in re.finditer(r'\\begin\s*\{(table\*?)\}(.*?)\\end\s*\{\1\}', visible, re.S):
             caption = re.search(r'\\caption\b', table[2])
-            tabular = re.search(r'\\begin\s*\{tabular', table[2])
+            tabular = re.search(r'\\begin\s*\{(?:tabular(?:x|\*)?|tblr|longtable)\b', table[2])
             if caption and tabular and caption.start() < tabular.start():
                 warnings.append(f'ACL/EMNLP: table caption above tabular at line {line_no(text, table.start())}. '
                                 'Place the caption below the table.')

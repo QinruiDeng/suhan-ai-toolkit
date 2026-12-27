@@ -56,7 +56,7 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
 在动笔写正文前，将「[整体母模板](templates/master-macro-template.md) + `exemplar_dna.json` + `repo_fact_sheet.json` + `suhan-paper-research` 痛点/引文包 + [会刊校准表](references/venue-profiles.md)」合成为唯一写作蓝图 `writing_blueprint.json`：
 
 - 明确六大板块每段的 `rhetorical_plan`、`evidence_bindings`、`math_and_figure_slots`、`citation_keys`，以及 `conclusion.closing_limitation_spec`。
-- 按[会刊校准表](references/venue-profiles.md)锁定全长篇幅预算（单栏 ICLR/NeurIPS 8–9 页推荐 **4,800–6,800 词**、`<3,800` 词告警；双栏 CVPR/ICCV/ICML/ACL/EMNLP 8 页推荐 **4,500–6,200 词**、`<3,600` 词告警），禁止把单栏长文压缩成单薄提纲。
+- 按[会刊校准表](references/venue-profiles.md)锁定全长篇幅预算（单栏 ICLR/NeurIPS 8–9 页推荐 **4,800–6,800 词**、`<3,800` 词告警；双栏 CVPR/ICCV/ICML 8 页推荐 **4,500–6,200 词**、ACL/EMNLP 长文 8 页推荐 **4,500–6,000 词**、双栏均 `<3,600` 词告警），禁止把单栏长文压缩成单薄提纲。
 - 提前完成 Method 的**四元图文联动矩阵**与 Experiments 的**证据盘点表 + 可补充可视化图表清单**。
 
 ### Stage 4：关闭样文，逐板块高拟真仿写（按需加载专项手册）

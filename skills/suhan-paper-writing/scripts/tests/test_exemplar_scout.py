@@ -311,6 +311,27 @@ One sentence.
                 self.run_scout(*args)
             self.assertEqual(raised.exception.code, 2)
 
+    def test_sibling_and_nested_section_word_counts_match_validator(self):
+        tex = (r"\begin{abstract}Abs.\end{abstract}"
+               r"\section{Experiments}One two.\subsection{Experimental Setup}Three four five.")
+        self.assertEqual(scout.section_dna(tex, tex=True)["experiments"]["word_count"], 5)
+        sibling = (r"\begin{abstract}Abs.\end{abstract}"
+                   r"\section{Experiments}One two.\section{Evaluation}Three four five.")
+        self.assertEqual(scout.section_dna(sibling, tex=True)["experiments"]["word_count"], 5)
+        md = "# Abstract\nAccuracy reaches 95% on CityNav.\n"
+        self.assertEqual(scout.section_dna(md, tex=False)["abstract"]["word_count"], 4)
+
+    def test_offline_import_preserves_pages_and_total_word_count(self):
+        offline = self.put("offline.json", json.dumps([
+            {"id": f"e{i}", "title": f"Paper {i}", "venue": "CVPR", "year": 2025,
+             "url": f"https://example.org/p{i}", "source_type": "pdf",
+             "main_body_pages": 7.5 + i, "total_word_count": 4900 + i}
+            for i in range(3)
+        ]))
+        _, dna = self.run_scout("--offline-input", str(offline))
+        self.assertEqual([e["main_body_pages"] for e in dna["exemplars"]], [7.5, 8.5, 9.5])
+        self.assertEqual([e["total_word_count"] for e in dna["exemplars"]], [4900, 4901, 4902])
+
 
 if __name__ == "__main__":
     unittest.main()
