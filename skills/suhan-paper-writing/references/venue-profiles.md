@@ -1,0 +1,46 @@
+# 六大会刊体系的写作与版式校准 · v3.0
+
+**以当年官方 Author Kit 为准。** 下表按列明的主会研究论文或期刊常规稿校准。先核对 `target_venue` 的年份、赛道、稿型和提交阶段，再打开该行官方指南、模板样例与提交表。工作坊、短文、数据集专轨、综述及特刊不得直接沿用主会长文预算。若当届规则有变，更新本次写作计划，并记录所依据的官方条款位置。
+
+## 版式和计页
+
+表中“图下、表上”表示图注在图下方，表题在表上方。图表与图表题注均纳入正文预算。样式名用于识别模板，审稿与终稿选项、类文件、参考文献样式和字体均从该届示例继承。图表位置未被官方单独规定时，按表内写作惯例排版并与实际样例核对。
+
+| 体系与官方入口 | 初投页数及例外 | 终稿或其他阶段 | 栏数与 LaTeX 类 / 宏包 | 题注位置 |
+|---|---|---|---|---|
+| 1 · [CVPR 2026](https://cvpr.thecvf.com/Conferences/2026/AuthorGuidelines) | 正文最多 8 页，额外页仅放引用文献 | 按 8 页规划，终稿核对出版通知 | 双栏，`article` + `cvpr.sty` | 图下、表上 |
+| 1 · [ICCV 2025](https://iccv.thecvf.com/Conferences/2025/AuthorGuidelines) | 正文最多 8 页，额外页仅放引用文献 | 按 8 页规划，另查当届终稿通知 | 双栏，`article` + ICCV Author Kit 的 `iccv.sty` | 图下、表上 |
+| 1 · [ECCV 2026](https://eccv.ecva.net/Conferences/2026/SubmissionPolicies) | 正文最多 14 页，额外页仅放引用文献，初投主文件不含附录 | 按 14 页规划，终稿核对 Springer 要求 | 单栏，LNCS 的 `llncs.cls` + [`eccv.sty`](https://github.com/paolo-favaro/paper-template) | 图下、表上 |
+| 2 · [NeurIPS 2026 主赛道](https://neurips.cc/Conferences/2026/MainTrackHandbook) | 正文最多 9 页，参考文献、技术附录、强制清单另计 | 终稿正文最多 10 页 | 单栏，`article` + `neurips_2026.sty` | 图下、表上 |
+| 3 · [ICLR 2026](https://iclr.cc/Conferences/2026/AuthorGuide) | 正文最多 9 页，参考文献、文后附录及符合要求的可选声明另计 | 讨论修订及终稿正文最多 10 页 | 单栏，`article` + `iclr2026_conference.sty` | 图下、表上 |
+| 4 · [ICML 2026 主赛道](https://icml.cc/Conferences/2026/AuthorInstructions) | 正文最多 8 页，影响声明、参考文献及附录另计 | 终稿正文最多 9 页 | 正文双栏，`article` + `icml2026.sty` | 图下、表上 |
+| 5 · [ACL / EMNLP 经 ARR](https://aclrollingreview.org/cfp) | 长文最多 8 页，短文最多 4 页。合规的 Limitations、伦理讨论、参考文献及附录另计 | 常规终稿长文 9 页、短文 5 页，按目标会议确认 | 双栏，`article` + `acl.sty` | **图下、表下**，见 [ACLPUB](https://acl-org.github.io/ACLPUB/formatting.html) |
+| 6 · [IEEE TPAMI / Transactions](https://www.computer.org/publications/author-resources/calls-for-papers) | 常规稿先按 12 个双栏页做内部预算，预留参考文献与作者简介。初投硬上限须查具体刊名及稿型 | 单独核对最终排版页数及超页计费线，不能从预算推断初投上限 | 常见双栏，`IEEEtran.cls` 期刊模式，按 [IEEE Template Selector](https://template-selector.ieee.org/) 选择具体刊物 | 图下、表上 |
+
+**期刊检查**　在上表 IEEE Computer Society 征稿入口查找 TPAMI，进入该刊 Information and Submission Guidelines，核对页面刊名和实际稿型。分别确认初投上限、返修上限、参考文献及简介是否计页和最终排版计费线。未核实初投上限时不宣告页数合规。其他 Transactions 逐刊查证。
+
+## Checklist、Limitation 与 Reproducibility
+
+“必需”对应所列版本的官方要求。“建议”用于指导写作。未列作必需的栏目还要核对投稿系统与当届补充通知。**所有目标均执行母模板的结论末句限制要求**，另有独立声明时在正文之外按官方位置展开，沿用蓝图六节结构。
+
+| 体系 | Checklist 与提交动作 | Limitation 与其他声明 | Reproducibility 与材料安排 |
+|---|---|---|---|
+| CVPR / ICCV / ECCV | CVPR 2026 补充材料阶段必交 [Compute Reporting Form](https://cvpr.thecvf.com/Conferences/2026/ComputeReportingClarification)，第 1、5 节必填，第 2 至 4 节可选。ICCV 2025 逐项核对 [Submission Checklist](https://iccv.thecvf.com/Conferences/2025/SubmissionCheckList)。ECCV 2026 另选主要贡献类型 | 建议在实验或讨论中展示具体失败情形，结论限定场景、传感条件或数据覆盖 | 正文给关键实现与评估设置，匿名补充材料可放详细配置、视频和更多样本。ECCV 2026 的补充材料与初投主文分开 |
+| NeurIPS | **必交 Paper Checklist**，按模板逐题作答并指明依据，随正文、参考文献和附录置于同一 PDF，建议置末 | 对照清单讨论假设、限制和潜在影响，可设独立限制章节。不得把实质讨论仅放在清单答案中 | 让回答能定位到实验设置、误差、算力和数据条件。匿名代码、数据另作补充，无法提供时说明原因 |
+| ICLR | 投稿时须确认伦理规范。按指南核查影响研究构思或写作的重大 LLM 使用及单独披露要求 | 建议在讨论段明确外推范围。可选 Ethics Statement 放在参考文献前，最多 1 页且另计 | 强烈推荐参考文献前设一段 Reproducibility Statement，不计正文页数，指向正文、附录、证明或匿名代码的具体位置 |
+| ICML | 主赛道须提交 Impact Statement，放在正文之后、参考文献之前。2026 终稿如有应披露的财务利益冲突，须在引言末段单独披露 | 社会影响与方法局限分别处理。正文说明假设失效条件，影响声明说明可能后果 | 正文保留判断贡献所必需的证据。参考文献与附录同一 PDF，初投建议另附匿名代码、环境说明和运行步骤，终稿改用存档链接 |
+| ACL / EMNLP | ARR 投稿表必填 Responsible NLP Research Checklist，按题核对伦理、数据来源与写作辅助披露 | 长短文均须独立 **Limitations**，在结论后、参考文献前，不另起页，不加新方法、图表、实验或分析。可另列伦理讨论 | 写明数据授权、语言与群体覆盖、划分、模型版本、提示、采样与人工标注协议，匿名软件和数据按 ARR 要求分开提供 |
+| IEEE TPAMI / Transactions | 按刊物核对投稿表、出版伦理、利益冲突和扩展稿声明。逐刊确认是否有专门清单 | 建议在 Discussion 展开局限、适用域和失败模式，结论收束。会议扩展稿应明确前作与新增证据 | 给出完整算法、运行环境、数据与代码可用性、版本及访问限制，按该刊要求安排独立补充材料 |
+
+## 将版式落到六节计划
+
+| 体系 | 篇幅紧张时优先保留的论证 | 可移至允许的补充材料 |
+|---|---|---|
+| CVPR / ICCV / ECCV | 总览图、可比主表、关键消融与失败样本，切换单栏时重排子图和公式 | 更多视角、案例与实现细节 |
+| NeurIPS | 贡献类型对应的假设、对照、统计可信度及清单所指证据 | 长证明、超参数搜索细节、扩展分组 |
+| ICLR | 可检验的机制假设、关键推导、证伪实验与复现路径 | 完整证明、补充诊断和运行说明 |
+| ICML | 明确定义、主命题与条件、关键算法和验证，双栏下拆分长式 | 非核心引理、更多数据划分与重复试验 |
+| ACL / EMNLP | 任务设定、相关工作、语言覆盖与评价有效性，保留独立限制章节 | 完整提示、标注手册、逐类别错误分析 |
+| TPAMI / Transactions | 相对前作的实质增量、完整技术链、系统验证及部署边界 | 扩展表格、视频和不影响主结论的推导 |
+
+**提交前检查**　以目标模板渲染的 PDF 逐页核对正文截止处、题注、匿名信息、补充材料归属和声明位置。检查清单中的每项回答均须能回指正文或可用材料。超页优先删重复叙述，禁止压缩页边距、字号或行距，禁止把判断贡献所需的证据藏入附录。
