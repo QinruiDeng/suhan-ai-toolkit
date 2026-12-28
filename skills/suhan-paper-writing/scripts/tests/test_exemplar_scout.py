@@ -35,7 +35,7 @@ class ScoutTests(unittest.TestCase):
             data = json.loads((self.root / name).read_text())
             self.assertEqual(set(data), {"schema_version", "selection_mode", "excluded_blind_targets",
                                          "target_venue", "exemplars", "synthesized_style_contract"})
-            self.assertEqual(data["schema_version"], "3.1")
+            self.assertEqual(data["schema_version"], "3.2")
             reports.append(data)
         return reports
 
@@ -55,6 +55,90 @@ class ScoutTests(unittest.TestCase):
         for report in reports:
             self.assertEqual(report["excluded_blind_targets"], exclusions)
             self.assertEqual({r["title"] for r in report["exemplars"]}, {"Keep", "Keep too"})
+
+    def test_sections_report_keeps_legacy_fields_and_selected_ids(self):
+        tex = self.put('paper.tex', r"""\title{Sample}
+\begin{abstract}First \emph{abstract} sentence.\end{abstract}
+\section{Introduction}Intro text. % hidden
+\section{Related Work}Related \cite{paper} work.
+\section{Approach}A first
+paragraph.\par A second paragraph.\footnote{hidden}
+\begin{figure}\caption{hidden}\end{figure}
+\section{Experiments}We measure the result.
+\section{Conclusion}总结正文。
+\bibliography{refs}hidden""")
+        _, dna = self.run_scout('--user-exemplars', tex, '--exclude', 'blind title')
+        report = json.loads((self.root / 'exemplar_sections.json').read_text())
+        self.assertEqual(set(report), {'schema_version', 'selection_mode', 'excluded_blind_targets', 'exemplars'})
+        for field in ('schema_version', 'selection_mode', 'excluded_blind_targets'):
+            self.assertEqual(report[field], dna[field])
+        row, = report['exemplars']
+        for field in ('id', 'title', 'venue', 'year', 'url', 'source_type'):
+            self.assertEqual(row[field], dna['exemplars'][0][field])
+        self.assertEqual(set(row['sections']), set(scout.SCHEMA_SECTIONS))
+        self.assertTrue(all(row['sections'].values()))
+        self.assertNotIn('hidden', str(row['sections']))
+        self.assertEqual(row['sections']['method'], ['A first paragraph.', 'A second paragraph.'])
+        self.assertEqual(row['section_word_counts']['method'], 6)
+        self.assertEqual(row['sections']['conclusion'], ['总结正文。'])
+
+    def test_pdf_sections_reflow_page_breaks_and_small_caps(self):
+        text = ('Running Title\nA BSTRACT\nA hyphen-\nated sentence.\n\nNext paragraph.\n'
+                '1\nI NTRODUCTION\nThis crosses\n1\fRunning Title\npages.\n\n'
+                'R ELATED W ORK\nOther\x01\x10\x11 authors.\nMethod\n我们使用\n中文正文。\n\n'
+                'Experiments\nTests.\nC ONCLUSION\nWe conclude.\nR EFERENCES\nIgnored.\n2\f')
+        sections = scout.extract_sections_text(text, tex=False)
+        self.assertEqual(sections['abstract'], ['A hyphenated sentence.', 'Next paragraph.'])
+        self.assertEqual(sections['introduction'], ['This crosses pages.'])
+        self.assertEqual(sections['related_work'], ['Other authors.'])
+        self.assertEqual(sections['method'], ['我们使用中文正文。'])
+        self.assertEqual(sections['conclusion'], ['We conclude.'])
+        self.assertTrue(all(sections.values()))
+
+    def test_blind_alias_rank_before_body_read_and_extraction(self):
+        path = self.put('opaque.md', '# Neutral title\n## Method\nConfidential material')
+        data = self.put('aliases.json', json.dumps([
+            {'title': 'Neutral title', 'doi': '10.1234/blind'},
+            {'title': 'Blind target', 'doi': '10.1234/blind'},
+        ]))
+        with patch.object(scout, '_read_local', side_effect=AssertionError('body read')), \
+                patch.object(scout, 'extract_sections_text', side_effect=AssertionError('extracted')):
+            self.run_scout('--offline-input', data, '--user-exemplars', path, '--exclude', 'blind target')
+        report = json.loads((self.root / 'exemplar_sections.json').read_text())
+        self.assertEqual(report['exemplars'], [])
+
+    def test_blind_pdf_header_and_selected_pdf_once(self):
+        blind = self.put('opaque.pdf', '%PDF')
+        keep = self.put('other.pdf', '%PDF')
+        with patch.object(scout, 'pdf_header_text', side_effect=['Blind name', 'Other paper']), \
+                patch.object(scout, 'pdf_text', return_value='Abstract\nClean text.') as full_text, \
+                patch.object(scout, 'extract_sections_text', wraps=scout.extract_sections_text) as extract:
+            self.run_scout('--user-exemplars', blind, '--user-exemplars', keep, '--exclude', 'blind name')
+        full_text.assert_called_once_with(Path(keep))
+        extract.assert_called_once_with('Abstract\nClean text.', tex=False)
+        report = json.loads((self.root / 'exemplar_sections.json').read_text())
+        row, = report['exemplars']
+        self.assertEqual(row['sections']['abstract'], ['Clean text.'])
+
+    def test_metadata_only_exports_six_empty_lists(self):
+        self.run_scout('--user-exemplars', '2401.11111')
+        report = json.loads((self.root / 'exemplar_sections.json').read_text())
+        row, = report['exemplars']
+        self.assertEqual(row['sections'], dict.fromkeys(scout.SCHEMA_SECTIONS, []))
+        self.assertEqual(row['section_word_counts'], dict.fromkeys(scout.SCHEMA_SECTIONS, 0))
+
+    def test_blind_long_preamble_and_pdf_margin_id(self):
+        tex = self.put('neutral.tex', r'\documentclass{article}' + '\n% padding\n' * 300 +
+                       r'\title{Hidden target}\begin{document}Private text.')
+        pdf = self.put('neutral.pdf', '%PDF')
+        with patch.object(scout, '_read_local', side_effect=AssertionError('body read')), \
+                patch('shutil.which', side_effect=lambda name: name if name == 'pdftotext' else None), \
+                patch('subprocess.run') as run:
+            run.side_effect = [subprocess.CompletedProcess([], 0, b'Neutral paper'),
+                               subprocess.CompletedProcess([], 0, b'arXiv:2401.12345v2')]
+            self.run_scout('--user-exemplars', tex, '--user-exemplars', pdf,
+                           '--exclude', 'hidden target', '--exclude', '2401.12345')
+        self.assertEqual(json.loads((self.root / 'exemplar_sections.json').read_text())['exemplars'], [])
 
     def test_venue_ranking_count_and_duplicate(self):
         rows = [{"title": "Preprint", "venue": "arXiv", "year": 2026},
