@@ -1,6 +1,6 @@
-# suhan-cvpr-fig
+# suhan-cvpr-fig（`v1.1`）
 
-**Suhan AI Team** 驱动的 CVPR / ICLR / NeurIPS / ICCV / ECCV 顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制与原生可编辑 PPTX 导出 Skill。
+**Suhan AI Team** 驱动的 CVPR / ICLR / NeurIPS / ICCV / ECCV 顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制与原生可编辑 PPTX 导出 Skill。内置 **`T6` Editorial Oral** 高密度开放白底模板（梯形编解码器、竖向高亮桥接胶囊、多彩 `5×5`/`4×4` 矩阵、2.5D 等距薄片、实心黑底 **`0`/`sg`** 徽章、底部三联虚线放大框）与多图 **`1.0×` 无损合并 CLI（`pptx_toolkit.py merge`）**。
 
 ## 核心工作流
 
@@ -48,14 +48,17 @@ suhan-cvpr-fig/
 ├── SKILL.md                                   # 6 阶段端到端闭环规范
 ├── .env.example                               # SpacetimeAI API 配置模板（不含真实密钥）
 ├── references/
-│   ├── lingyansci-style-grammar.md            # fig.lingyansci.com 8 维顶会视觉语法、色板与在线检索清单
+│   ├── lingyansci-style-grammar.md            # fig.lingyansci.com 8 维顶会视觉语法、T1–T6 版式与检索清单
+│   ├── template-t6-editorial-oral.md          # 内置 T6 / T6-M Editorial Oral 模板规范与提示词
+│   ├── assets/t6_template_preview.png         # 通用 T6 模板预览图（零论文隐私内容）
 │   ├── prompt-engineering-gpt-image25.md      # GPT Image 2.5 生图/局部 edit/防多跳漂移规范
 │   ├── cvpr-audit-rubric.md                   # Gemini 7 维视觉质检量表与闭环退出门控
-│   ├── editable-pptx-export.md                # GPT-6.3-Astra 原生可编辑 PPTX 重构与审计规范
+│   ├── editable-pptx-export.md                # GPT-6.3-Astra 原生可编辑 PPTX 重构、T6 原语与 merge 规范
 │   └── api-spec.md                            # spacetimeai.cc 参数契约、计费保护与排错手册
 └── scripts/
     ├── generate_figure.py                     # check / generate / edit / inspect + 版本归档引擎
-    ├── pptx_toolkit.py                        # 原生 PPTX 绘制原语 + crop / audit / render CLI
+    ├── pptx_toolkit.py                        # 原生 PPTX / T6 矢量原语 + crop / audit / render / merge CLI
+    ├── build_t6_demo_template.py              # 通用 T6 Editorial Oral 可编辑 PPTX 演示模板生成器
     └── tests/
         ├── test_generate_figure.py            # 28 项生图引擎单元测试
         └── test_pptx_toolkit.py               # PPTX 构建/防伪审计/裁剪/渲染单元测试

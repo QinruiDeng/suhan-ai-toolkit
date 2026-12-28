@@ -73,7 +73,7 @@ description: >-
 ### Phase 1：顶会图谱蓝图与 Prompt 编译（Gemini Leader）
 
 1. 按 [LingyanSci 顶会视觉语法](references/lingyansci-style-grammar.md) 确定：
-   - **版式模板**（`T1` 左总览+右局部放大、`T2` 三段式横向流 `(a)/(b)/(c)`、`T3` 上下双行对比、`T4` 多阶段无框淡底带、`T5` 单模块精细解剖图）；
+   - **版式模板**（`T1` 左总览+右局部放大、`T2` 三段式横向流 `(a)/(b)/(c)`、`T3` 上下双行对比、`T4` 多阶段无框淡底带、`T5` 单模块精细解剖图、**`T6` 开放白底高密度主架构 + 底部三联虚线放大框 / `T6-M` 模块解剖模板**，见 [T6 Editorial Oral 模板](references/template-t6-editorial-oral.md)）；
    - **目标画幅与分辨率**：
      - 跨双栏横向主图：`2048x1024`（2:1，默认）或 `2560x1024`（超宽单行）；
      - 多面板模块/对比图：`1536x1024`（3:2）或 `1792x1280`（约 1.4:1）；
@@ -169,6 +169,8 @@ description: >-
 ## 3. 资源导航
 
 - 顶会视觉语法与色板：[references/lingyansci-style-grammar.md](references/lingyansci-style-grammar.md)
+- 内置 `T6` Editorial Oral 模板与提示词（`v1.1`）：[references/template-t6-editorial-oral.md](references/template-t6-editorial-oral.md)
+- 通用 `T6` 可编辑演示模板生成器：[scripts/build_t6_demo_template.py](scripts/build_t6_demo_template.py)
 - GPT Image 2.5 提示词编译规范：[references/prompt-engineering-gpt-image25.md](references/prompt-engineering-gpt-image25.md)
 - Gemini 7 维视觉质检量表：[references/cvpr-audit-rubric.md](references/cvpr-audit-rubric.md)
 - 原生可编辑 PPTX 重构规范：[references/editable-pptx-export.md](references/editable-pptx-export.md)

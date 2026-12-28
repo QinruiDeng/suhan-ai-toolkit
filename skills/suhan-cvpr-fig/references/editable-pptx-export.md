@@ -63,3 +63,16 @@ bash ~/.local/bin/ask-sol --effort high \
    - 核对 `audit` 返回的 `sp_count`、`cxn_count`、`text_run_count` 与 `max_pic_area_ratio`，确保 100% 真矢量可编辑。
 2. 若发现局部错位、箭头偏离或文字折行挤压 → 向 GPT-6.3-Astra 下发定点微调指令（修改 `build_<slug>_pptx.py` 坐标/字号并重跑 `audit` + `render`，最多 2 轮）。
 3. 达标后与终版 PNG 一同交付，并归档所有旧草稿与过渡脚本至 `<out_dir>/tmp/fig-iterations/`。
+
+---
+
+## 3. 内置 `T6` 原生矢量原语与多图无损合并（`v1.1`）
+
+当采用 **`T6` Editorial Oral** 模板（详见 [T6 模板规范](template-t6-editorial-oral.md)）时，可直接在构建脚本中复用 `scripts/pptx_toolkit.py` 提供的零贴图原语：
+- `T6_PALETTE`、`add_trapezoid`、`add_vertical_pill`、`add_zero_init_badge`、`add_stop_grad_badge`、`add_pastel_matrix(..., mask_diag=True)`、`add_isometric_slabs`、`add_vector_op_circle`、`add_flame_icon`（纯色填充，兼容 Chrome headless）、`add_snowflake_icon`、`add_lock_icon`。
+- 多张单页纯矢量 PPTX 无损合并为 1 个总稿（保持 **`1.0×`** 原始尺寸并居中排布，自动重排唯一 ID 并统一 `Times New Roman` 字体）：
+  ```bash
+  python3 <SKILL_ROOT>/scripts/pptx_toolkit.py merge \
+    fig1.pptx fig2.pptx fig3.pptx fig4.pptx \
+    --out merged_4_figures.pptx --json
+  ```

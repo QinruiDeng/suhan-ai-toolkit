@@ -18,7 +18,7 @@ suhan-ai-toolkit/
     ├── suhan-paper-writing/      # 通用 SOTA 顶会/顶刊论文写作技能 (v3.3：核心四件套 + >=30 实引文献 + 完整中文稿 + 逐句真仿写 + 0 问句)
     ├── suhan-paper-research/     # 普适科研文献深度调研、红队审查与全开源落地技能 (v1.0004)
     ├── suhan-ppt-skill/          # 科研论文汇报 PPTX 技能（用户自有模板优先 + 三套 UESTC 备选模板）
-    └── suhan-cvpr-fig/           # CVPR/ICLR/NeurIPS 论文主图与模块图闭环绘制 + 原生可编辑 PPTX 重构技能
+    └── suhan-cvpr-fig/           # CVPR/ICLR/NeurIPS 论文主图与模块图闭环绘制 + 原生可编辑 PPTX 重构技能 (v1.1：内置 T6 模板与 merge)
 ```
 
 ## 组件说明
@@ -29,7 +29,7 @@ suhan-ai-toolkit/
 | **Suhan Paper Writing** | Skill (`v3.3`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 通用 SOTA 顶会/顶刊论文写作技能（CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE）：核心交付 **`main.tex` + 本机实编 `main.pdf` + 六板块三篇原文并排对比文件 `exemplar_section_comparison.md` + 完整等义中文 Markdown 翻译稿 `main_zh.md`**（另附论文外谷歌学术引文核验清册 `REFERENCE-AUDIT.md`）；支持第三方框架降权与多数据集剖析（`repo_analyzer.py`）、自动导出三篇标杆分段原文 `exemplar_sections.json`（`exemplar_scout.py`）、逐段逐句风格仿写与 **10-gram 零抄袭硬检**；`validate_paper_structure.py`（纯标准库单测全覆）自动硬检 **全篇 ≥ 30 篇去重实引 / 中文翻译稿完整同步 / 全文 0 问句 / 一式一行一序号 / 正文轻行内公式 / 会刊全长篇幅 / Conclusion 末句具体 Limitation**，配合 Stage 2 与 Gemini 终审逐条落实 **Google Scholar 定位溯源与官方出版纠错（零绕过验证码/零伪称）** 与项目 `tmp/` 归档 |
 | **Suhan Paper Research** | Skill (`v1.0004`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研与双路并发红队审查（四源检索 `paper_scout.py` + 顶会/预印本硬隔离 + 源码逐仓一票否决筛查 + 本地复现日志离线定量诊断 + 硬件可行性与先证伪后重训闸门 + 零断链交付审计 `audit_workspace_deliverables.py` + 前代自动归档 `tmp/`，内置 VLN 21 篇预设库） |
 | **Suhan PPT Skill** | Skill (`v1.2`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 科研汇报 100% 原生可编辑 PPTX 技能：**用户自有模板优先**直接非破坏式修改（不设默认极简成电蓝），内置 UESTC 三套备选风格、论文溯源术语、纯黑 CVPR 三线表、指标备注、Google Scholar `Times New Roman` 参考文献、**联动 `suhan-cvpr-fig` 嵌入顶会级原生可编辑主图/模块图**、零依赖 OOXML 硬审计与前代迭代自动归档至项目 `tmp/` |
-| **Suhan CVPR Fig** | Skill (`v1.0`) | [skills/suhan-cvpr-fig](skills/suhan-cvpr-fig) | CVPR/ICLR/NeurIPS 顶会论文主图与模块图全链路闭环技能：Gemini 读论文/源码 + 在线检索 `fig.lingyansci.com` 同领域参考图定蓝图 → GPT Image 2.5 (`sunburst`/`flare`) 生图与多轮局部 `edit` 精修 → Gemini 7 维视觉质检 → GPT-6.3-Astra 重构 **100% 原生可编辑 `.pptx`**（含 OOXML 防伪审计、真实渲染终检与 `tmp/fig-iterations/` 归档） |
+| **Suhan CVPR Fig** | Skill (`v1.1`) | [skills/suhan-cvpr-fig](skills/suhan-cvpr-fig) | CVPR/ICLR/NeurIPS 顶会论文主图与模块图全链路闭环技能：Gemini 读论文/源码 + 在线检索 `fig.lingyansci.com` 同领域参考图定蓝图 → GPT Image 2.5 (`sunburst`/`flare`) 生图与多轮局部 `edit` 精修 → Gemini 7 维视觉质检 → GPT-6.3-Astra 重构 **100% 原生可编辑 `.pptx`**（**内置 `T6` Editorial Oral 开放白底 + 底部三联放大框模板、全套原生矢量原语、`pptx_toolkit.py merge` 多图 `1.0×` 无损合并**、OOXML 防伪审计、旋转文本渲染预览与 `tmp/fig-iterations/` 归档） |
 
 ## 统一版本迭代归档约定（`tmp/`）
 

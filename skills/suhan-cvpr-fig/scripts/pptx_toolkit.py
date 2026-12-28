@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import base64
 from html import escape
+from copy import deepcopy
+from io import BytesIO
 import json
 from pathlib import Path
 import posixpath
@@ -20,6 +22,32 @@ import zipfile
 
 EMU = 914400
 DEFAULT_FONT = "Times New Roman"
+T6_PALETTE = {
+    "ink": "#1F242B",
+    "white": "#FFFFFF",
+    "lavender": "#DFD1F2",
+    "lavender_soft": "#EFE8FA",
+    "aqua": "#BFE8F0",
+    "aqua_zone": "#E4F6FA",
+    "aqua_border": "#3799AB",
+    "apricot": "#FCD5B5",
+    "coral_hero": "#F27D52",
+    "peach_zone": "#FDEEE2",
+    "coral_border": "#D97745",
+    "mint": "#CFE8CE",
+    "mint_pill": "#DCEFD5",
+    "mint_border": "#3E8E63",
+    "periwinkle": "#CAD9F5",
+    "periwinkle_zone": "#EBF2FC",
+    "periwinkle_border": "#5A7FC4",
+    "gray_pill": "#ECEFF4",
+    "mask_cell": "#4E5560",
+    "flame": "#FF6B1A",
+    "flame_core": "#FFDC6D",
+    "ice": "#1D9BE5",
+    "loss_red": "#D93025",
+    "matrix_pastel": ("#F4D06F", "#E88D72", "#6ABEA7", "#7BAED9", "#F2EFE9"),
+}
 NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -169,6 +197,304 @@ def add_cropped_image(slide, image_path, x, y, w, h, border_hex=None, border_pt=
         picture.crop_top = picture.crop_bottom = (1 - 1 / factor) / 2
     _line(picture, border_hex, border_pt, None)
     return picture
+
+
+def _custom_polygon(slide, points_in, fill_hex, border_hex="#1F242B", border_pt=1.2,
+                    closed=True, dash=None):
+    """Create an editable custom OOXML polygon/polyline in slide inches."""
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.oxml.xmlchemy import OxmlElement
+    xs = [p[0] for p in points_in]
+    ys = [p[1] for p in points_in]
+    x0, y0 = min(xs), min(ys)
+    w = max(max(xs) - x0, 1e-4)
+    h = max(max(ys) - y0, 1e-4)
+    shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *map(_inches, (x0, y0, w, h)))
+    sp_pr = shape._element.spPr
+    geom = OxmlElement("a:custGeom")
+    for key in ("avLst", "gdLst", "ahLst", "cxnLst"):
+        geom.append(OxmlElement("a:" + key))
+    rect = OxmlElement("a:rect")
+    for attr in ("l", "t", "r", "b"):
+        rect.set(attr, attr)
+    geom.append(rect)
+    path_lst = OxmlElement("a:pathLst")
+    path = OxmlElement("a:path")
+    path.set("w", str(_inches(w)))
+    path.set("h", str(_inches(h)))
+    path.set("fill", "norm" if fill_hex else "none")
+    path.set("stroke", "1" if border_hex else "0")
+    for i, (px, py) in enumerate(points_in):
+        cmd = OxmlElement("a:moveTo" if i == 0 else "a:lnTo")
+        pt = OxmlElement("a:pt")
+        pt.set("x", str(_inches(px - x0)))
+        pt.set("y", str(_inches(py - y0)))
+        cmd.append(pt)
+        path.append(cmd)
+    if closed:
+        path.append(OxmlElement("a:close"))
+    path_lst.append(path)
+    geom.append(path_lst)
+    old_geom = sp_pr.find("{%s}prstGeom" % NS["a"])
+    if old_geom is not None:
+        sp_pr.replace(old_geom, geom)
+    else:
+        sp_pr.append(geom)
+    if fill_hex is None:
+        shape.fill.background()
+    else:
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = _rgb(fill_hex)
+    _line(shape, border_hex, border_pt, dash)
+    return shape
+
+
+def add_trapezoid(slide, x, y, w, h, fill_hex, border_hex="#1F242B", border_pt=1.3,
+                  taper="right", ratio=0.18):
+    """T6 tapering encoder/decoder/MLP trapezoid ('right' or 'left' narrow end)."""
+    dy = h * max(0.0, min(ratio, 0.4))
+    if taper == "right":
+        pts = [(x, y), (x + w, y + dy), (x + w, y + h - dy), (x, y + h)]
+    elif taper == "left":
+        pts = [(x, y + dy), (x + w, y), (x + w, y + h), (x, y + h - dy)]
+    else:
+        raise ValueError("taper must be 'right' or 'left'")
+    return _custom_polygon(slide, pts, fill_hex, border_hex, border_pt, closed=True)
+
+
+def add_vertical_pill(slide, x, y, w, h, text, fill_hex="#ECEFF4", border_hex="#1F242B",
+                      border_pt=1.2, size_pt=10, bold=True, color_hex="#111111", radius=0.45):
+    """T6 vertical rounded pill bar with -90 deg rotated editable Times New Roman label."""
+    pill = add_rounded_box(slide, x, y, w, h, fill_hex, border_hex, border_pt, radius=radius)
+    body_pr = pill._element.txBody.find("{%s}bodyPr" % NS["a"])
+    if body_pr is not None:
+        body_pr.set("rot", "-5400000")
+        body_pr.set("vert", "horz")
+    return add_rich_text(pill, [dict(text=text, size_pt=size_pt, bold=bold, color_hex=color_hex)],
+                         margin_in=0.02, line_spacing=1.0)
+
+
+def add_zero_init_badge(slide, cx, cy, size=0.19, fill_hex="#1F242B", text_color="#FFFFFF"):
+    """T6 signature solid-black rounded square badge with bold white '0' (Zero-Init)."""
+    badge = add_rounded_box(slide, cx - size / 2, cy - size / 2, size, size,
+                            fill_hex, None, 0, radius=0.22)
+    return add_rich_text(badge, [dict(text="0", size_pt=max(7, size * 48), bold=True,
+                                      color_hex=text_color)], margin_in=0, line_spacing=1.0)
+
+
+def add_stop_grad_badge(slide, cx, cy, w=0.28, h=0.20, fill_hex="#1F242B", text_color="#FFFFFF"):
+    """T6 signature solid-black rounded square badge with bold white 'sg' (Stop-Gradient)."""
+    badge = add_rounded_box(slide, cx - w / 2, cy - h / 2, w, h,
+                            fill_hex, None, 0, radius=0.24)
+    return add_rich_text(badge, [dict(text="sg", size_pt=max(6.5, h * 42), bold=True,
+                                      color_hex=text_color)], margin_in=0, line_spacing=1.0)
+
+
+def add_pastel_matrix(slide, x, y, rows=5, cols=5, cell_size=0.14, palette=None,
+                      mask_diag=False, border_hex="#1F242B", border_pt=0.6):
+    """T6 multi-hue pastel heatmap / attention / reliability matrix (optional masked diagonal)."""
+    from pptx.enum.shapes import MSO_SHAPE
+    colors = list(palette or T6_PALETTE["matrix_pastel"])
+    shapes = []
+    for r in range(rows):
+        for c in range(cols):
+            cx, cy = x + c * cell_size, y + r * cell_size
+            masked = mask_diag and r == c
+            fill = T6_PALETTE["mask_cell"] if masked else colors[(r * 3 + c * 2 + (r == c)) % len(colors)]
+            cell = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,
+                                          *map(_inches, (cx, cy, cell_size, cell_size)))
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = _rgb(fill)
+            _line(cell, border_hex, border_pt, None)
+            shapes.append(cell)
+            if masked:
+                pad = cell_size * 0.24
+                shapes += add_arrow(slide, [(cx + pad, cy + pad),
+                                            (cx + cell_size - pad, cy + cell_size - pad)],
+                                    "#FFFFFF", 0.9, head_end=False)
+                shapes += add_arrow(slide, [(cx + pad, cy + cell_size - pad),
+                                            (cx + cell_size - pad, cy + pad)],
+                                    "#FFFFFF", 0.9, head_end=False)
+    return shapes
+
+
+def add_isometric_slabs(slide, x, y, w=0.58, h=0.46, count=3, fill_hex="#DFD1F2",
+                        side_hex="#C5B3DF", top_hex="#EFE8FA", border_hex="#1F242B",
+                        border_pt=0.75, dx=0.07, dy=0.06, gap=0.08):
+    """T6 stacked 2.5D isometric tensor slabs drawn natively without raster images."""
+    created = []
+    for i in range(count):
+        sx = x + i * gap
+        sy = y
+        front = [(sx, sy + dy), (sx + w - dx, sy + dy),
+                 (sx + w - dx, sy + h), (sx, sy + h)]
+        top = [(sx, sy + dy), (sx + dx, sy), (sx + w, sy), (sx + w - dx, sy + dy)]
+        side = [(sx + w - dx, sy + dy), (sx + w, sy), (sx + w, sy + h - dy), (sx + w - dx, sy + h)]
+        created.append(_custom_polygon(slide, front, fill_hex, border_hex, border_pt))
+        created.append(_custom_polygon(slide, top, top_hex, border_hex, border_pt))
+        created.append(_custom_polygon(slide, side, side_hex, border_hex, border_pt))
+    return created
+
+
+def add_vector_op_circle(slide, cx, cy, diameter=0.22, op="add", fill_hex="#FFFFFF",
+                         border_hex="#1F242B", border_pt=1.1):
+    """Glyph-safe native vector operator circle: op='add' (⊕) or 'mul' (⊙)."""
+    from pptx.enum.shapes import MSO_SHAPE
+    r = diameter / 2
+    circle = slide.shapes.add_shape(MSO_SHAPE.OVAL, *map(_inches, (cx - r, cy - r, diameter, diameter)))
+    circle.fill.solid()
+    circle.fill.fore_color.rgb = _rgb(fill_hex)
+    _line(circle, border_hex, border_pt, None)
+    parts = [circle]
+    if op == "add":
+        arm = r * 0.56
+        parts += add_arrow(slide, [(cx - arm, cy), (cx + arm, cy)], border_hex, 1.15, head_end=False)
+        parts += add_arrow(slide, [(cx, cy - arm), (cx, cy + arm)], border_hex, 1.15, head_end=False)
+    elif op == "mul":
+        dot_r = r * 0.24
+        dot = slide.shapes.add_shape(MSO_SHAPE.OVAL,
+                                     *map(_inches, (cx - dot_r, cy - dot_r, dot_r * 2, dot_r * 2)))
+        dot.fill.solid()
+        dot.fill.fore_color.rgb = _rgb(border_hex)
+        _line(dot, None, 0, None)
+        parts.append(dot)
+    else:
+        raise ValueError("op must be 'add' or 'mul'")
+    return parts
+
+
+def add_flame_icon(slide, cx, cy, height=0.24, outer_hex="#FF6B1A", inner_hex="#FFDC6D"):
+    """Solid-fill native vector flame icon (Chrome headless safe; no gradFill)."""
+    def _pt(nx, ny):
+        return (cx + nx * height, cy + (ny - 0.5) * height)
+    outer = [_pt(0.0, 0.0), _pt(0.28, 0.26), _pt(0.36, 0.56), _pt(0.25, 0.88),
+             _pt(0.0, 1.0), _pt(-0.28, 0.86), _pt(-0.36, 0.54), _pt(-0.18, 0.26)]
+    inner = [_pt(0.0, 0.42), _pt(0.16, 0.62), _pt(0.14, 0.86), _pt(0.0, 0.96),
+             _pt(-0.15, 0.86), _pt(-0.16, 0.62)]
+    return [_custom_polygon(slide, outer, outer_hex, "#B53D00", 0.5),
+            _custom_polygon(slide, inner, inner_hex, None, 0)]
+
+
+def add_snowflake_icon(slide, cx, cy, radius=0.11, color_hex="#1D9BE5"):
+    """Native vector 6-branch frozen snowflake icon."""
+    import math
+    parts = []
+    for i in range(6):
+        ang = i * math.pi / 3
+        dx, dy = math.sin(ang), -math.cos(ang)
+        end = (cx + dx * radius, cy + dy * radius)
+        parts += add_arrow(slide, [(cx, cy), end], color_hex, 1.05, head_end=False)
+        bx, by = cx + dx * radius * 0.56, cy + dy * radius * 0.56
+        for s in (-1, 1):
+            tx = cx + (dx * 0.84 - dy * s * 0.26) * radius
+            ty = cy + (dy * 0.84 + dx * s * 0.26) * radius
+            parts += add_arrow(slide, [(bx, by), (tx, ty)], color_hex, 0.85, head_end=False)
+    return parts
+
+
+def add_lock_icon(slide, cx, cy, height=0.20, color_hex="#1F242B"):
+    """Native vector padlock icon for causal/masked indicators."""
+    from pptx.enum.shapes import MSO_SHAPE
+    w = height * 0.74
+    shackle = slide.shapes.add_shape(MSO_SHAPE.OVAL,
+                                     *map(_inches, (cx - w * 0.34, cy - height * 0.48,
+                                                    w * 0.68, height * 0.56)))
+    shackle.fill.background()
+    _line(shackle, color_hex, 1.15, None)
+    body = add_rounded_box(slide, cx - w / 2, cy - height * 0.12, w, height * 0.62,
+                           color_hex, None, 0, radius=0.18)
+    dot_r = height * 0.08
+    hole = slide.shapes.add_shape(MSO_SHAPE.OVAL,
+                                  *map(_inches, (cx - dot_r, cy + height * 0.08,
+                                                 dot_r * 2, dot_r * 2)))
+    hole.fill.solid()
+    hole.fill.fore_color.rgb = _rgb("#FFFFFF")
+    _line(hole, None, 0, None)
+    return [shackle, body, hole]
+
+
+def merge_slides(sources, out_path, width_in=None, height_in=None, titles=None, font=DEFAULT_FONT):
+    """Losslessly merge pure-vector PPTX slides at 1.0× scale onto one centered canvas."""
+    from lxml import etree as LET
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.oxml.ns import qn
+    result = dict(ok=False, mode="merge", out_path=str(out_path), slide_count=0,
+                  width_in=None, height_in=None, errors=[])
+    try:
+        src_paths = [Path(p) for p in sources]
+        if not src_paths:
+            raise ValueError("merge requires at least one source PPTX")
+        dims = []
+        for sp in src_paths:
+            with zipfile.ZipFile(sp) as z:
+                cx, cy, slides = _presentation(z)
+                if len(slides) != 1:
+                    raise ValueError(f"{sp.name} has {len(slides)} slides; merge expects 1-slide figure decks")
+                if any("media/" in n for n in z.namelist()):
+                    raise ValueError(f"{sp.name} embeds media; merge currently supports pure-vector slides only")
+                dims.append((cx, cy))
+        target_w = _inches(width_in) if width_in else max(cx for cx, _ in dims)
+        target_h = _inches(height_in) if height_in else max(cy for _, cy in dims)
+        if any(cx > target_w or cy > target_h for cx, cy in dims):
+            raise ValueError("A source slide exceeds the requested target canvas size")
+        deck = Presentation()
+        deck.slide_width = target_w
+        deck.slide_height = target_h
+        deck._element.find(qn("p:sldSz")).set("type", "custom")
+        blank = deck.slide_layouts[6]
+        for idx, (sp, (sw, sh)) in enumerate(zip(src_paths, dims)):
+            slide = deck.slides.add_slide(blank)
+            slide.background.fill.solid()
+            slide.background.fill.fore_color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+            if titles and idx < len(titles) and titles[idx]:
+                slide.notes_slide.notes_text_frame.text = str(titles[idx])
+            with zipfile.ZipFile(sp) as z:
+                src_root = LET.fromstring(z.read("ppt/slides/slide1.xml"))
+            src_tree = src_root.find("p:cSld/p:spTree", NS)
+            dst_tree = slide._element.find("p:cSld/p:spTree", NS)
+            dx, dy = (target_w - sw) // 2, (target_h - sh) // 2
+            for child in src_tree:
+                tag = child.tag.split("}")[-1]
+                if tag in ("sp", "cxnSp", "grpSp"):
+                    cloned = deepcopy(child)
+                    xfrm = cloned.find("p:grpSpPr/a:xfrm" if tag == "grpSp" else "p:spPr/a:xfrm", NS)
+                    off = xfrm.find("a:off", NS) if xfrm is not None else None
+                    if off is None:
+                        raise ValueError(f"{sp.name}: top-level <{tag}> missing a:off")
+                    off.set("x", str(int(off.get("x")) + dx))
+                    off.set("y", str(int(off.get("y")) + dy))
+                    dst_tree.append(cloned)
+            next_id = 2
+            for cnv in dst_tree.findall(".//p:cNvPr", NS):
+                cnv.set("id", str(next_id))
+                next_id += 1
+        rels = deck.part.package._rels
+        for rid, rel in list(rels.items()):
+            if rel.reltype.endswith("/thumbnail"):
+                rels.pop(rid)
+        raw, cleaned = BytesIO(), BytesIO()
+        deck.save(raw)
+        with zipfile.ZipFile(raw) as src_z, zipfile.ZipFile(cleaned, "w", zipfile.ZIP_DEFLATED) as dst_z:
+            for item in src_z.infolist():
+                data = src_z.read(item)
+                if item.filename.startswith("ppt/") and item.filename.endswith(".xml"):
+                    root = LET.fromstring(data)
+                    for node in root.findall(".//p:style/a:effectRef", NS):
+                        node.set("idx", "0")
+                    if font:
+                        for node in root.findall(".//*[@typeface]"):
+                            node.set("typeface", font)
+                    data = LET.tostring(root, encoding="utf-8", xml_declaration=True, standalone=True)
+                dst_z.writestr(item, data)
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(cleaned.getvalue())
+        result.update(ok=True, slide_count=len(src_paths),
+                      width_in=target_w / EMU, height_in=target_h / EMU)
+    except Exception as exc:
+        result["errors"].append(str(exc))
+    return result
 
 
 def crop(image, box, out, normalized=False):
@@ -333,6 +659,7 @@ def _text_html(body, scale, w, h):
     if body is None:
         return ""
     anchor = _attr(body, "a:bodyPr", "anchor")
+    rot_deg = int(_attr(body, "a:bodyPr", "rot", 0)) / 60000
     valign = {"ctr": "center", "b": "flex-end"}.get(anchor, "flex-start")
     margin = " ".join(f'{int(_attr(body, "a:bodyPr", side + "Ins", default))*scale}px'
                       for side, default in (("t", 45720), ("r", 91440),
@@ -364,11 +691,22 @@ def _text_html(body, scale, w, h):
             spans.append(f'<span style="{style}">{escape(text)}</span>')
         paragraphs.append(f'<div style="text-align:{align};line-height:{spacing};'
                           f'font-size:0">{"".join(spans)}</div>')
+    inner_style = (f"display:flex;flex-direction:column;justify-content:{valign};"
+                   f"box-sizing:border-box;padding:{margin};white-space:pre-wrap;")
+    if abs(rot_deg) in (90.0, 270.0):
+        inner_style += (f"width:{h}px;height:{w}px;position:absolute;"
+                        f"left:{(w - h) / 2}px;top:{(h - w) / 2}px;"
+                        f"transform:rotate({rot_deg}deg);transform-origin:center;")
+        return (f'<foreignObject width="{w}" height="{h}" overflow="visible">'
+                f'<div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;'
+                f'width:{w}px;height:{h}px">'
+                f'<div style="{inner_style}">{"".join(paragraphs)}</div></div></foreignObject>')
+    inner_style += "height:100%;"
+    if rot_deg:
+        inner_style += f"transform:rotate({rot_deg}deg);transform-origin:center;"
     return (f'<foreignObject width="{w}" height="{h}" overflow="visible">'
-            f'<div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;'
-            f'flex-direction:column;justify-content:{valign};box-sizing:border-box;'
-            f'height:100%;padding:{margin};white-space:pre-wrap">{"".join(paragraphs)}'
-            '</div></foreignObject>')
+            f'<div xmlns="http://www.w3.org/1999/xhtml" style="{inner_style}">'
+            f'{"".join(paragraphs)}</div></foreignObject>')
 
 
 def _picture_svg(package, rels, shape, w, h):
@@ -570,7 +908,12 @@ def main(argv=None):
     preview.add_argument("pptx_path")
     preview.add_argument("--out", required=True)
     preview.add_argument("--width", type=int, default=1920)
-    for cmd in (clip, check, preview):
+    join = commands.add_parser("merge", help="Losslessly merge 1-slide pure-vector PPTXs")
+    join.add_argument("sources", nargs="+")
+    join.add_argument("--out", required=True)
+    join.add_argument("--width-in", type=float)
+    join.add_argument("--height-in", type=float)
+    for cmd in (clip, check, preview, join):
         cmd.add_argument("--json", action="store_true")
     options = vars(parser.parse_args(argv))
     mode = options.pop("mode")
@@ -582,6 +925,9 @@ def main(argv=None):
             result = dict(ok=False, mode=mode, error=str(exc))
     elif mode == "audit":
         result = audit(**options)
+    elif mode == "merge":
+        out = options.pop("out")
+        result = merge_slides(options.pop("sources"), out, **options)
     else:
         result = render(**options)
     print(json.dumps(result, ensure_ascii=False, indent=None if compact else 2))

@@ -269,6 +269,45 @@ class EditableFigureTests(Files):
         override_res = self.cli("audit", self.deck, "--allowed-fonts", "Times New Roman,Arial")
         self.assertTrue(override_res["ok"])
 
+    def test_t6_primitives_and_merge(self):
+        d1, s1 = kit.create_canvas(13.333, 8.0)
+        kit.add_trapezoid(s1, 0.5, 0.5, 1.0, 0.8, kit.T6_PALETTE["lavender"])
+        kit.add_trapezoid(s1, 1.8, 0.5, 1.0, 0.8, kit.T6_PALETTE["mint"], taper="left")
+        kit.add_vertical_pill(s1, 3.0, 0.5, 0.35, 1.6, "Norm + Patch")
+        kit.add_zero_init_badge(s1, 4.0, 0.9)
+        kit.add_stop_grad_badge(s1, 4.5, 0.9)
+        kit.add_pastel_matrix(s1, 5.0, 0.5, rows=4, cols=4, mask_diag=True)
+        kit.add_isometric_slabs(s1, 6.2, 0.5, count=2)
+        kit.add_vector_op_circle(s1, 7.3, 0.8, op="add")
+        kit.add_vector_op_circle(s1, 7.7, 0.8, op="mul")
+        kit.add_flame_icon(s1, 8.2, 0.8)
+        kit.add_snowflake_icon(s1, 8.6, 0.8)
+        kit.add_lock_icon(s1, 9.0, 0.8)
+        kit.add_rich_text(s1, [dict(text="Module A", bold=True, size_pt=12)],
+                          x=0.5, y=2.0, w=2.0, h=0.4)
+        for i in range(6):
+            kit.add_rich_text(s1, [dict(text=f"Item {i}", size_pt=10)],
+                              x=0.5 + i * 0.9, y=2.6, w=0.8, h=0.3)
+        p1 = self.folder / "fig1.pptx"
+        d1.save(p1)
+
+        d2, s2 = kit.create_canvas(12.0, 8.0)
+        for i in range(8):
+            b = kit.add_rounded_box(s2, 0.5 + i * 1.1, 1.0, 0.9, 0.6, kit.T6_PALETTE["aqua"])
+            kit.add_rich_text(b, [dict(text=f"Block {i}", size_pt=10)])
+        p2 = self.folder / "fig2.pptx"
+        d2.save(p2)
+
+        merged = self.folder / "merged.pptx"
+        res = self.cli("merge", p1, p2, "--out", merged)
+        self.assertEqual(res["slide_count"], 2)
+        self.assertAlmostEqual(res["width_in"], 13.333, places=2)
+        self.assertAlmostEqual(res["height_in"], 8.0, places=2)
+        audit_res = self.cli("audit", merged)
+        self.assertEqual(audit_res["pic_count"], 0)
+        self.assertEqual(audit_res["fonts_found"], ["Times New Roman"])
+        self.assertEqual(audit_res["slide_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
