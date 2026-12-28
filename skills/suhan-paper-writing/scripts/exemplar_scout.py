@@ -220,7 +220,7 @@ def rank(rows, exclusions, venues, target, since):
 
 def fetch(source, params):
     request = urllib.request.Request(API[source] + "?" + urlencode(params),
-                                     headers={"User-Agent": "PaperWritingExemplarScout/3.2"})
+                                     headers={"User-Agent": "PaperWritingExemplarScout/3.3"})
     for attempt in range(3):
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
@@ -867,18 +867,18 @@ def main(argv=None):
             if "section_dna" not in row:
                 row["section_dna"] = section_dna()
         args.out.mkdir(parents=True, exist_ok=True)
-        cand_report = dict(schema_version="3.2", selection_mode=mode, excluded_blind_targets=exclusions,
+        cand_report = dict(schema_version="3.3", selection_mode=mode, excluded_blind_targets=exclusions,
                            target_venue=args.target_venue, exemplars=candidates,
                            synthesized_style_contract=synthesize_contract(candidates[:args.count]))
         (args.out / "exemplar_candidates.json").write_text(
             json.dumps(cand_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         schema_exemplars = [to_schema_exemplar(r, i) for i, r in enumerate(candidates[:args.count])]
-        dna_report = dict(schema_version="3.2", selection_mode=mode, excluded_blind_targets=exclusions,
+        dna_report = dict(schema_version="3.3", selection_mode=mode, excluded_blind_targets=exclusions,
                           target_venue=args.target_venue, exemplars=schema_exemplars,
                           synthesized_style_contract=synthesize_contract(schema_exemplars))
         (args.out / "exemplar_dna_skeleton.json").write_text(
             json.dumps(dna_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        section_report = dict(schema_version="3.2", selection_mode=mode,
+        section_report = dict(schema_version="3.3", selection_mode=mode,
                               excluded_blind_targets=exclusions, exemplars=[])
         for i, sample in enumerate(schema_exemplars):
             entry = {k: sample[k] for k in ("id", "title", "venue", "year", "url", "source_type")}

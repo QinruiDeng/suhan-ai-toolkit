@@ -363,7 +363,7 @@ def _main_text(raw, tex):
                 header = '\n' * header.count('\n')
             text = header + text[start.end():]
     else:
-        text = re.split(r'^[ \t]{0,3}#{1,6}[ \t]+(?:references|appendix|appendices)\b',
+        text = re.split(r'^[ \t]{0,3}#{1,6}[ \t]+(?:references|appendix|appendices|参考文献|附录)\b',
                         text, maxsplit=1, flags=re.I | re.M)[0]
     return _trim_back_matter(text)
 
@@ -507,6 +507,10 @@ def concrete_limitation(sentence):
         return False
     if re.search(r'没有(?:任何)?(?:限制|局限)|无(?:限制|局限)|不存在(?:限制|局限)', s):
         return False
+    if re.fullmatch(r'(?:(?:我们(?:的)?|本|该|此)(?:文|研究|工作|方法|模型|系统|方案)?)?'
+                    r'(?:仍然?|还|依然)?(?:存在|具有|有|面临|受到)?(?:一些|一定的?|若干|部分)?'
+                    r'(?:局限性?|限制|不足|瓶颈)[。.]?', s):
+        return False
     if 'future work' in s or '未来工作' in s or '未来将' in s:
         return False
 
@@ -549,6 +553,51 @@ def concrete_limitation(sentence):
 def grouped_keys(pattern, text):
     return {key.strip() for group in re.findall(pattern, text) for key in group.split(',')
             if key.strip() and '#' not in key}
+
+
+class _DefaultMinCitations(int):
+    """Distinguish an omitted threshold from an explicit 30 on short drafts."""
+
+
+DEFAULT_MIN_CITATIONS = _DefaultMinCitations(30)
+
+
+def _markdown_keys(text):
+    for key in re.findall(r'(?<!\w)@([\w:.-]+)', URL.sub(' ', text)):
+        key = key.rstrip('.')
+        if key:
+            yield key, key.startswith(('fig:', 'tab:', 'fig-', 'tbl-'))
+
+
+def _citation_keys(text, tex):
+    # Bibliography-only \nocite entries must not contribute to citation depth.
+    keys = {key.strip() for match in re.finditer(CITATION, text)
+            if not match[0].startswith(r'\nocite') for key in match[1].split(',')
+            if key.strip() not in ('', '*') and '#' not in key}
+    if not tex:
+        keys.update(key for key, is_ref in _markdown_keys(text) if not is_ref)
+    return keys
+
+
+def audit_citations(main_text, tex, scope, word_count, bib, min_citations, errors, warnings):
+    parts = partition_section_bodies(main_text)
+    n = len(_citation_keys(main_text, tex))
+    intro = len(_citation_keys('\n'.join(parts['introduction']), tex))
+    related = len(_citation_keys('\n'.join(parts['related work']), tex))
+    explicit = min_citations is not DEFAULT_MIN_CITATIONS
+    if scope == 'paper' and min_citations > 0 and (word_count >= 500 or bib is not None or explicit):
+        if n < min_citations:
+            errors.append(f'insufficient citation depth: {n} unique cited references (< {min_citations} minimum '
+                          'for full top-venue paper; target 35-55 verified references across Introduction, '
+                          'Related Work, Method, and Experiments)')
+        if word_count >= 500 and intro < 5:
+            warnings.append(f'Introduction cites only {intro} unique references (< 5); '
+                            'strengthen problem and prior-work grounding')
+        if word_count >= 500 and related < 15:
+            warnings.append(f'Related Work cites only {related} unique references (< 15); '
+                            'expand literature synthesis across thematic axes')
+    return dict(unique_citations_count=n, intro_citation_count=intro,
+                related_work_citation_count=related, min_citations=int(min_citations))
 
 
 def blueprint_keys(data):
@@ -667,7 +716,45 @@ def markdown_rows(text):
         previous = cells
 
 
-REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]{1,80}〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b')
+REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]{1,80}〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b', re.ASCII)
+
+
+def audit_zh_translation(path, main_text, scope, word_count, errors, warnings):
+    try:
+        raw = Path(path).read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeError) as exc:
+        errors.append(f'Cannot read Chinese translation {path}: {exc}')
+        return None
+    if not raw.strip():
+        errors.append('Chinese translation is empty')
+        return 0
+    placeholder = REPORT_PLACEHOLDER.search(raw)
+    if placeholder:
+        errors.append(f'Chinese translation contains unfilled template placeholder: {placeholder[0]!r}')
+
+    text = _main_text(raw, tex=False)
+    question_errors = []
+    audit_questions(text, question_errors)
+    errors.extend(f'Chinese translation {message}' for message in question_errors)
+    visible = URL.sub(' ', DISPLAY_BLOCK.sub(' ', text))
+    parts = partition_section_bodies(visible)
+    for name, bodies in parts.items():
+        if not any(body.strip() for body in bodies):
+            errors.append(f'Chinese translation missing required section: {name}')
+    if parts['conclusion'] and not concrete_limitation(final_sentence(parts['conclusion'][-1])):
+        errors.append('Chinese translation conclusion final sentence must explicitly state a concrete limitation')
+
+    count = len(re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', visible))
+    required = int(word_count * 0.7)
+    if scope == 'paper' and word_count >= 100 and count < required:
+        errors.append(f'Chinese translation appears truncated or summarized ({count} CJK chars < '
+                      f'{required} expected for {word_count}-word English paper)')
+    if sum(1 for _ in DISPLAY_BLOCK.finditer(main_text)) >= 3 and not any(
+            m['dollars'] is not None or m['env'] in ('equation', 'equation*') for m in DISPLAY_BLOCK.finditer(text)):
+        warnings.append('Chinese translation lacks display equations present in the English draft')
+    if re.search(r'\\begin\s*\{table\*?\}', main_text) and not any(markdown_rows(visible)):
+        warnings.append('Chinese translation lacks Markdown table rows present in the English draft')
+    return count
 
 
 def _substantive_cell(cell):
@@ -868,12 +955,17 @@ def audit_exemplar_overlap(text, path, errors, scope='paper'):
 def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
              venue: str = 'auto', blueprint: Path | None = None,
              imitation_report: Path | None = None,
-             exemplar_sections: Path | None = None) -> tuple[list[str], list[str]]:
-    errors, warnings, _ = _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections)
+             exemplar_sections: Path | None = None, min_citations: int = DEFAULT_MIN_CITATIONS,
+             zh_translation: Path | None = None) -> tuple[list[str], list[str]]:
+    errors, warnings, _ = _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections,
+                                    min_citations, zh_translation)
     return errors, warnings
 
 
-def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections=None):
+def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections=None,
+              min_citations=DEFAULT_MIN_CITATIONS, zh_translation=None):
+    if not isinstance(min_citations, int) or isinstance(min_citations, bool) or min_citations < 0:
+        raise ValueError('--min-citations must be a non-negative integer')
     raw = path.read_text(encoding='utf-8')
     tex = path.suffix.lower() == '.tex'
     if tex:
@@ -886,6 +978,10 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     total = count_prose_words(text, tex=tex)
     counts = {}
     main_text = _main_text(raw, tex)
+    citations = audit_citations(main_text, tex, scope, total, bib, min_citations, errors, warnings)
+    zh_chars = None
+    if zh_translation is not None:
+        zh_chars = audit_zh_translation(zh_translation, main_text, scope, total, errors, warnings)
     questions = audit_questions(main_text, errors)
     displays = audit_equations(main_text, scope, errors) if tex else 0
     inline = audit_inline_math(main_text if tex else '', scope, total, errors, warnings)
@@ -937,9 +1033,8 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     if not tex:
         labels.extend(re.findall(r'\{#([\w:.-]+)\}', text))
         refs.update(re.findall(r'\]\(#([\w:.-]+)\)', text))
-        for key in re.findall(r'(?<!\w)@([\w:.-]+)', text):
-            key = key.rstrip('.')
-            (refs if key.startswith(('fig:', 'tab:', 'fig-', 'tbl-')) else cited).add(key)
+        for key, is_ref in _markdown_keys(text):
+            (refs if is_ref else cited).add(key)
     for key, count in Counter(labels).items():
         if count > 1:
             errors.append(f'duplicate label: {key}')
@@ -985,7 +1080,8 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     return errors, warnings, dict(word_count=total, section_word_counts=counts, venue_word_budget=budget,
                                   imitation_report_checked=imitation_report is not None,
                                   question_mark_count=questions, display_equation_violations=displays,
-                                  max_exemplar_overlap_words=overlap, **inline)
+                                  zh_translation_checked=zh_translation is not None, zh_char_count=zh_chars,
+                                  max_exemplar_overlap_words=overlap, **citations, **inline)
 
 
 def main() -> int:
@@ -997,6 +1093,9 @@ def main() -> int:
     ap.add_argument('--blueprint', type=Path)
     ap.add_argument('--imitation-report', '--comparison-report', dest='imitation_report', type=Path)
     ap.add_argument('--exemplar-sections', type=Path)
+    ap.add_argument('--min-citations', type=int, default=DEFAULT_MIN_CITATIONS,
+                    help='minimum unique cited references (default: 30, 0 disables the depth gate)')
+    ap.add_argument('--zh-translation', type=Path, help='Chinese Markdown translation to audit')
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args()
     for p in (args.draft, args.bib, args.blueprint):
@@ -1004,11 +1103,12 @@ def main() -> int:
             ap.error(f'file not found: {p}')
     try:
         errors, warnings, stats = _validate(args.draft, args.scope, args.bib, args.venue,
-                                            args.blueprint, args.imitation_report, args.exemplar_sections)
+                                            args.blueprint, args.imitation_report, args.exemplar_sections,
+                                            args.min_citations, args.zh_translation)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
     if args.json:
-        print(json.dumps(dict(schema_version='3.2', draft=str(args.draft), scope=args.scope, venue=args.venue,
+        print(json.dumps(dict(schema_version='3.3', draft=str(args.draft), scope=args.scope, venue=args.venue,
                               errors=errors, warnings=warnings, error_count=len(errors),
                               warning_count=len(warnings), **stats), ensure_ascii=False))
     else:

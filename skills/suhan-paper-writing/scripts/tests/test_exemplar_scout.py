@@ -35,7 +35,7 @@ class ScoutTests(unittest.TestCase):
             data = json.loads((self.root / name).read_text())
             self.assertEqual(set(data), {"schema_version", "selection_mode", "excluded_blind_targets",
                                          "target_venue", "exemplars", "synthesized_style_contract"})
-            self.assertEqual(data["schema_version"], "3.2")
+            self.assertEqual(data["schema_version"], "3.3")
             reports.append(data)
         return reports
 
