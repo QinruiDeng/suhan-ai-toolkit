@@ -223,6 +223,59 @@ def section_body(text, title_pattern):
     return next((body for title, body in sections(text) if re.fullmatch(title_pattern, title, re.I)), '')
 
 
+def unwrap_href(text, *, keep_lines=False):
+    """Strip the URL argument of \\href{url}{label} while keeping visible label text."""
+    pattern = re.compile(r'\\href\*?\s*(?:\[[^\]]*\]\s*)*(?=\{)')
+    chunks, cursor = [], 0
+    for match in pattern.finditer(text):
+        if match.start() < cursor:
+            continue
+        url_arg = brace_group(text, match.end())
+        if not url_arg:
+            continue
+        label_arg = brace_group(text, url_arg[1])
+        if not label_arg:
+            continue
+        pad = '\n' * text.count('\n', match.start(), url_arg[1]) if keep_lines else ' '
+        chunks.extend((text[cursor:match.start()], pad, label_arg[0]))
+        cursor = label_arg[1]
+    return ''.join(chunks) + text[cursor:]
+
+
+def _expand_tex_inputs(raw, base_dir, seen=None):
+    """Expand relative \\input/\\include files inside base_dir so multi-file papers cannot bypass checks."""
+    if base_dir is None:
+        return raw
+    base = Path(base_dir).resolve()
+    seen = set() if seen is None else seen
+    pat = re.compile(r'\\(?:input|include)\s*\{([^}\n]+)\}')
+
+    def repl(match):
+        # Ignore matches inside line comments.
+        line_start = raw.rfind('\n', 0, match.start()) + 1
+        prefix = raw[line_start:match.start()]
+        if re.search(r'(?<!\\)%', prefix):
+            return match[0]
+        rel = match[1].strip()
+        if not rel:
+            return match[0]
+        candidates = [base / rel] if Path(rel).suffix else [base / (rel + '.tex'), base / rel]
+        for cand in candidates:
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                continue
+            if resolved.is_file() and (resolved == base or base in resolved.parents) and resolved not in seen:
+                seen.add(resolved)
+                try:
+                    return _expand_tex_inputs(resolved.read_text(encoding='utf-8'), base, seen)
+                except (OSError, UnicodeError):
+                    return match[0]
+        return match[0]
+
+    return pat.sub(repl, raw)
+
+
 def remove_arguments(text, commands, *, keep_lines=False):
     """Remove entire balanced arguments, including nested formatting in footnotes."""
     pattern = re.compile(r'\\(' + commands + r')\*?\s*(?:\[[^\]]*\]\s*)*(?=\{)')
@@ -249,6 +302,7 @@ def remove_blocks(text):
 
 
 def prose(text):
+    text = unwrap_href(text)
     text = remove_blocks(text)
     text = remove_arguments(text, r'label|footnote(?:text)?|thanks|url|caption|(?:sub)*section|paragraph|begin|end')
     text = re.sub(CITATION, ' ', text)
@@ -316,7 +370,8 @@ def _main_text(raw, tex):
 
 
 def audit_questions(text, errors):
-    visible = remove_arguments(text, r'url|href|doi|label|[cC]ite[a-zA-Z]*|parencite|textcite|'
+    visible = unwrap_href(text, keep_lines=True)
+    visible = remove_arguments(visible, r'url|doi|label|[cC]ite[a-zA-Z]*|parencite|textcite|'
                                r'autocite|nocite|ref|eqref|autoref|pageref|[cC]ref|[vV]ref', keep_lines=True)
     visible = URL.sub(' ', visible)
     count = 0
@@ -366,7 +421,7 @@ def audit_equations(text, scope, errors):
         body = remove_arguments(display[key], r'label|tag', keep_lines=True)
         body = re.sub(r'\\begin\s*\{((?:[dr]?cases|[pbvBV]?matrix|array)\*?)\}.*?\\end\s*\{\1\}',
                       lambda m: '{}' + '\n' * m[0].count('\n'), body, flags=re.S)
-        aligned = re.search(r'\\begin\s*\{(?:aligned|gathered)\}', body)
+        aligned = re.search(r'\\begin\s*\{(?:aligned|gathered|split)\}', body)
         body = re.sub(r'\\(?:begin|end)\s*\{(?:aligned|gathered|split)\}(?:\[[tbc]\])?', '', body)
         # Mask groups before splitting rows. A substack or text argument may itself contain \\.
         body = re.sub(r'\\text\s*\{\s*(?:for|where|with|if|when|such that)\b', r'\\condition{', body)
@@ -377,23 +432,25 @@ def audit_equations(text, scope, errors):
             row_number = number + row[:len(row)-len(row.lstrip())].count('\n')
             number += row.count('\n')
             expr = re.sub(r'\\(?:nonumber|notag)\b', '', row.partition(r'\condition{}')[0])
-            parts = re.split(r'[,;]|\\(?:q?quad\b|hspace\*?\s*\{\})', expr)
+            # Collapse standard alignment markers '&=' so '&' only separates distinct columns/equations.
+            expr = re.sub(r'&\s*(:?=|\\triangleq(?![a-zA-Z]))', r' \1 ', expr)
+            parts = re.split(r'[,;]|\\(?:q?quad\b|hspace\*?\s*\{\})|&', expr)
             count = sum(_independent_equation(part) for part in parts)
             if count >= 2:
                 errors.append(f'line {row_number}: multiple equations on one display line; '
                               'use one equation per line with its own number')
             if count:
                 independent += 1
-                if (scope == 'paper' and env in ('align', 'gather', 'flalign')
+                if (scope == 'paper' and env in ('equation', 'align', 'gather', 'flalign', 'IEEEeqnarray')
                         and re.search(r'\\(?:nonumber|notag)\b', row)):
                     errors.append(f'line {row_number}: {unnumbered}')
         if env == 'equation' and aligned and independent >= 2:
-            errors.append(f'line {line_no(text, display.start())}: multiple equations in aligned/gathered '
+            errors.append(f'line {line_no(text, display.start())}: multiple equations in aligned/gathered/split '
                           'share one equation number; give each equation its own numbered line')
     return len(errors) - before
 
 
-HEAVY_MATH = re.compile(r'\\(?:d?frac|sum|prod|int|operatorname|arg\s*\\(?:max|min))(?![A-Za-z])|'
+HEAVY_MATH = re.compile(r'\\(?:[dt]?frac|sum|prod|int|sqrt|binom|operatorname|arg\s*\\(?:max|min))(?![A-Za-z])|'
                         r'\\begin\s*\{|\\\{.*?(?:[:|]|\\mid\b).*?\\\}', re.S)
 ATOM = r'(?:[A-Za-z]|\\[A-Za-z]+)(?:\s*_\s*(?:[a-zA-Z0-9]|\{[a-zA-Z0-9]+\}))?'
 SIMPLE_ASSIGNMENT = re.compile(rf'{ATOM}\s*=\s*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)|{ATOM})')
@@ -402,8 +459,9 @@ SIMPLE_ASSIGNMENT = re.compile(rf'{ATOM}\s*=\s*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)|{
 def audit_inline_math(text, scope, word_count, errors, warnings):
     running = NON_PROSE_ENV.sub(' ', text)
     running = DISPLAY_BLOCK.sub(' ', running)
+    running = unwrap_href(running)
     running = remove_arguments(running, r'caption|footnote(?:text)?|title|(?:sub)*section|(?:sub)?paragraph|'
-                               r'url|href|label|thanks|author')
+                               r'url|label|thanks|author')
     count = heavy = 0
     for match in INLINE.finditer(running):
         expr = (match[1] or match[2]).strip()
@@ -416,7 +474,7 @@ def audit_inline_math(text, scope, word_count, errors, warnings):
         if heavy:
             (errors if heavy > 3 else warnings).append(
                 f'{heavy} heavy inline math expression(s); move complex formulas to numbered display lines')
-        if word_count >= 500 and rate > 2.2:
+        if word_count >= 50 and rate > 2.2:
             (errors if rate > 3.5 else warnings).append(
                 f'inline math density: {rate:.2f} per 100 words; reduce inline math in running prose')
     return dict(inline_math_count=count, heavy_inline_math_count=heavy, inline_math_per_100_words=round(rate, 2))
@@ -635,12 +693,14 @@ def _comparison_blocks(report, errors):
             section = report[heading.end():stop]
             for tag in BLOCK_TAG.finditer(section):
                 following = section[tag.end():]
+                if tag[0].lstrip().startswith('#'):
+                    # Skip the remainder of the Markdown heading line (e.g. '### [Ours] 本文初稿该板块').
+                    nl = following.find('\n')
+                    following = following[nl + 1:] if nl >= 0 else ''
                 boundary = re.search(r'^[ \t]*(?:#{1,6}\s|\|)', following, re.M)
                 sibling = BLOCK_TAG.search(following)
                 end = min([m.start() for m in (boundary, sibling) if m] + [len(following)])
                 body = following[:end].strip(' \t\n*_:：')
-                if tag[0].lstrip().startswith('#') and '\n' in following:
-                    body = following[:end].partition('\n')[2].strip()
                 if (_substantive_cell(body) and not PLACEHOLDER.search(body)
                         and len(PROSE_WORD.findall(body)) >= 2):
                     label = (tag[1] or tag[2]).upper()
@@ -694,7 +754,7 @@ def audit_imitation_report(path, errors, warnings, require_blocks=False):
             errors.append(f'Imitation report missing section: {name}')
     if not mapping:
         errors.append('Imitation report missing filled Markdown paragraph mapping table with paragraph IDs')
-    if not any(re.search(r'篇幅|体量|词数|密度|全篇对标|length|word count|density', t, re.I) for t in titles):
+    if not any(re.search(r'总表|篇幅|体量|词数|密度|全篇对标|length|word count|density', t, re.I) for t in titles):
         errors.append('Imitation report missing length/density comparison section')
     orig_idx = next((i for i, t in enumerate(titles)
                      if re.search(r'原创|零抄袭|独立性|originality|plagiarism', t, re.I)), None)
@@ -719,16 +779,16 @@ def _english_words(text):
 
 
 def _longest_overlap(draft, sample):
-    """Extend matching 10-grams only at the beginning of a shared run."""
+    """Return (length, draft_start_offset) for the longest shared word run."""
     index = {}
     for i in range(len(draft) - 9):
         index.setdefault(tuple(draft[i:i+10]), []).append(i)
-    best = []
+    best_len, best_pos = 0, -1
     for j in range(len(sample) - 9):
-        if len(sample) - j <= len(best):
+        if len(sample) - j <= best_len:
             break
         for i in index.get(tuple(sample[j:j+10]), ()):
-            if len(draft) - i <= len(best):
+            if len(draft) - i <= best_len:
                 break
             if i and j and draft[i-1] == sample[j-1]:
                 continue
@@ -736,20 +796,23 @@ def _longest_overlap(draft, sample):
             while (i+length < len(draft) and j+length < len(sample)
                    and draft[i+length] == sample[j+length]):
                 length += 1
-            if length > len(best):
-                best = sample[j:j+length]
-    if best:
-        return best
+            if length > best_len:
+                best_len, best_pos = length, i
+    if best_len:
+        return best_len, best_pos
     # Preserve the exact metric even for sub-threshold matches.
     for size in range(min(9, len(draft), len(sample)), 0, -1):
-        windows = {tuple(draft[i:i+size]) for i in range(len(draft)-size+1)}
+        windows = {}
+        for i in range(len(draft)-size+1):
+            windows.setdefault(tuple(draft[i:i+size]), i)
         for j in range(len(sample)-size+1):
-            if tuple(sample[j:j+size]) in windows:
-                return sample[j:j+size]
-    return []
+            key = tuple(sample[j:j+size])
+            if key in windows:
+                return size, windows[key]
+    return 0, -1
 
 
-def audit_exemplar_overlap(text, path, errors):
+def audit_exemplar_overlap(text, path, errors, scope='paper'):
     try:
         data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     except (OSError, ValueError) as exc:
@@ -759,16 +822,22 @@ def audit_exemplar_overlap(text, path, errors):
     if not isinstance(samples, list) or not samples:
         errors.append('Exemplar sections must contain a nonempty exemplars array')
         return 0
+    if scope == 'paper' and len(samples) < 3:
+        errors.append(f'Exemplar sections requires 3 distinct exemplars; found {len(samples)}')
     running = INLINE.sub(' ', DISPLAY_BLOCK.sub(' ', NON_PROSE_ENV.sub(' ', text)))
     running = re.sub(r'^[ \t]*#{1,6}[ \t]+.*$', ' ', running, flags=re.M)
     draft = _english_words(prose(remove_arguments(running, r'title|author|date|affiliation')))
     longest = 0
+    seen_ids, seen_digests = set(), set()
     for i, sample in enumerate(samples, 1):
         sections = sample.get('sections') if isinstance(sample, dict) else None
         if not isinstance(sections, dict):
             errors.append(f'Invalid exemplar sections for E{i}')
             continue
-        name = sample.get('id') or f'E{i}'
+        name = str(sample.get('id') or f'E{i}').strip()
+        if scope == 'paper' and name.casefold() in seen_ids:
+            errors.append(f'Duplicate exemplar id in exemplar_sections.json: {name}')
+        seen_ids.add(name.casefold())
         paragraphs = []
         for key in ('abstract', 'introduction', 'related_work', 'method', 'experiments', 'conclusion'):
             body = sections.get(key, [])
@@ -780,11 +849,15 @@ def audit_exemplar_overlap(text, path, errors):
         if not any(p.strip() for p in paragraphs):
             errors.append(f'No exemplar text available for overlap audit: {name}')
             continue
-        match = _longest_overlap(draft, words)
-        longest = max(longest, len(match))
-        if len(match) >= 10:
-            snippet = ' '.join(match[:30])
-            errors.append(f'Exemplar overlap with {name}: {len(match)} consecutive words: "{snippet}"')
+        digest = tuple(words[:40])
+        if scope == 'paper' and digest and digest in seen_digests:
+            errors.append(f'Duplicate exemplar content in exemplar_sections.json: {name}')
+        seen_digests.add(digest)
+        match_len, draft_pos = _longest_overlap(draft, words)
+        longest = max(longest, match_len)
+        if match_len >= 10:
+            errors.append(f'Exemplar overlap with {name}: {match_len} consecutive words '
+                          f'(limit < 10) starting at draft word #{draft_pos + 1}')
     return longest
 
 
@@ -799,6 +872,8 @@ def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
 def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections=None):
     raw = path.read_text(encoding='utf-8')
     tex = path.suffix.lower() == '.tex'
+    if tex:
+        raw = _expand_tex_inputs(raw, path.parent, {path.resolve()})
     text = strip_comments(raw) if tex else raw
     errors, warnings = [], []
     if venue == 'auto' and re.search(r'\\documentclass(?:\[[^\]]*\])?\{IEEEtran\}', text, re.I):
@@ -810,7 +885,7 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     questions = audit_questions(main_text, errors)
     displays = audit_equations(main_text, scope, errors) if tex else 0
     inline = audit_inline_math(main_text if tex else '', scope, total, errors, warnings)
-    overlap = audit_exemplar_overlap(main_text, exemplar_sections, errors) if exemplar_sections is not None else None
+    overlap = audit_exemplar_overlap(main_text, exemplar_sections, errors, scope=scope) if exemplar_sections is not None else None
     if imitation_report is not None:
         audit_imitation_report(imitation_report, errors, warnings, exemplar_sections is not None)
     if scope == 'paper' and total < budget['min_warning']:

@@ -14,7 +14,7 @@
   - `scripts/validate_paper_structure.py` 自动检测并硬拦截同行多式、多式共用单号、无编号陈列式（`display_equation_violations`），并自动审计重型行内公式与行内公式密度（`heavy_inline_math_count`、`inline_math_per_100_words`，`> 3` 重型或 `> 3.5`/百词报 ERROR）。
 - **逐句真仿写 + 10-gram 零抄袭审计 & Gemini 四大否决门控**：
   - `validate_paper_structure.py` 新增 `--comparison-report`（`--imitation-report` 等价别名）与 `--exemplar-sections <path>`，自动校验六板块 `[E1]/[E2]/[E3]/[Ours]` 实质并排正文并对主稿执行 10 词滑动窗口连续重合查重（`max_exemplar_overlap_words >= 10` 报错）。
-  - 在 `references/quality-rubric-and-redteam.md` 中将上述四项升级为 Gemini 评判独立否决（【挡上线】）硬门控；纯标准库 `unittest` 扩至 **92 项**全部通过。
+  - 在 `references/quality-rubric-and-redteam.md` 中将上述四项升级为 Gemini 评判独立否决（【挡上线】）硬门控；纯标准库 `unittest` 扩至 **95 项**全部通过（覆盖官方模板填满自验、多文件 `\input` 展开、同/跨行公式、`file://`/绝对路径/同 DOI 别名盲测过滤及隐私安全 10-gram 查重）。
 
 # v3.1 — 2026-12-28
 

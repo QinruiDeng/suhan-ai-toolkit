@@ -108,13 +108,33 @@ def dedupe(values):
     return list(dict.fromkeys(str(value) for value in values))
 
 
+def _file_key(value):
+    text = str(value).strip()
+    if text.lower().startswith("file://"):
+        parsed = urlsplit(text)
+        raw_path = unquote(parsed.path)
+        if raw_path:
+            return "file:" + str(Path(raw_path).resolve()).casefold()
+    if text.startswith(("/", "./", "../", "~")) or ("/" in text and not re.match(r'^[a-z]+://', text, re.I)):
+        try:
+            cand = Path(text).expanduser()
+            if cand.exists() or text.startswith(("/", "./", "../", "~")):
+                return "file:" + str(cand.resolve()).casefold()
+        except OSError:
+            pass
+    return None
+
+
 def exclusion_parts(exclusions):
     blocked, fragments = set(), set()
     for rule in exclusions:
         ids = identifiers(rule)
+        fkey = _file_key(rule)
+        if fkey:
+            blocked.add(fkey)
         if ids:
             blocked.update(ids)
-        elif normalized(rule):
+        elif not fkey and normalized(rule):
             fragments.add(normalized(rule))
     return blocked, fragments
 
@@ -522,13 +542,14 @@ def pdf_header_text(path, check_arxiv=False):
     return "\n".join(c for c in chunks if c)
 
 
-def _local_header(path, exclusions):
+def _local_header(path, exclusions, extra_exclusions=None):
     """Return only header metadata, or None if the path or header is excluded."""
     blocked, fragments = exclusion_parts(exclusions)
     uri = path.resolve().as_uri()
+    fkey = "file:" + str(path.resolve()).casefold()
     # Match explicit path/URI exclusions on the full path, but match title fragments only on filename/header
     # so saving reference papers inside a project folder named after the target does not false-exclude them.
-    if (matches_exclusion([str(path), str(path.resolve()), uri], blocked, set())
+    if (fkey in blocked or matches_exclusion([str(path), str(path.resolve()), uri], blocked, set())
             or matches_exclusion([path.name, path.stem], blocked, fragments)):
         return None
     suffix = path.suffix.lower()
@@ -548,12 +569,22 @@ def _local_header(path, exclusions):
     header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^(?:#{1,6}\s+)?(?:abstract|references)\b',
                       header, maxsplit=1, flags=re.I | re.M)[0]
     title = _header_title(header, suffix)
-    if matches_exclusion([title, header], blocked, fragments):
+    # For Markdown/text notes, avoid matching target title mentions inside free body paragraphs.
+    check_values = [title] if suffix in {".md", ".txt"} and title else [title, header]
+    if suffix in {".md", ".txt"}:
+        meta_lines = "\n".join(ln for ln in header.splitlines()
+                               if re.match(r'^\s*(?:#|doi\s*:|arxiv\s*:|url\s*:|https?://)', ln, re.I))
+        check_values.append(meta_lines)
+    if matches_exclusion(check_values, blocked, fragments):
+        if extra_exclusions is not None:
+            for key in identifiers(header):
+                if key.startswith(("doi:", "arxiv:")):
+                    extra_exclusions.append(key.split(":", 1)[1])
         return None
     return header
 
 
-def user_exemplar(value, exclusions=None, *, metadata_only=False):
+def user_exemplar(value, exclusions=None, *, metadata_only=False, extra_exclusions=None):
     path = Path(value).expanduser()
     if not path.is_file():
         arxiv = next((k[6:] for k in identifiers(value) if k.startswith("arxiv:")), None)
@@ -568,7 +599,7 @@ def user_exemplar(value, exclusions=None, *, metadata_only=False):
     suffix = path.suffix.lower()
     if suffix not in {".tex", ".md", ".txt", ".pdf"}:
         raise ValueError(f"unsupported exemplar: {path}")
-    header = _local_header(path, exclusions or [])
+    header = _local_header(path, exclusions or [], extra_exclusions=extra_exclusions)
     if header is None:
         return None
     title = _header_title(header, suffix) or path.stem
@@ -642,9 +673,12 @@ def validate_section_dna(value):
 
 def collect(args, section_texts=None):
     exclusions = dedupe(args.exclude)
+    extra_exclusions = []
     has_user_exemplars = bool(args.user_exemplars)
-    user_rows = [user_exemplar(value, exclusions, metadata_only=True) for value in args.user_exemplars]
+    user_rows = [user_exemplar(value, exclusions, metadata_only=True, extra_exclusions=extra_exclusions)
+                 for value in args.user_exemplars]
     user_rows = [row for row in user_rows if row is not None]
+    effective_exclusions = dedupe(exclusions + extra_exclusions)
     rows = list(user_rows)
     query = args.domain
     if args.fact_sheet:
@@ -689,7 +723,7 @@ def collect(args, section_texts=None):
                                                                         min(100, max(20, 3 * args.count))))
             except (OSError, ValueError, ET.ParseError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 print(f"warning: {source}: {exc}", file=sys.stderr)
-    candidates = rank(rows, exclusions, args.venues, args.target_venue, args.since)
+    candidates = rank(rows, effective_exclusions, args.venues, args.target_venue, args.since)
     # Resolve transitive blind aliases before any full-text access. Offline metadata
     # alone must never authorize opening an arbitrary path.
     local_paths = {row["path"] for row in user_rows if "path" in row}

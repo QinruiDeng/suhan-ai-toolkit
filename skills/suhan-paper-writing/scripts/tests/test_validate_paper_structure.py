@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -187,13 +188,69 @@ https://example.com/?a=b 10.5678/item?x
             self.assertEqual(stats['heavy_inline_math_count'], n)
             self.assertEqual('heavy inline math' in errors, n > 3)
             self.assertEqual('heavy inline math' in warnings, 1 <= n <= 3)
-        for words, n, level in ((499, 30, ''), (500, 11, ''), (500, 12, 'warning'),
+        for words, n, level in ((49, 3, ''), (94, 4, 'error'), (500, 11, ''), (500, 12, 'warning'),
                                 (1000, 35, 'warning'), (1000, 36, 'error'), (501, 18, 'error')):
             stats, errors, warnings = self.audit('body '*words + '$x$ '*n, 'paper')
             self.assertEqual(stats['word_count'], words)
             self.assertEqual(stats['inline_math_per_100_words'], round(100*n/words, 2))
             self.assertEqual('inline math density' in errors, level == 'error')
             self.assertEqual('inline math density' in warnings, level == 'warning')
+
+    def test_v32_review_blockers_regression(self):
+        # 1. Official comparison template filled cleanly passes with 0 errors!
+        tpl = (SCRIPTS.parent / "templates" / "exemplar-imitation-report-template.md").read_text(encoding="utf-8")
+        filled = tpl.replace("P〈填〉 S〈填〉", "P01 S1").replace("〈填〉", "Sample verified entry")
+        filled = re.sub(r'〈[^〉\n]+〉', 'Substantive paragraph text verifying independent evidence and structure.', filled)
+        report = self.put("filled_official_template.md", filled)
+        samples = self.sample_sections(
+            {'abstract': ['Distinct alpha exemplar sentence with independent topic words.']},
+            {'abstract': ['Distinct beta exemplar sentence with unrelated benchmark framing.']},
+            {'abstract': ['Distinct gamma exemplar sentence with separate algorithmic scope.']},
+        )
+        errors, _ = self.check(paper(), imitation_report=report, exemplar_sections=samples)
+        self.assertEqual(errors, [])
+
+        # 2. Multi-file \input expansion cannot bypass question/equation/overlap gates.
+        self.put("sub_bad.tex", r"Hidden question? \[z=1\]")
+        parent = paper().replace("Intro.", r"Intro. \input{sub_bad}")
+        errs_multi, _ = self.check(parent)
+        self.assertTrue(any("rhetorical question mark" in e for e in errs_multi))
+        self.assertTrue(any("unnumbered display equation" in e for e in errs_multi))
+
+        # 3. Display equation edge cases: align two-column, split inside equation, equation \notag.
+        for bad_eq in (
+            r"\begin{align}a &= 1 & b &= 2\end{align}",
+            r"\begin{equation}\begin{split}x &= 1\\y &= 2\end{split}\end{equation}",
+            r"\begin{equation}x = 1\notag\end{equation}",
+        ):
+            with self.subTest(bad_eq=bad_eq):
+                stats, errs, _ = self.audit(paper(method=bad_eq), 'paper')
+                self.assertGreaterEqual(stats['display_equation_violations'], 1, errs)
+
+        # 4. Inline \tfrac is heavy; \href visible text preserves question marks and 10-gram overlap.
+        stats_tf, _, _ = self.audit(r"Ratio $\tfrac{a}{b}$ here.")
+        self.assertEqual(stats_tf['heavy_inline_math_count'], 1)
+        stats_hq, errs_hq, _ = self.audit(r"See \href{https://example.com/?k=1}{Why?}.")
+        self.assertEqual(stats_hq['question_mark_count'], 1, errs_hq)
+        words10 = "alpha beta gamma delta epsilon zeta eta theta iota kappa"
+        s3 = self.sample_sections({'abstract': [words10]},
+                                  {'abstract': ['completely separate second paper words']},
+                                  {'abstract': ['completely separate third paper words']})
+        draft_href = r"alpha beta gamma delta \href{https://example.com}{epsilon zeta} eta theta iota kappa."
+        stats_ov, errs_ov, _ = self.audit(draft_href, 'paper', samples=s3)
+        self.assertEqual(stats_ov['max_exemplar_overlap_words'], 10)
+        self.assertIn("consecutive words", errs_ov)
+        self.assertNotIn(words10, errs_ov)
+
+        # 5. Fewer than 3 or duplicate exemplars rejected in paper scope.
+        dup = self.sample_sections({'abstract': ['same text words repeated']},
+                                   {'abstract': ['same text words repeated']},
+                                   {'abstract': ['same text words repeated']})
+        _, errs_dup, _ = self.audit(paper(), 'paper', samples=dup)
+        self.assertTrue("Duplicate exemplar" in errs_dup)
+        one = self.sample_sections({'abstract': ['only one exemplar present']})
+        _, errs_one, _ = self.audit(paper(), 'paper', samples=one)
+        self.assertIn("requires 3 distinct exemplars", errs_one)
 
     def test_conclusion_positive(self):
         for last in (
@@ -226,7 +283,11 @@ https://example.com/?a=b 10.5678/item?x
     def test_comparison_report_all_blocks_and_alias(self):
         report = self.put('compare.md', self.comparison().replace('[Ours]', '本文初稿'))
         draft = self.put('p.tex', paper())
-        samples = self.sample_sections({'abstract': ['A different sentence.']})
+        samples = self.sample_sections(
+            {'abstract': ['A different first sentence for alpha paper.']},
+            {'abstract': ['A different second sentence for beta paper.']},
+            {'abstract': ['A different third sentence for gamma paper.']},
+        )
         cmd = [sys.executable, '-B', str(SCRIPTS / 'validate_paper_structure.py'), str(draft), '--json',
                '--exemplar-sections', str(samples)]
         a, b = [json.loads(subprocess.check_output(cmd + [option, str(report)]))
@@ -247,7 +308,10 @@ https://example.com/?a=b 10.5678/item?x
         legacy = self.put('report.md', REPORT)
         self.assertFalse(self.check(paper(), imitation_report=legacy)[0])
         errors, _ = self.check(paper(), imitation_report=legacy,
-                               exemplar_sections=self.sample_sections({'method': ['Different words.']}))
+                               exemplar_sections=self.sample_sections(
+                                   {'method': ['Different words one.']},
+                                   {'method': ['Different words two.']},
+                                   {'method': ['Different words three.']}))
         self.assertEqual(sum('Section comparison' in e for e in errors), 24)
 
     def test_overlap_exact_ten_and_longest_across_sections(self):
@@ -260,7 +324,7 @@ https://example.com/?a=b 10.5678/item?x
         self.assertEqual(stats['max_exemplar_overlap_words'], 13)
         self.assertIn('Example-1: 10 consecutive words', errors)
         self.assertIn('Example-2: 13 consecutive words', errors)
-        self.assertIn(' '.join(words), errors)
+        self.assertNotIn(' '.join(words), errors)
 
     def test_overlap_nine_words_reference_and_no_cross_exemplar_match(self):
         phrase = 'one two three four five six seven eight nine'
@@ -284,8 +348,8 @@ https://example.com/?a=b 10.5678/item?x
     def test_longest_run_extends_repeated_shingle_at_later_offset(self):
         short = 'one two three four five six seven eight nine ten'.split()
         long = short + ['extra'] * 2000
-        self.assertEqual(validator._longest_overlap(short + ['gap'] + long, long), long)
-        self.assertEqual(validator._longest_overlap(long, short + ['gap'] + long), long)
+        self.assertEqual(validator._longest_overlap(short + ['gap'] + long, long), (len(long), len(short) + 1))
+        self.assertEqual(validator._longest_overlap(long, short + ['gap'] + long), (len(long), 0))
 
     def test_comparison_inline_labels_and_missing_sample(self):
         text = self.comparison().replace('### [', '**[').replace(']\nThe', ']**: The')

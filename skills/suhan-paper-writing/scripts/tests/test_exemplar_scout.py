@@ -439,6 +439,26 @@ One sentence.
                                 "--exclude", "FlightGPT", "--count", "1")
         self.assertEqual([e["title"] for e in dna["exemplars"]], ["MapGPT"])
 
+    def test_abs_path_file_uri_and_same_doi_alias_excluded_before_sections(self):
+        target = self.root / "secret_copy.md"
+        target.write_text("# Target Study\ndoi: 10.5555/blind-target\n## Abstract\nSecret words.\n", encoding="utf-8")
+        alias = self.root / "alias_copy.md"
+        alias.write_text("# Renamed Preprint\ndoi: 10.5555/blind-target\n## Abstract\nLeaked words.\n", encoding="utf-8")
+        clean = self.root / "clean_ref.md"
+        clean.write_text("# Clean Ref\n## Abstract\nUnrelated reference text.\n", encoding="utf-8")
+        # Exclude by exact path and file:// URI
+        for ex in (str(target.resolve()), target.resolve().as_uri()):
+            with self.subTest(exclude=ex):
+                _, dna = self.run_scout("--user-exemplars", str(target), "--user-exemplars", str(clean),
+                                        "--exclude", ex, "--count", "1")
+                self.assertEqual([e["title"] for e in dna["exemplars"]], ["Clean Ref"])
+        # Exclude by title propagates DOI to block alias_copy too!
+        _, dna_alias = self.run_scout("--user-exemplars", str(target), "--user-exemplars", str(alias),
+                                      "--user-exemplars", str(clean), "--exclude", "Target Study", "--count", "3")
+        self.assertEqual([e["title"] for e in dna_alias["exemplars"]], ["Clean Ref"])
+        sec = json.loads((self.root / "exemplar_sections.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["title"] for e in sec["exemplars"]], ["Clean Ref"])
+
 
 if __name__ == "__main__":
     unittest.main()
