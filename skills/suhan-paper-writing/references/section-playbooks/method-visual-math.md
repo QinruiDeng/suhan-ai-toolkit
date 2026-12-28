@@ -1,8 +1,8 @@
-# Method 自主公式与图表放置决策器 · v3.2
+# Method 自主公式与图表放置决策器 · v3.3
 
 **全文 0 问句**　正文、题名、各级标题（含 `\subsection`、`\paragraph`、`\textbf{...}`）、图表题注、表头和单元格禁用 `?` 与 `？`。内部引导、Research Question 和消融设问全部改为客观陈述句或名词短语，禁止只删问号。`question_mark_count` 必须为 0。
 
-在本机 `exemplar_section_comparison.md` 的 Method 中逐段逐句核对 [E1]、[E2]、[E3] 引出定义、推导和图示的句法与衔接。用本项目实现和证明独立重建内容，按[三件套交付流程](../release-and-archive.md)核验 10-gram 零命中与实编版面。
+在本机 `exemplar_section_comparison.md` 的 Method 中逐段逐句核对 [E1]、[E2]、[E3] 引出定义、推导和图示的句法与衔接。用本项目实现和证明独立重建内容，按[四件套交付流程](../release-and-archive.md)核验 10-gram 零命中与实编版面。
 
 Visual-Math Autonomous Planner 的输出是按阅读顺序排列的段落、公式与图表清单，以及每幅图可直接交给制图人员的事实表。沿用 `writing_blueprint.json` 的篇幅与章节安排，用 `exemplar_dna.json` 三篇小模板校准概览长度、首次引图位置和符号密度。模板不能决定算法事实。
 
@@ -22,7 +22,7 @@ Visual-Math Autonomous Planner 的输出是按阅读顺序排列的段落、公�
 
 ## 2. 公式决策矩阵
 
-**一式一行一序号**　背景、基线、推导和附录同样适用。每条独立陈列式单占一行，用 `equation` 或 `align` 的独立行自动编号，逐式给唯一 `\label{eq:...}`。禁止用 `,`、`\quad`、`\qquad` 并排多式，禁止在 `equation` 中用 `aligned` 或 `gathered` 打包多式共号。仅单条过长公式本身可续行，续行不得引入新左端变量，整式保留一个编号。禁用 `\[...\]`、`$$...$$`、`equation*`、`align*`、`\nonumber`、`\notag` 及其他无编号陈列式。
+**英文 TeX 一式一行一序号**　背景、基线、推导和附录同样适用。每条独立陈列式单占一行，用 `equation` 或 `align` 的独立行自动编号，逐式给唯一 `\label{eq:...}`。禁止用 `,`、`\quad`、`\qquad` 并排多式，禁止在 `equation` 中用 `aligned` 或 `gathered` 打包多式共号。仅单条过长公式本身可续行，续行不得引入新左端变量，整式保留一个编号。禁用 `\[...\]`、`$$...$$`、`equation*`、`align*`、`\nonumber`、`\notag` 及其他无编号陈列式。 中文 `main_zh.md` 改用 `$$...$$` 逐式保留原编号。
 
 **正文轻行内公式**　以自然连贯的学术英语叙述为主，行内只留原子符号和简单超参标量（如 `$G=4$`、`$\tau=0.7$`）。除简单标量外，含 `=`、`\frac`、`\sum`、`\arg\max`、`\operatorname` 的式子、集合构造式、完整赋值及其他复合式均改用文字或独立编号陈列，长度超过 35 字符的公式一律不得行内放置。行内公式建议每百词 `<2.2` 个，`>3.5` 个禁止。重型行内公式目标为 0，验证器对全稿超过 3 处自动报错，余下 1–3 处也须人工清零。
 

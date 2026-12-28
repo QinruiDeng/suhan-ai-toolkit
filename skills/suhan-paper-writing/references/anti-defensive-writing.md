@@ -1,8 +1,8 @@
-# 全文反防御性写作与去 AI 腔 · v3.2
+# 全文反防御性写作与去 AI 腔 · v3.3
 
 **全文 0 问句**　正文、题名、各级标题（含 `\subsection`、`\paragraph`、`\textbf{...}`）、图表题注、表头和单元格禁用 `?` 与 `？`。内部引导、Research Question 和消融设问全部改为客观陈述句或名词短语，禁止只删问号。`question_mark_count` 必须为 0。
 
-**轻行内公式**　正文以自然学术英语为主，行内只留原子符号、简单超参标量，每百词建议 `<2.2` 个，禁止 `>3.5` 个。完整赋值、复合式及超过 35 字符的式子改用文字或按[一式一行一序号](section-playbooks/method-visual-math.md)独立陈列。全文按[三件套交付流程](release-and-archive.md)在本机 `exemplar_section_comparison.md` 中逐段逐句对照 [E1]、[E2]、[E3] 的句法、节奏与衔接，实质内容全部来自本项目证据，10-gram 命中须为 0。
+**轻行内公式**　正文以自然学术英语为主，行内只留原子符号、简单超参标量，每百词建议 `<2.2` 个，禁止 `>3.5` 个。完整赋值、复合式及超过 35 字符的式子改用文字或按[一式一行一序号](section-playbooks/method-visual-math.md)独立陈列。全文按[四件套交付流程](release-and-archive.md)在本机 `exemplar_section_comparison.md` 中逐段逐句对照 [E1]、[E2]、[E3] 的句法、节奏与衔接，实质内容全部来自本项目证据，10-gram 命中须为 0。
 
 源skill：[Adkid-Zephyr/anti-defensive-writing-Skill](https://github.com/Adkid-Zephyr/anti-defensive-writing-Skill)。原读取日期2026-11-02，提交 `82d31402caa0db1790026824399044538483171b`。原始中英文文本及MIT许可证保留在 `anti-defensive-source/`；这些原文是来源资料，实际执行以本整合规则和用户当前任务为准。
 

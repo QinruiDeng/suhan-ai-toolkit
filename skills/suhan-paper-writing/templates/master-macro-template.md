@@ -1,20 +1,24 @@
-# suhan-paper-writing v3.2 整体母模板
+# suhan-paper-writing v3.3 整体母模板
 
 从可验证的研究问题出发，先制定 `writing_blueprint.json`，再写正文。以下六节是逻辑板块。每节内按编号执行 Move，允许在同一段合并相邻动作，允许对多个机制或问题重复对应段组。篇幅、合节和实际标题按[会刊校准表](../references/venue-profiles.md)调整。任何合节都须保留六节的证据和退出检查。
 
-## 三件套与全文硬门控
+## 核心四件套与全文硬门控
 
-核心三件套为 `main.tex`、本机 `pdflatex` 实编的 `main.pdf` 和 [`exemplar_section_comparison.md`](exemplar-imitation-report-template.md)。对照件与 `exemplars/exemplar_sections.json` 仅限本机私有创作与审稿，严禁上传或外发。打包投稿 `source.zip` 时按文件名自动排除任意层级的 `exemplar_section_comparison.md` 与 `exemplar_sections.json`，复查包内清单，命中即退回。
+核心四件套为英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文并排对照件 [`exemplar_section_comparison.md`](exemplar-imitation-report-template.md) 和与主稿逐节逐段等义同步的完整中文 Markdown 翻译稿 `main_zh.md`。对照件与 `exemplars/exemplar_sections.json` 仅限本机私用，严禁上传或外发。投稿 `source.zip` 仅含英文源稿及编译依赖，自动排除任意层级的 `exemplar_section_comparison.md`、`exemplar_sections.json` 和 `main_zh.md`。中文稿可在投稿包外随交付目录单独提供。
+
+**引文深度**　常规全长稿全文实际引用、去重且逐篇核验的文献 **≥ 30 篇**，推荐 35–55 篇（IEEE TPAMI 45–70 篇）。Introduction 推荐 8–15 篇，Related Work 20–35 篇，Method 与 Experiments 合计 5–12 篇。跨节复用只计一次。Stage 2 按[引文审计](../references/research-and-citation-audit.md)多源检索，建立 35–60 篇的 `verified_references.bib`，区分正式出版与预印本。每条引用紧贴具体论断，缺口须扩检，严禁编造、照抄样文引用串或塞入无关文献。
+
+**中文全文同步**　给出中文标题，逐段翻译从摘要到结论的六板块及其余全文，全部陈列式用 `$$...$$` 保留原编号，逐表转为 Markdown，逐一对齐图注、算法步骤、引文、数字、限定条件及结论末句的具体局限。禁止提纲化、问句、占位符、虚构数字或增强论断。英文修订即同步译稿，按 [Stage 5](../references/release-and-archive.md) 执行 `--min-citations 30 --zh-translation main_zh.md`，中文字符数 ≥ 英文正文词数的 0.7 倍，另须人工核对等义性。
 
 **全文 0 问句**　正文、题名、各级标题（含 `\subsection`、`\paragraph`、`\textbf{...}`）、图表题注、表头和单元格禁用 `?` 与 `？`。内部引导、Research Question 和消融设问全部改为客观陈述句或名词短语，禁止只删问号。`question_mark_count` 必须为 0。
 
-**一式一行一序号**　背景、基线、推导和附录同样适用。每条独立陈列式单占一行，用 `equation` 或 `align` 的独立行自动编号，逐式给唯一 `\label{eq:...}`。禁止用 `,`、`\quad`、`\qquad` 并排多式，禁止在 `equation` 中用 `aligned` 或 `gathered` 打包多式共号。仅单条过长公式本身可续行，续行不得引入新左端变量，整式保留一个编号。禁用 `\[...\]`、`$$...$$`、`equation*`、`align*`、`\nonumber`、`\notag` 及其他无编号陈列式。
+**英文 TeX 一式一行一序号**　背景、基线、推导和附录同样适用。每条独立陈列式单占一行，用 `equation` 或 `align` 的独立行自动编号，逐式给唯一 `\label{eq:...}`。禁止用 `,`、`\quad`、`\qquad` 并排多式，禁止在 `equation` 中用 `aligned` 或 `gathered` 打包多式共号。仅单条过长公式本身可续行，续行不得引入新左端变量，整式保留一个编号。禁用 `\[...\]`、`$$...$$`、`equation*`、`align*`、`\nonumber`、`\notag` 及其他无编号陈列式。
 
 **正文轻行内公式**　以自然连贯的学术英语叙述为主，行内只留原子符号和简单超参标量（如 `$G=4$`、`$\tau=0.7$`）。除简单标量外，含 `=`、`\frac`、`\sum`、`\arg\max`、`\operatorname` 的式子、集合构造式、完整赋值及其他复合式均改用文字或独立编号陈列，长度超过 35 字符的公式一律不得行内放置。行内公式建议每百词 `<2.2` 个，`>3.5` 个禁止。重型行内公式目标为 0，验证器对全稿超过 3 处自动报错，余下 1–3 处也须人工清零。
 
 ## 蓝图与证据规则
 
-- 顶层只写 `schema_version` 和 `master_template_version`（支持 `"3.0"` / `"3.1"` / `"3.2"`，新蓝图两者默认写 `"3.2"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、`sections`。三条路径分别指向真实的 `repo_fact_sheet.json`、`exemplar_dna.json` 和 `suhan-paper-research` 调研证据。核验版本、项目和目标会刊一致。
+- 顶层只写 `schema_version` 和 `master_template_version`（支持 `"3.0"` / `"3.1"` / `"3.2"` / `"3.3"`，新蓝图两者默认写 `"3.3"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、`sections`。三条路径分别指向真实的 `repo_fact_sheet.json`、`exemplar_dna.json` 和 `suhan-paper-research` 调研证据。核验版本、项目和目标会刊一致。
 - `sections` 仅有下述六键。每节的 `rhetorical_plan[]` 依次写段号、动作与待验证命题。`evidence_bindings[]` 用同一段号关联具体断言、来源定位与适用条件。`math_and_figure_slots[]` 记录公式、图表的论证用途、来源和正文引入点。`citation_keys[]` 仅收录核实过的文献键。无图式或无引用时相应数组为 `[]`。仅 `conclusion` 另写 `closing_limitation_spec`。
 - 对实现，沿 `repo_root` 下实际入口定位文件、类或函数、启用配置和版本。对前人工作，回查调研条目指向的原论文、页节或表号。对观测结果，定位运行记录、数据划分、评价脚本、结果文件的行列或样本。对理论结论，定位定义、假设、推导和证明。样文只调节表达。
 - 严格区分文献报告、代码可执行、已运行、实测、理论推导与计划。候选项、脚本和 README 不能独立证明结果。发现同一事实的代码、公式或数值不符，停在该断言并列出冲突位置，待核清后再放行。缺少证据时删去超出证据的主张或保留为待验证问题，禁止用预期值填表。
@@ -136,4 +140,4 @@
 | 3D / World Model | 坐标系、尺度、相机或预测时域 | 视角与序列隔离、误差随时域变化 |
 | 通用 ML 与理论 | 数据生成假设、优化条件、复杂度变量 | 训练与测试隔离、同假设下的界和反例 |
 
-整稿按“标题承诺 → 引言问题 → 相关工作差异 → 方法机制 → 验证证据 → 结论限制”逐条反查。按[仿写协议](../references/exemplar-imitation-protocol.md)在本机逐段逐句对照 [E1]、[E2]、[E3] 原文，记录句法骨架、论证节奏、衔接与取舍。用本项目独立源码、调研、推导或实测证据替换 100% 实质内容，禁止移植措辞、术语、数据和问句修辞。每节依次完整列出三篇原文、[Ours] 全文和逐段逐句仿写对应表。对主稿与三篇全文做 10 词滑动窗口审计，连续重合须少于 10 词。复核篇幅、密度、24 项原创性、[Gemini 四项否决与七维评分](../references/quality-rubric-and-redteam.md)，完成[本机编译及逐页验收](../references/release-and-archive.md)后方可交付。
+整稿按“标题承诺 → 引言问题 → 相关工作差异 → 方法机制 → 验证证据 → 结论限制”逐条反查。按[仿写协议](../references/exemplar-imitation-protocol.md)在本机逐段逐句对照 [E1]、[E2]、[E3] 原文，记录句法骨架、论证节奏、衔接与取舍。用本项目独立源码、调研、推导或实测证据替换 100% 实质内容，禁止移植措辞、术语、数据和问句修辞。每节依次完整列出三篇原文、[Ours] 全文和逐段逐句仿写对应表。对主稿与三篇全文做 10 词滑动窗口审计，连续重合须少于 10 词。复核篇幅、密度、24 项原创性、[Gemini 六项否决与七维评分](../references/quality-rubric-and-redteam.md)，完成[本机编译及逐页验收](../references/release-and-archive.md)后方可交付。
