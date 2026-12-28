@@ -1,18 +1,18 @@
 ---
 name: suhan-paper-writing
-description: Universal SOTA top-venue academic paper writing skill (v3.2) for CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE across AI, ML, Embodied AI, Robotics, 3D, Diffusion, LLM, and Vision. Delivers 3 core outputs (main.tex, locally compiled main.pdf, and section-by-section 3-exemplars-vs-ours exemplar_section_comparison.md) with true sentence/paragraph-level stylistic imitation, automated 10-gram anti-plagiarism check, strict 0-question-marks gate, 1-equation-per-line-1-number + light-inline-math format gates, venue-calibrated full-length word/page budgets, vendored-repo-aware code analysis, decoupled suhan-paper-research pain points, suhan-cvpr-fig Fact Sheet handoff, mandatory Conclusion closing-sentence Limitation gate, and project tmp/ archival.
+description: Universal SOTA top-venue academic paper writing skill (v3.3) for CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE across AI, ML, Embodied AI, Robotics, 3D, Diffusion, LLM, and Vision. Delivers 4 core outputs (main.tex, locally compiled main.pdf, section-by-section 3-exemplars-vs-ours exemplar_section_comparison.md, and complete semantically aligned Chinese Markdown translation main_zh.md) with >= 30 unique verified citations hard gate (target 35-55), true sentence/paragraph-level stylistic imitation, automated 10-gram anti-plagiarism check, strict 0-question-marks gate, 1-equation-per-line-1-number + light-inline-math format gates, venue-calibrated full-length word/page budgets, vendored-repo-aware code analysis, decoupled suhan-paper-research pain points, suhan-cvpr-fig Fact Sheet handoff, mandatory Conclusion closing-sentence Limitation gate, and project tmp/ archival.
 ---
 
-# Suhan Paper Writing（v3.2）— 通用 SOTA 顶会 / 顶刊论文写作 Skill
+# Suhan Paper Writing（v3.3）— 通用 SOTA 顶会 / 顶刊论文写作 Skill
 
-版本：3.2，2026-12-28。在 v3.1 基础上，依据用户针对多场顶会盲测提出的四项硬要求完成关键重构：锁定 **核心三件套交付**（`main.tex`、`main.pdf`、六板块三篇原文并排对照文件 `exemplar_section_comparison.md`）、固化**全文 0 问句**、**公式一式一行一序号 + 正文轻行内公式**、**逐段逐句真仿写 + 10-gram 零抄袭审计**与 **Gemini 四大硬否决评判门控**；前代快照（v2.2 / v3.0 / v3.1）均无损归档于项目 `tmp/`，变更见 [CHANGELOG.md](CHANGELOG.md)。
+版本：3.3，2026-12-28。在 v3.2 基础上，依据用户针对文献深度与中文交付的两项硬要求完成关键升级：固化 **全篇 ≥ 30 篇去重核验文献硬门控**（推荐 **35–55 篇**，Introduction 8–15 篇、Related Work 20–35 篇、Method/Experiments 5–12 篇，IEEE TPAMI 45–70 篇，严禁虚构文献或堆砌凑数），并将每次成稿必交物升级为 **核心四件套**（`main.tex`、`main.pdf`、六板块三篇原文并排对照文件 `exemplar_section_comparison.md` 与**完整等义中文 Markdown 翻译稿 `main_zh.md`**）；前代快照（v2.2 / v3.0 / v3.1 / v3.2）均无损归档于项目 `tmp/`，变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **核心范式：1 个整体母模板 + 3 篇同向顶会小模板（真实逐段逐句句法节奏仿写）+ 100% 源码/实测事实锚定**
-> - **核心三件套交付**：每次成稿交付 ① `main.tex`、② 本机 `pdflatex` 实编 `main.pdf`、③ 私有并排对比文件 `exemplar_section_comparison.md`（按六大板块依次完整陈列 `[E1]`→`[E2]`→`[E3]`→`[Ours]` 原文及逐段逐句仿写对应表，严禁随投稿包外发）。
-> - **四大自动化格式与原创硬门控**：**全文 0 问句（`?` / `？`）**；**公式一行只能有一个且一行一个独立序号**；**正文轻行内公式（禁用重型行内赋值/复合式，默认 `< 2.2` 个/百词）**；**10-gram 零原文抄袭**。
-> - **母模板定骨相**：[master-macro-template.md](templates/master-macro-template.md) 锁定六大逻辑板块的推进链、证据绑定与退出门控。
-> - **3 篇小模板定文风与逐句节奏**：[exemplar-imitation-protocol.md](references/exemplar-imitation-protocol.md) 与 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 从同方向顶会/顶刊论文提取 `exemplar_dna.json` 与本机私有六板块分段原文 `exemplar_sections.json`，**逐段逐句仿写顶会叙事节奏与句法结构，严禁抄袭原文内容、句子、命名或数据**。
-> - **优先级仲裁铁律**：**科学真实性与源码/实测边界 > 母模板与四大格式硬门控 > 目标会刊官方规定 > 3 篇小模板共识 > 单篇小模板特色**。
+> - **核心四件套交付**：每次成稿交付 ① `main.tex`（≥ 30 篇真实核验引文）、② 本机 `pdflatex` 实编 `main.pdf`、③ 私有并排对比文件 `exemplar_section_comparison.md`（按六大板块依次完整陈列 `[E1]`→`[E2]`→`[E3]`→`[Ours]` 原文及逐段逐句仿写对应表，严禁随投稿包外发）、④ **完整中文 Markdown 翻译稿 `main_zh.md`**（非提纲/摘要，完整等义保留六大板块、全部编号公式 `$$...$$`、Markdown 表格、图注、算法步骤、引文标识、全文 0 问句与 Conclusion 末句具体 Limitation；严禁随英文投稿源码包外发）。
+> - **六大自动化格式、引文、中文同步与原创硬门控**：**全文 0 问句（`?` / `？`）**；**公式一行只能有一个且一行一个独立序号**；**正文轻行内公式（禁用重型行内赋值/复合式，默认 `< 2.2` 个/百词）**；**10-gram 零原文抄袭**；**全文去重实引文献 ≥ 30 篇（`--min-citations 30`，零虚构）**；**`main_zh.md` 完整性、0 问句与末句 Limitation 强审计（`--zh-translation`）**。
+> - **母模板定骨相**：[master-macro-template.md](templates/master-macro-template.md) 锁定六大逻辑板块的推进链、文献深度配额、证据绑定与退出门控。
+> - **3 篇小模板定文风与逐句节奏**：[exemplar-imitation-protocol.md](references/exemplar-imitation-protocol.md) 与 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 从同方向顶会/顶刊论文提取 `exemplar_dna.json` 与本机私有六板块原文 `exemplar_sections.json`，**逐段逐句仿写顶会叙事节奏与句法结构，严禁抄袭原文内容、句子、命名或数据**。
+> - **优先级仲裁铁律**：**科学真实性与源码/实测边界 > 母模板与六大自动化硬门控 > 目标会刊官方规定 > 3 篇小模板共识 > 单篇小模板特色**。
 
 ---
 
@@ -50,8 +50,8 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
 
 按 [调研与引文核验](references/research-and-citation-audit.md) 执行（解耦联动，不侵入对方源码）：
 
-- 调用 `suhan-paper-research`（`paper_scout.py` + `ask-sol --research --effort high`）调研目标方向近 2–3 年顶会**真实存在的痛点与反例**（严禁凭空编造假痛点或从模块名倒推痛点），区分正式顶会/顶刊与预印本，产出经过核验的痛点证据表与 `references.bib`。
-- 核对每一条待引用文献的正式录用状态、官方 URL/DOI 与原文论断；禁止从 3 篇小模板直接照搬引用串。
+- 调用 `suhan-paper-research`（`paper_scout.py --top 80` 或按子方向多查询合计召回 60–100 篇候选池 + `ask-sol --research --effort high`）调研目标方向近 2–3 年顶会**真实存在的痛点与反例**（严禁凭空编造假痛点或从模块名倒推痛点），区分正式顶会/顶刊与预印本，构建包含 **35–60 篇核验候选题录**的痛点证据表与 `references.bib`（支撑最终成稿 **≥ 30 篇、推荐 35–55 篇**唯一实引文献）。
+- 核对每一条待引用文献的正式录用状态、官方 URL/DOI 与原文论断；禁止从 3 篇小模板直接照搬引用串，亦禁止为凑引用数堆砌无关文献或使用 `\nocite{*}`。
 
 ### Stage 3：融合生成 `writing_blueprint.json`
 
@@ -69,29 +69,32 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
 |---|---|---|
 | **Method** | [方法：公式与图文自主规划](references/section-playbooks/method-visual-math.md) | **一式一行一序号**（严禁同行多式、严禁 `aligned` 多式合号、严禁无编号陈列式）；**正文轻行内公式**（禁用重型行内公式，以流畅自然英语为主）；建立“源码 ↔ 公式 ↔ 图锚点 ↔ 正文”四元矩阵并输出 `suhan-cvpr-fig` Fact Sheet；工程小瑕疵隔离至 Implementation Details / Appendix |
 | **Experiments** | [实验：盘点与补图推荐](references/section-playbooks/experiments-viz-planner.md) | 严格区分“已有实测数值 / 代码支持未跑日志 / 缺失待补”，**零编造数字**；协议态按可证伪科学假设分组组织基准（禁用问句小标题或问句表项）；按 9 类顶会高频图谱输出补图建议单 |
-| **Introduction & Related Work** | [引言与相关工作](references/section-playbooks/intro-related-work.md) | Intro 基于 `suhan-paper-research` 真实痛点 → 源码解决架构 → 可验证贡献（Research Question 与小标题一律用陈述句，**0 问句**）；Related Work 按路线综合对比最近邻，引用紧贴论断 |
+| **Introduction & Related Work** | [引言与相关工作](references/section-playbooks/intro-related-work.md) | Intro 基于 `suhan-paper-research` 真实痛点 → 源码解决架构 → 可验证贡献（引用 **8–15 篇**，Research Question 与小标题一律用陈述句，**0 问句**）；Related Work 按 3–4 条技术主线综合对比 **20–35 篇**最近邻与基石文献，确保全篇唯一实引 **≥ 30 篇（推荐 35–55 篇）**且引用紧贴论断 |
 | **Title / Abstract / Conclusion** | [题摘与结论](references/section-playbooks/abstract-conclusion.md) | Abstract 走“问题 → 洞察 → 核心机制 → 关键实证”压缩链（0 问句）；**Conclusion 最后一个完整句子必须明确写出真实、具体、可验证的 Limitation** |
 | **全文语言与去 AI 腔** | [反防御性写作与去 AI 腔](references/anti-defensive-writing.md) | 每次调用必读；执行语义级反防御性检查与 0 问句 / 轻行内公式检查，清除 AI 套话与虚高修辞 |
 
-### Stage 5：核心三件套交付、自动化硬审计、本地编译渲染与 Gemini 严审
+### Stage 5：核心四件套交付、自动化硬审计、本地编译渲染与 Gemini 严审
 
-1. **必交核心三件套（`main.tex` + `main.pdf` + `exemplar_section_comparison.md`）**：
+1. **必交核心四件套（`main.tex` + `main.pdf` + `exemplar_section_comparison.md` + `main_zh.md`）**：
    - 按 [exemplar-imitation-report-template.md](templates/exemplar-imitation-report-template.md) 产出 `exemplar_section_comparison.md`：严格按六大板块（Abstract → Introduction → Related Work → Method → Experiments → Conclusion）依次完整陈列 **`[E1]` 原文 → `[E2]` 原文 → `[E3]` 原文 → `[Ours]` 本文全文 → 逐段逐句仿写对应核对表**（本机私有对照文件，投稿源码包自动排除）。
-2. **运行 v3.2 只读静态硬审计脚本**：
+   - 依据定稿后的 `main.tex` 生成**完整中文 Markdown 翻译稿 `main_zh.md`**：逐板块、逐段、逐句完整等义翻译（**严禁写成大纲、缩写或删节版**），完整保留六大板块标题、全部独立编号公式（`$$...$$` + 原编号）、全部 Markdown 表格与图注、算法步骤与引文键/编号，同样满足全文 **0 问句（`?` / `？`）**、0 占位符且 Conclusion 最后一句明确写出具体可验证 Limitation（本机阅读件，英文投稿源码包自动排除）。
+2. **运行 v3.3 只读静态硬审计脚本**：
    ```bash
    python3 scripts/validate_paper_structure.py <draft.tex> \
      --scope paper --bib <references.bib> \
      --venue <cvpr|iccv|eccv|neurips|iclr|icml|acl|emnlp|ieee|auto> \
      --blueprint <work_dir>/writing_blueprint.json \
      --comparison-report <work_dir>/exemplar_section_comparison.md \
-     --exemplar-sections <work_dir>/exemplars/exemplar_sections.json --json
+     --exemplar-sections <work_dir>/exemplars/exemplar_sections.json \
+     --min-citations 30 \
+     --zh-translation <work_dir>/main_zh.md --json
    ```
-   - 自动硬拦截：**任何正文/标题/图注/表格问句（`question_mark_count == 0`）**、**同行多式 / `aligned` 多式合号 / 无编号陈列式（`display_equation_violations == 0`）**、**重型行内公式 > 3 或行内公式密度 > 3.5/百词**、**10-gram 连续抄袭重合（`max_exemplar_overlap_words < 10`）**、**并排对照报告六板块缺失/未填占位符**、Conclusion 末句 Limitation 缺口、BibTeX 未定义与单/双栏薄稿告警。
-3. **本机 `pdflatex` + `bibtex` 渲染编译与 Gemini 四大硬否决终审**：
-   - 执行 `pdflatex` → `bibtex` → `pdflatex` → `pdflatex` 实编生成 `main.pdf`，核查 0 未定义引用、0 `??`、0 严重越栏并逐页视觉检查公式单行排版与行文清爽度；
-   - 按 [7 维红队 Rubric](references/quality-rubric-and-redteam.md) 由 Gemini 逐板块对照 `[E1/E2/E3]` 原文严格审核逐段逐句仿写一致度、0 问句、公式与行内数学格式及 PDF 版面（必要时追加 `ask-sol --review --effort high` 只读复审）：总分 ≥85、全维合格且零【挡上线】项方可放行。
+   - 自动硬拦截：**全文唯一实引文献 `< 30` 篇（`unique_citations_count < 30`，排除 `\nocite`）**、**`main_zh.md` 缺失/节选过短/占位符/缺板块/含问句/末句 Limitation 缺口**、**任何正文/标题/图注/表格问句（`question_mark_count == 0`）**、**同行多式 / `aligned` 多式合号 / 无编号陈列式（`display_equation_violations == 0`）**、**重型行内公式 > 3 或行内公式密度 > 3.5/百词**、**10-gram 连续抄袭重合（`max_exemplar_overlap_words < 10`）**、**并排对照报告六板块缺失/未填占位符**、Conclusion 末句 Limitation 缺口、BibTeX 未定义与单/双栏薄稿告警（Introduction `< 5` 篇或 Related Work `< 15` 篇亦自动告警）。
+3. **本机 `pdflatex` + `bibtex` 渲染编译与 Gemini 六大硬否决终审**：
+   - 执行 `pdflatex` → `bibtex` → `pdflatex` → `pdflatex` 实编生成 `main.pdf`，核查 0 未定义引用、0 `??`、0 严重越栏并逐页视觉检查公式单行排版、30+ 条参考文献渲染与行文清爽度；
+   - 按 [7 维红队 Rubric](references/quality-rubric-and-redteam.md) 由 Gemini 逐板块对照 `[E1/E2/E3]` 原文严格审核逐段逐句仿写一致度、文献引用深度（≥ 30 篇真实核验）、`main_zh.md` 完整忠实翻译、0 问句、公式与行内数学格式及 PDF 版面（必要时追加 `ask-sol --review --effort high` 只读复审）：总分 ≥85、全维合格且零【挡上线】项方可放行。
 4. **源码包隔离与 `tmp/` 无损归档**：
-   - 按 [交付、编译与无损归档](references/release-and-archive.md) 交付对外投稿包（自动剔除 `exemplar_section_comparison.md` 与 `exemplar_sections.json`），论文更新验收后将前代/废弃稿件与缓存无损移入该项目目录的 `tmp/suhan-paper-writing/`（**禁止永久删除，不移入系统废纸篓**）。
+   - 按 [交付、编译与无损归档](references/release-and-archive.md) 交付对外投稿包（自动剔除 `exemplar_section_comparison.md`、`exemplar_sections.json` 与 `main_zh.md`），论文更新验收后将前代/废弃稿件与缓存无损移入该项目目录的 `tmp/suhan-paper-writing/`（**禁止永久删除，不移入系统废纸篓**）。
 
 ---
 

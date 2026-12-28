@@ -1,3 +1,17 @@
+# v3.3 — 2026-12-28
+
+依据用户对文献调研深度与中文交付物的两项硬要求，完成引文深度硬门控与核心四件套升级；旧版 v3.2 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.2-backup/`。
+
+- **顶会文献调研深度硬门控（全篇 ≥ 30 篇去重核验实引，推荐 35–55 篇）**：
+  - 在 `SKILL.md`、`templates/master-macro-template.md`、`references/venue-profiles.md`、`references/research-and-citation-audit.md` 与 `references/section-playbooks/intro-related-work.md` 中固化顶会级引文预算：Stage 2 使用 `paper_scout.py --top 80`（或多子查询叠加召回 60–100 篇候选池）构建 **35–60 篇核验候选题录**；成稿分节配额要求 Introduction **8–15 篇**、Related Work 跨 3–4 条主线 **20–35 篇**、Method & Experiments **5–12 篇**，全篇去重实引 **≥ 30 篇（推荐 35–55 篇，IEEE TPAMI 45–70 篇）**，严禁编造 BibTeX、无关堆砌或 `\nocite{*}` 凑数。
+  - `scripts/validate_paper_structure.py` 新增 `--min-citations <int>`（默认 `30`，`0` 显式关闭），统计 `unique_citations_count`（排除 `\nocite`）、`intro_citation_count`、`related_work_citation_count` 与 `min_citations`；全长论文低于阈值硬报错，Introduction `< 5` 或 Related Work `< 15` 自动告警。
+- **核心四件套交付：新增完整中文 Markdown 翻译稿 (`main_zh.md`)**：
+  - 将 Skill 每次成稿必交物由三件套升级为**核心四件套**：`main.tex`、`main.pdf`、`exemplar_section_comparison.md` 与 **`main_zh.md`**（完整等义中文翻译稿，严禁缩写成提纲/摘要，须完整保留六大板块、全部编号公式 `$$...$$`、Markdown 表格、图注、算法步骤、引文标识、0 问句与 Conclusion 末句具体 Limitation；英文对外投稿源码包自动排除 `main_zh.md` 与私有对照件）。
+  - `scripts/validate_paper_structure.py` 新增 `--zh-translation <path>`，自动审计 `main_zh.md` 非空、0 占位符、六板块齐全、0 中英文问句（`?`/`？`）、Conclusion 末句通过中英双语 `concrete_limitation()` 强语义检查、汉字字数对等度（`zh_char_count >= int(word_count * 0.7)`）及公式/表格同步告警，输出 `zh_translation_checked` 与 `zh_char_count`。
+- **Schema、脚本版本与 Gemini 六大独立否决门控同步升级**：
+  - `templates/micro-exemplar-schema.json`、`scripts/exemplar_scout.py` 与 `scripts/validate_paper_structure.py` 同步升级至 `schema_version: "3.3"`（Schema 向下兼容 `["3.0", "3.1", "3.2", "3.3"]`）；`references/quality-rubric-and-redteam.md` 将 Gemini 独立否决门控由 4 项扩展至 **6 项**（新增引文深度 `< 30` 否决与 `main_zh.md` 缺失/节选/失真否决）。
+  - 纯标准库 `unittest` 扩展至 **105 项**全部通过（覆盖 `--min-citations` 边界、`\nocite` 隔离、分节引文告警、`--zh-translation` 完整性/问句/占位符/中文空泛局限拦截与多版本 Schema 校验）。
+
 # v3.2 — 2026-12-28
 
 依据用户对多场顶会盲测初稿的深度批注，完成四项核心硬门控升级与核心三件套交付重构；旧版 v3.1 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.1-backup/`。
