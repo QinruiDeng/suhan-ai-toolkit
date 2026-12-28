@@ -252,6 +252,25 @@ https://example.com/?a=b 10.5678/item?x
         _, errs_one, _ = self.audit(paper(), 'paper', samples=one)
         self.assertIn("requires 3 distinct exemplars", errs_one)
 
+        # 6. Round 2 hardening: repeated \input, inequality \notag & split, CJK duplicate exemplars, non-填 template placeholders.
+        self.put("five.tex", "alpha beta gamma delta epsilon ")
+        rep_draft = paper().replace("Intro.", r"Intro. \input{five}\input{five}")
+        s_rep = self.sample_sections({'abstract': ['alpha beta gamma delta epsilon alpha beta gamma delta epsilon']},
+                                     {'abstract': ['unique second paper text here']},
+                                     {'abstract': ['unique third paper text here']})
+        stats_rep, errs_rep, _ = self.audit(rep_draft, 'paper', samples=s_rep)
+        self.assertEqual(stats_rep['max_exemplar_overlap_words'], 10, errs_rep)
+        for ineq in (r"\begin{equation}x\leq 1\notag\end{equation}",
+                     r"\begin{equation}\begin{split}a &= 1\\b &\leq 2\end{split}\end{equation}"):
+            with self.subTest(ineq=ineq):
+                self.assertGreaterEqual(self.audit(paper(method=ineq), 'paper')[0]['display_equation_violations'], 1)
+        cjk_dup = self.sample_sections({'abstract': ['中文重复样文内容测试']},
+                                       {'abstract': ['中文重复样文内容测试']},
+                                       {'abstract': ['中文重复样文内容测试']})
+        self.assertIn("Duplicate exemplar content", self.audit(paper(), 'paper', samples=cjk_dup)[1])
+        partial_tpl = self.put("partial_tpl.md", tpl.replace("P〈填〉 S〈填〉", "P01 S1").replace("〈填〉", "ok"))
+        self.assertTrue(any("placeholder" in e.lower() for e in self.check(paper(), imitation_report=partial_tpl)[0]))
+
     def test_conclusion_positive(self):
         for last in (
             "We are limited in dim light, e.g., indoor scenes.",

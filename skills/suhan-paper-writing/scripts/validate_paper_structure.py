@@ -266,9 +266,8 @@ def _expand_tex_inputs(raw, base_dir, seen=None):
             except OSError:
                 continue
             if resolved.is_file() and (resolved == base or base in resolved.parents) and resolved not in seen:
-                seen.add(resolved)
                 try:
-                    return _expand_tex_inputs(resolved.read_text(encoding='utf-8'), base, seen)
+                    return _expand_tex_inputs(resolved.read_text(encoding='utf-8'), base, seen | {resolved})
                 except (OSError, UnicodeError):
                     return match[0]
         return match[0]
@@ -377,8 +376,8 @@ def audit_questions(text, errors):
     count = 0
     for number, line in enumerate(visible.split('\n'), 1):
         for match in re.finditer('[?？]', line):
-            snippet = line[max(0, match.start()-50):match.end()+20].strip()
-            errors.append(f'line {number}: rhetorical question mark {match[0]!r} found in {snippet!r}; '
+            snippet = line[max(0, match.start()-18):match.end()+6].strip()
+            errors.append(f'line {number}: rhetorical question mark {match[0]!r} near {snippet!r}; '
                           'rewrite as a declarative academic statement')
             count += 1
     return count
@@ -401,8 +400,11 @@ def _top_level(expr):
     return ''.join(result)
 
 
+REL_OP = r':?=|\\(?:triangleq|leq?|geq?|approx|equiv|sim)(?![a-zA-Z])|[<>]'
+
+
 def _independent_equation(fragment):
-    operator = re.search(r':?=|\\triangleq(?![a-zA-Z])', fragment)
+    operator = re.search(REL_OP, fragment)
     if not operator:
         return False
     lhs = fragment[:operator.start()].replace('&', '').strip()
@@ -432,11 +434,12 @@ def audit_equations(text, scope, errors):
             row_number = number + row[:len(row)-len(row.lstrip())].count('\n')
             number += row.count('\n')
             expr = re.sub(r'\\(?:nonumber|notag)\b', '', row.partition(r'\condition{}')[0])
-            # Collapse standard alignment markers '&=' so '&' only separates distinct columns/equations.
-            expr = re.sub(r'&\s*(:?=|\\triangleq(?![a-zA-Z]))', r' \1 ', expr)
+            # Collapse standard alignment markers '&=' / '&\le' so '&' only separates distinct columns/equations.
+            expr = re.sub(rf'&\s*({REL_OP})', r' \1 ', expr)
             parts = re.split(r'[,;]|\\(?:q?quad\b|hspace\*?\s*\{\})|&', expr)
+            eq_only = sum(bool(re.search(r':?=|\\triangleq(?![a-zA-Z])', p)) and _independent_equation(p) for p in parts)
             count = sum(_independent_equation(part) for part in parts)
-            if count >= 2:
+            if eq_only >= 2:
                 errors.append(f'line {row_number}: multiple equations on one display line; '
                               'use one equation per line with its own number')
             if count:
@@ -664,7 +667,7 @@ def markdown_rows(text):
         previous = cells
 
 
-REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]*填[^〉\n]*〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b')
+REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]{1,80}〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b')
 
 
 def _substantive_cell(cell):
@@ -845,11 +848,12 @@ def audit_exemplar_overlap(text, path, errors, scope='paper'):
                 errors.append(f'Invalid exemplar paragraphs for {name} in {key}')
                 continue
             paragraphs.extend(body)
-        words = _english_words(_trim_back_matter('\n'.join(paragraphs)))
+        joined_text = _trim_back_matter('\n'.join(paragraphs))
+        words = _english_words(joined_text)
         if not any(p.strip() for p in paragraphs):
             errors.append(f'No exemplar text available for overlap audit: {name}')
             continue
-        digest = tuple(words[:40])
+        digest = tuple(PROSE_WORD.findall(unicodedata.normalize('NFKC', joined_text).lower())[:40])
         if scope == 'paper' and digest and digest in seen_digests:
             errors.append(f'Duplicate exemplar content in exemplar_sections.json: {name}')
         seen_digests.add(digest)

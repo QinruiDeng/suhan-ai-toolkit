@@ -542,6 +542,25 @@ def pdf_header_text(path, check_arxiv=False):
     return "\n".join(c for c in chunks if c)
 
 
+def _harvest_header_ids(path, extra_exclusions):
+    if extra_exclusions is None:
+        return
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        header = pdf_header_text(path, check_arxiv=True)
+    else:
+        try:
+            with path.open("rb") as fh:
+                header = fh.read(2048).decode("utf-8-sig", "replace")
+        except OSError:
+            return
+    header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^(?:#{1,6}\s+)?(?:abstract|references)\b',
+                      header, maxsplit=1, flags=re.I | re.M)[0]
+    for key in identifiers(header):
+        if key.startswith(("doi:", "arxiv:")):
+            extra_exclusions.append(key.split(":", 1)[1])
+
+
 def _local_header(path, exclusions, extra_exclusions=None):
     """Return only header metadata, or None if the path or header is excluded."""
     blocked, fragments = exclusion_parts(exclusions)
@@ -551,6 +570,7 @@ def _local_header(path, exclusions, extra_exclusions=None):
     # so saving reference papers inside a project folder named after the target does not false-exclude them.
     if (fkey in blocked or matches_exclusion([str(path), str(path.resolve()), uri], blocked, set())
             or matches_exclusion([path.name, path.stem], blocked, fragments)):
+        _harvest_header_ids(path, extra_exclusions)
         return None
     suffix = path.suffix.lower()
     if suffix == ".pdf":
