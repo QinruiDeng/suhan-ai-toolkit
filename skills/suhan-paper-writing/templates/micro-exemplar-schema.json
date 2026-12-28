@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "suhan-paper-writing v3.1 · 三篇同向论文的结构、篇幅与风格记录",
+  "title": "suhan-paper-writing v3.2 · 三篇同向论文的结构、篇幅与风格记录",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -8,7 +8,7 @@
     "exemplars", "synthesized_style_contract"
   ],
   "properties": {
-    "schema_version": { "enum": ["3.0", "3.1"] },
+    "schema_version": { "enum": ["3.0", "3.1", "3.2"] },
     "selection_mode": { "enum": ["auto_scouted", "user_provided", "hybrid"] },
     "excluded_blind_targets": {
       "description": "盲测排除标识，合并版本与别名后去重。无盲测时为空数组。",

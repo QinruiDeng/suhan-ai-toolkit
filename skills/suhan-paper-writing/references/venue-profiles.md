@@ -1,4 +1,4 @@
-# 六大会刊体系的写作与版式校准 · v3.1
+# 六大会刊体系的写作与版式校准 · v3.2
 
 **以当年官方 Author Kit 为准。** 下表按列明的主会研究论文或期刊常规稿校准。先核对 `target_venue` 的年份、赛道、稿型和提交阶段，再打开该行官方指南、模板样例与提交表。工作坊、短文、数据集专轨、综述及特刊不得直接沿用主会长文预算。若当届规则有变，更新本次写作计划，并记录所依据的官方条款位置。
 
@@ -43,8 +43,22 @@
 | CVPR / ICCV / ECCV | 总览图、可比主表、关键消融与失败样本，切换单栏时重排子图和公式 | 更多视角、案例与实现细节 |
 | NeurIPS | 贡献类型对应的假设、对照、统计可信度及清单所指证据 | 长证明、超参数搜索细节、扩展分组 |
 | ICLR | 可检验的机制假设、关键推导、证伪实验与复现路径 | 完整证明、补充诊断和运行说明 |
-| ICML | 明确定义、主命题与条件、关键算法和验证，双栏下拆分长式 | 非核心引理、更多数据划分与重复试验 |
+| ICML | 明确定义、主命题与条件、关键算法和验证，双栏长式仅续写同一关系，不引入新左端变量 | 非核心引理、更多数据划分与重复试验 |
 | ACL / EMNLP | 任务设定、相关工作、语言覆盖与评价有效性，保留独立限制章节 | 完整提示、标注手册、逐类别错误分析 |
 | TPAMI / Transactions | 相对前作的实质增量、完整技术链、系统验证及部署边界 | 扩展表格、视频和不影响主结论的推导 |
+
+## Stage 5 全文验证与交付
+
+核心三件套为 `main.tex`、本机 `pdflatex` 实编的 `main.pdf` 和 [`exemplar_section_comparison.md`](../templates/exemplar-imitation-report-template.md)。对照件与 `exemplars/exemplar_sections.json` 仅限本机私有创作与审稿，严禁上传或外发。打包投稿 `source.zip` 时按文件名自动排除任意层级的 `exemplar_section_comparison.md` 与 `exemplar_sections.json`，复查包内清单，命中即退回。
+
+按[交付流程](release-and-archive.md)设置验证器绝对路径 `validator` 和目标会刊 `VENUE`，在论文项目根目录执行。
+
+```bash
+python3 "$validator" main.tex --scope paper --bib references.bib \
+  --venue "$VENUE" --blueprint writing_blueprint.json \
+  --comparison-report exemplar_section_comparison.md --exemplar-sections exemplars/exemplar_sections.json --json
+```
+
+**Stage 5 全文门控**　`question_mark_count` 必须为 0，核查正文、各级标题、图表题注与表格单元格。`display_equation_violations` 必须无违规，按[数学手册](section-playbooks/method-visual-math.md)复查一式一行一序号、唯一标签与轻行内公式。`heavy_inline_math_count` >3 或 `inline_math_per_100_words` >3.5 自动报错，人工清除所有重型行内公式，密度建议 <2.2 个/百词。`max_exemplar_overlap_words` 必须 <10，逐句核实三篇原文与初稿的风格对应和独立证据。缺六板块对照、任一报错、未实编或版面有缺陷均不得放行。
 
 **提交前检查**　以目标模板渲染的 PDF 逐页核对正文截止处、题注、匿名信息、补充材料归属和声明位置。检查清单中的每项回答均须能回指正文或可用材料。超页优先删重复叙述，禁止压缩页边距、字号或行距，禁止把判断贡献所需的证据藏入附录。
