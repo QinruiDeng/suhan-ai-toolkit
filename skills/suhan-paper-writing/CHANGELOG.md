@@ -12,7 +12,7 @@
   - `scripts/validate_paper_structure.py` 新增 `--zh-translation <path>`，自动审计 `main_zh.md` 非空、0 占位符、六板块齐全、0 中英文问句（`?`/`？`）、Conclusion 末句通过中英双语 `concrete_limitation()` 强语义检查、汉字字数对等度（`zh_char_count >= int(word_count * 0.7)`）及公式/表格同步告警，输出 `zh_translation_checked` 与 `zh_char_count`。
 - **Schema、脚本版本与 Gemini 六大独立否决门控同步升级**：
   - `templates/micro-exemplar-schema.json`、`scripts/exemplar_scout.py` 与 `scripts/validate_paper_structure.py` 同步升级至 `schema_version: "3.3"`（Schema 向下兼容 `["3.0", "3.1", "3.2", "3.3"]`）；`references/quality-rubric-and-redteam.md` 将 Gemini 独立否决门控由 4 项扩展至 **6 项**（新增引文深度 `< 30` 否决与 `main_zh.md` 缺失/节选/失真否决）。
-  - 纯标准库 `unittest` 扩展至 **105 项**全部通过（覆盖 `--min-citations` 边界、`\nocite` 隔离、分节引文告警、`--zh-translation` 完整性/问句/占位符/中文空泛局限拦截与多版本 Schema 校验）。
+  - 纯标准库 `unittest` 扩展至 **118 项**全部通过（覆盖 `--min-citations` 无条件整稿硬门控、`\iffalse` / YAML frontmatter / LaTeX 引号隔离、分节引文告警、`--zh-translation` 完整性/问句/中英文占位符/空板块/中文否定与空泛局限拦截、精确整数汉字字数下限、公式/表格数量同步告警与多版本 Schema 校验）。
 
 # v3.2 — 2026-12-28
 
