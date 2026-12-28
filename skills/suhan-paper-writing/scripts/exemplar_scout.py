@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -17,8 +18,9 @@ from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from validate_paper_structure import (CITATION, DISPLAY, SECTIONS, brace_group, clean_heading,
-                                      count_prose_words, partition_section_bodies, prose, strip_comments)
+from validate_paper_structure import (CITATION, CODE, DISPLAY, INLINE, NON_PROSE_ENV, PROSE_WORD,
+                                      SECTIONS, brace_group, clean_heading, count_prose_words,
+                                      partition_section_bodies, prose, strip_comments)
 
 
 API = {
@@ -198,7 +200,7 @@ def rank(rows, exclusions, venues, target, since):
 
 def fetch(source, params):
     request = urllib.request.Request(API[source] + "?" + urlencode(params),
-                                     headers={"User-Agent": "PaperWritingExemplarScout/3.1"})
+                                     headers={"User-Agent": "PaperWritingExemplarScout/3.2"})
     for attempt in range(3):
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
@@ -338,18 +340,116 @@ def density(body, tex=True):
     }
 
 
-def section_dna(text=None, tex=True):
-    partitioned = {name: [] for name in SECTIONS}
-    if text is not None:
-        # Plain text and pdftotext commonly use a bare, numbered section title.
+def _plain_pages(text):
+    # Embedded font glyphs may decode to control codes. Keep the page and line boundaries.
+    text = re.sub(r'[\x00-\x08\x0b\x0e-\x1f\x7f]', ' ', text)
+    pages = [p.strip().splitlines() for p in unicodedata.normalize("NFKC", text).split("\f") if p.strip()]
+    edges = Counter(line.strip() for page in pages for line in set((page[0], page[-1])))
+    cleaned = []
+    for page in pages:
         lines = []
-        for line in text.splitlines():
-            title = clean_heading(line)
-            if not line.startswith(("#", "\\")) and (title in {"references", "bibliography", "appendix"} or
-                    any(re.fullmatch(pattern, title) for pattern in SECTIONS.values())):
-                line = "# " + line
+        for i, line in enumerate(page):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                lines.append(line)
+                continue
+            if (i in (0, len(page)-1) and edges[line] > 1 and len(line) < 150
+                    or re.fullmatch(r'(?i)(?:page\s*)?[-–]?\s*\d+(?:\s*(?:of|/)\s*\d+|\.\d+)?\s*[-–]?', line)
+                    or re.search(r'^(?:Proceedings of the |Published as a conference paper at |Preprint$)'
+                                 r'|©\s*\d{4}\s+Association for Computational Linguistics', line, re.I)):
+                continue
             lines.append(line)
-        partitioned = partition_section_bodies("\n".join(lines), SECTIONS)
+        cleaned.append('\n'.join(lines).strip())
+    return '\n'.join(cleaned)
+
+
+def _partition(text, tex):
+    pdf = not tex and '\f' in text
+    if tex:
+        text = strip_comments(text)
+    else:
+        text = _plain_pages(text)
+    text = CODE.sub('\n', text)
+    lines = []
+    # PDF small caps can arrive as "R ELATED W ORK", with a detached section number.
+    aliases = {normalized(t): t for t in (*SECTIONS, 'method', 'methods', 'related works',
+               'approach', 'evaluation', 'conclusions', 'references', 'bibliography', 'appendix',
+               'acknowledgments', 'acknowledgment', 'limitations', 'limitation')}
+    current = None
+    for line in text.splitlines():
+        title = clean_heading(line)
+        if not tex and not line.startswith(("#", "\\")):
+            if line.isupper():
+                # Resolve these before interpreting a standalone I or C as a Roman numeral.
+                title = aliases.get(normalized(re.sub(r'^\d+\.?\s+', '', line)), title)
+            # Some papers name the contribution itself instead of using "Method".
+            if (current == 'related work' and line.isupper()
+                    and normalized(title).endswith(('platform', 'architecture', 'framework', 'llm'))):
+                title = 'method'
+        bucket = next((k for k, p in SECTIONS.items() if re.fullmatch(p, title)), None)
+        if not line.startswith(("#", "\\")) and (title in aliases.values() or bucket):
+            if pdf and current == 'experiments' and bucket == 'methodology':
+                continue
+            current = bucket
+            line = "# " + title
+        lines.append(line)
+    return partition_section_bodies("\n".join(lines), SECTIONS)
+
+
+def _pdf_paragraphs(body):
+    """Discard isolated labels and table columns around long PDF prose blocks."""
+    body = re.sub(r'(?<=[A-Za-z])-\s*\n\s*(?=[a-z])', '', body)
+    blocks = [p.strip() for p in re.split(r'\n\s*\n', body) if p.strip()]
+    long_prose = any(len(PROSE_WORD.findall(p)) >= 50 for p in blocks)
+    fragments = [len(p) < 250 and not re.search(r'[.!?。！？]["”]?$|[\u3400-\u9fff]', p) for p in blocks]
+    for i, block in enumerate(blocks):
+        if re.match(r'^(?:Figure|Table) \d+[:.]', block):
+            # A caption and the following paragraph can be emitted as one block.
+            _, boundary, block = block.partition('.\n')
+            if not boundary or not block.strip():
+                continue
+        if long_prose:
+            words = PROSE_WORD.findall(block)
+            # Runs of short, unfinished strings are characteristic of diagrams and table rows.
+            if (fragments[i] and (i and fragments[i-1] or i+1 < len(blocks) and fragments[i+1])
+                    or block.endswith(('...', '…'))):
+                continue
+            if re.match(r'^(?:Image|Instruction|Step)\s*\d*\s*:', block, re.I):
+                continue
+            if len(words) < 6 and not re.search(r'[!?。！？]|[a-z]\.$', block):
+                continue
+            if (len(words) < 50 and (block.startswith(('...', '…')) or re.search(r'[↑↓]', block)
+                    or len(re.findall(r'\d+', block)) > len(words) / 3
+                    or len(re.findall(r'\b[a-z]{2,}\b|[\u3400-\u9fff]', block)) < len(words) / 3)):
+                continue
+        yield block
+
+
+def extract_sections_text(text, tex=True) -> dict[str, list[str]]:
+    partitioned = _partition(text, tex)
+    pdf = not tex and '\f' in text
+    sections = {name: [] for name in SCHEMA_SECTIONS}
+    for name, bodies in partitioned.items():
+        paragraphs = sections[SECTION_NAMES.get(name, name)]
+        for body in bodies:
+            body = NON_PROSE_ENV.sub('\n\n', body)
+            body = re.sub(r'^[ \t]*(?:#{1,6}\s+.*|\|.*\|)[ \t]*$', '\n', body, flags=re.M)
+            body = INLINE.sub(' ', body)
+            for paragraph in _pdf_paragraphs(body) if pdf else re.split(r'\n\s*\n|\\par\b', body):
+                paragraph = re.sub(r'(?<=[A-Za-z])[-\u00ad]\s*\n\s*(?=[a-z])', '', paragraph)
+                paragraph = re.sub(r'(?<=[\u3400-\u9fff。，])\s*\n\s*(?=[\u3400-\u9fff])', '', paragraph)
+                clean = prose(BRACKET_CITATION.sub('', paragraph))
+                clean = re.sub(r'\s+([.,;:!?。，、；：！？])', r'\1', clean)
+                if PROSE_WORD.search(clean):
+                    paragraphs.append(clean)
+    if pdf and any(len(PROSE_WORD.findall(p)) >= 80 for p in sections["abstract"]):
+        # In two-column proceedings the adjacent diagram may sit between Abstract and Introduction.
+        sections["abstract"] = [p for p in sections["abstract"] if len(PROSE_WORD.findall(p)) >= 40]
+    return sections
+
+
+def section_dna(text=None, tex=True):
+    partitioned = _partition(text or "", tex)
     dna = {}
     for name in SECTIONS:
         key = SECTION_NAMES.get(name, name)
@@ -367,7 +467,7 @@ def pdf_text(path):
         try:
             data = subprocess.run([binary, "-enc", "UTF-8", str(path.resolve()), "-"],
                                   capture_output=True, timeout=30, check=True).stdout.decode("utf-8")
-            if len(re.findall(r'[^\W\d_]', data)) >= 10 and not re.search(r'[\x00-\x08\ufffd]', data):
+            if len(re.findall(r'[^\W\d_]', data)) >= 10 and not re.search(r'[\x00\ufffd]', data):
                 return data
         except (subprocess.SubprocessError, OSError, UnicodeError):
             pass
@@ -379,13 +479,18 @@ def _header_title(header, suffix):
         command = re.search(r'\\title\s*(?=\{)', header)
         group = brace_group(header, command.end()) if command else None
         return prose(group[0]) if group else ""
+    if suffix == '.pdf':
+        header = re.sub(r'(?im)^preprint\s*', '', header).strip()
+        lines = header.splitlines()
+        if len(lines) >= 2 and lines[1].strip() and not re.search(r'[\d@*]', lines[1]):
+            return ' '.join(lines[:2])[:300]
     first = next((ln.strip(" #\t") for ln in header.splitlines() if ln.strip()), "")
     if first and not any(re.fullmatch(p, clean_heading(first)) for p in SECTIONS.values()):
         return first[:300]
     return ""
 
 
-def pdf_header_text(path):
+def pdf_header_text(path, check_arxiv=False):
     """Read only PDF metadata or page-1 title header before deciding whether to parse full text."""
     chunks = []
     pdfinfo = shutil.which("pdfinfo")
@@ -401,38 +506,53 @@ def pdf_header_text(path):
     pdftotext = shutil.which("pdftotext")
     if pdftotext:
         try:
-            page1 = subprocess.run([pdftotext, "-f", "1", "-l", "1", "-enc", "UTF-8", str(path.resolve()), "-"],
+            page1 = subprocess.run([pdftotext, "-f", "1", "-l", "1", "-W", "1200", "-H", "160",
+                                    "-enc", "UTF-8", str(path.resolve()), "-"],
                                    capture_output=True, timeout=15, check=True).stdout.decode("utf-8", "replace")
             head = re.split(r'\b(?:abstract|1\.?\s+introduction)\b', page1[:2048], maxsplit=1, flags=re.I)[0]
             chunks.append(head[:1024])
+            if check_arxiv:
+                # arXiv stamps run vertically along the left page margin, outside the title crop.
+                margin = subprocess.run([pdftotext, "-f", "1", "-l", "1", "-W", "65", "-H", "1000",
+                                         "-enc", "UTF-8", str(path.resolve()), "-"],
+                                        capture_output=True, timeout=15, check=True).stdout.decode("utf-8", "replace")
+                chunks.extend("arXiv:" + identifier for identifier in ARXIV.findall(margin))
         except (subprocess.SubprocessError, OSError):
             pass
     return "\n".join(c for c in chunks if c)
 
 
-def _local_exemplar_excluded(path, exclusions):
-    if not exclusions:
-        return False
+def _local_header(path, exclusions):
+    """Return only header metadata, or None if the path or header is excluded."""
     blocked, fragments = exclusion_parts(exclusions)
     uri = path.resolve().as_uri()
     values = [str(path), str(path.resolve()), path.name, path.stem, uri]
     if matches_exclusion(values, blocked, fragments):
-        return True
-    with path.open("rb") as fh:
-        header = fh.read(2048).decode("utf-8", "replace")
+        return None
     suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        header = pdf_header_text(path, check_arxiv=any(k.startswith("arxiv:") for k in blocked))
+    else:
+        with path.open("rb") as fh:
+            header = fh.read(2048).decode("utf-8-sig", "replace")
+            # A long package preamble can push the title beyond the initial header.
+            if (suffix == ".tex" and r"\documentclass" in header and not _header_title(header, suffix)
+                    and not re.search(r'\\(?:begin\s*\{document\}|section\b)', header)):
+                for line in fh:
+                    header += line.decode("utf-8", "replace")
+                    if (re.search(r'\\(?:begin\s*\{document\}|section\b)', header)
+                            or _header_title(header, suffix)):
+                        break
+    header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^(?:#{1,6}\s+)?(?:abstract|references)\b',
+                      header, maxsplit=1, flags=re.I | re.M)[0]
     title = _header_title(header, suffix)
     values.extend((title, header))
     if matches_exclusion(values, blocked, fragments):
-        return True
-    if suffix == ".pdf":
-        pdf_head = pdf_header_text(path)
-        if pdf_head and matches_exclusion([_header_title(pdf_head, ".txt"), pdf_head], blocked, fragments):
-            return True
-    return False
+        return None
+    return header
 
 
-def user_exemplar(value, exclusions=None):
+def user_exemplar(value, exclusions=None, *, metadata_only=False):
     path = Path(value).expanduser()
     if not path.is_file():
         arxiv = next((k[6:] for k in identifiers(value) if k.startswith("arxiv:")), None)
@@ -447,38 +567,31 @@ def user_exemplar(value, exclusions=None):
     suffix = path.suffix.lower()
     if suffix not in {".tex", ".md", ".txt", ".pdf"}:
         raise ValueError(f"unsupported exemplar: {path}")
-    if _local_exemplar_excluded(path, exclusions or []):
+    header = _local_header(path, exclusions or [])
+    if header is None:
         return None
-    text = pdf_text(path) if suffix == ".pdf" else path.read_text(encoding="utf-8-sig")
-    title = path.stem
-    if text:
-        if suffix == ".tex":
-            text = strip_comments(text)
-        command = re.search(r'\\title\s*(?=\{)', text)
-        group = brace_group(text, command.end()) if command else None
-        if group:
-            title = prose(group[0])
-        elif suffix != ".tex":
-            first = next((ln.strip(" #\t") for ln in text.splitlines() if ln.strip()), "")
-            if first and not any(re.fullmatch(p, clean_heading(first)) for p in SECTIONS.values()):
-                title = first[:300]
-    row = dict(title=title, filename=path.stem, source="user", path=str(path),
-               section_dna=section_dna(text, tex=(suffix == ".tex")))
-    if text:
-        # Only read declared identifiers from the header, never the bibliography.
-        header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^#{1,6}\s+(?:abstract|references)\b',
-                          text[:2048], maxsplit=1, flags=re.I | re.M)[0]
-        for line in header.splitlines():
-            if re.match(r'^\s*(?:doi\s*:|arxiv\s*:|https?://(?:doi\.org|arxiv\.org)/)', line, re.I):
-                for key in identifiers(line):
-                    kind, value = key.split(":", 1)
-                    row["arxiv_id" if kind == "arxiv" else kind] = value
-    if suffix == ".pdf":
-        row["needs_agent_pdf_read"] = text is None
-    if exclusions and matches_exclusion([title, *(v for k, v in row.items() if k in ("doi", "arxiv_id", "url") and v)],
-                                        *exclusion_parts(exclusions)):
-        return None
+    title = _header_title(header, suffix) or path.stem
+    row = dict(title=title, filename=path.stem, source="user", path=str(path))
+    for line in header.splitlines():
+        if re.match(r'^\s*(?:doi\s*:|arxiv\s*:|https?://(?:doi\.org|arxiv\.org)/)', line, re.I):
+            for key in identifiers(line):
+                kind, value = key.split(":", 1)
+                row["arxiv_id" if kind == "arxiv" else kind] = value
+    if not metadata_only:
+        _read_local(row)
     return row
+
+
+def _read_local(row):
+    path = Path(row["path"])
+    tex = path.suffix.lower() == ".tex"
+    if path.suffix.lower() == ".pdf":
+        text = pdf_text(path)
+        row["needs_agent_pdf_read"] = text is None
+    else:
+        text = path.read_text(encoding="utf-8-sig")
+    row["section_dna"] = section_dna(text, tex=tex)
+    return text
 
 
 def load_json(path):
@@ -526,10 +639,10 @@ def validate_section_dna(value):
     return result
 
 
-def collect(args):
+def collect(args, section_texts=None):
     exclusions = dedupe(args.exclude)
     has_user_exemplars = bool(args.user_exemplars)
-    user_rows = [user_exemplar(value, exclusions) for value in args.user_exemplars]
+    user_rows = [user_exemplar(value, exclusions, metadata_only=True) for value in args.user_exemplars]
     user_rows = [row for row in user_rows if row is not None]
     rows = list(user_rows)
     query = args.domain
@@ -575,7 +688,16 @@ def collect(args):
                                                                         min(100, max(20, 3 * args.count))))
             except (OSError, ValueError, ET.ParseError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 print(f"warning: {source}: {exc}", file=sys.stderr)
-    return mode, rank(rows, exclusions, args.venues, args.target_venue, args.since), exclusions
+    candidates = rank(rows, exclusions, args.venues, args.target_venue, args.since)
+    # Resolve transitive blind aliases before any full-text access. Offline metadata
+    # alone must never authorize opening an arbitrary path.
+    local_paths = {row["path"] for row in user_rows if "path" in row}
+    for index, row in enumerate(candidates):
+        if row.get("path") in local_paths:
+            text = _read_local(row)
+            if text and section_texts is not None and index < args.count:
+                section_texts[index] = extract_sections_text(text, tex=Path(row["path"]).suffix.lower() == ".tex")
+    return mode, candidates, exclusions
 
 
 def to_schema_exemplar(row, index):
@@ -684,22 +806,34 @@ def main(argv=None):
     if args.count < 1 or not 1 <= args.since <= 9999:
         parser.error("expected positive --count and four-digit year range for --since")
     try:
-        mode, candidates, exclusions = collect(args)
+        section_texts = {}
+        mode, candidates, exclusions = collect(args, section_texts)
         for row in candidates:
             if "section_dna" not in row:
                 row["section_dna"] = section_dna()
         args.out.mkdir(parents=True, exist_ok=True)
-        cand_report = dict(schema_version="3.1", selection_mode=mode, excluded_blind_targets=exclusions,
+        cand_report = dict(schema_version="3.2", selection_mode=mode, excluded_blind_targets=exclusions,
                            target_venue=args.target_venue, exemplars=candidates,
                            synthesized_style_contract=synthesize_contract(candidates[:args.count]))
         (args.out / "exemplar_candidates.json").write_text(
             json.dumps(cand_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         schema_exemplars = [to_schema_exemplar(r, i) for i, r in enumerate(candidates[:args.count])]
-        dna_report = dict(schema_version="3.1", selection_mode=mode, excluded_blind_targets=exclusions,
+        dna_report = dict(schema_version="3.2", selection_mode=mode, excluded_blind_targets=exclusions,
                           target_venue=args.target_venue, exemplars=schema_exemplars,
                           synthesized_style_contract=synthesize_contract(schema_exemplars))
         (args.out / "exemplar_dna_skeleton.json").write_text(
             json.dumps(dna_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        section_report = dict(schema_version="3.2", selection_mode=mode,
+                              excluded_blind_targets=exclusions, exemplars=[])
+        for i, sample in enumerate(schema_exemplars):
+            entry = {k: sample[k] for k in ("id", "title", "venue", "year", "url", "source_type")}
+            sections = section_texts.get(i, {key: [] for key in SCHEMA_SECTIONS})
+            entry["sections"] = sections
+            entry["section_word_counts"] = {key: len(PROSE_WORD.findall(" ".join(parts)))
+                                            for key, parts in sections.items()}
+            section_report["exemplars"].append(entry)
+        (args.out / "exemplar_sections.json").write_text(
+            json.dumps(section_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if len(schema_exemplars) < 3 and args.count >= 3:
             print(f"warning: only {len(schema_exemplars)} schema exemplar(s) selected. The schema requires 3 exemplars.",
                   file=sys.stderr)

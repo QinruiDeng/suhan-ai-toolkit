@@ -59,6 +59,142 @@ class PaperTests(unittest.TestCase):
     def check(self, text, **kwargs):
         return validator.validate(self.put("p.tex", text), **kwargs)
 
+    def audit(self, text, scope='section', suffix='.tex', samples=None, report=None):
+        errors, warnings, stats = validator._validate(
+            self.put('draft' + suffix, text), scope, None, 'auto', None, report, samples)
+        return stats, '\n'.join(errors), '\n'.join(warnings)
+
+    def test_question_locations_and_line_numbers(self):
+        text = r"""\title{Why?}
+\begin{document}
+\section{What?}\subsection{如何？}
+\paragraph{When?}\textbf{Why?} Body?
+\caption{Caption?}
+\begin{tabular}{c}Cell？\end{tabular}
+\appendix Ignored?
+\end{document}"""
+        for scope in ('paper', 'section'):
+            stats, errors, _ = self.audit(text, scope)
+            self.assertEqual(stats['question_mark_count'], 8)
+            self.assertEqual(errors.count('rewrite as a declarative academic statement'), 8)
+            self.assertIn("line 5: rhetorical question mark '?'", errors)
+            self.assertIn("line 6: rhetorical question mark '？'", errors)
+
+    def test_question_hidden_material(self):
+        text = r"""% comment ?
+\url{https://a.b/?p}\href{a?b}{link}\doi{10.1234/a?b}
+\citep[see?]{what?}\ref{why?}\label{why?}
+https://example.com/?a=b 10.5678/item?x
+\verb|?|"""
+        for env in ('verbatim', 'lstlisting', 'minted', 'comment'):
+            text += r'\begin{' + env + r'}?\appendix\end{' + env + '}\n'
+        stats, errors, _ = self.audit(text + 'Visible?\n' + r'\bibliography{refs}After?')
+        self.assertEqual(stats['question_mark_count'], 1)
+        self.assertIn('Visible?', errors)
+
+    def test_markdown_code_urls_and_back_matter(self):
+        for title in ('# References', '## Appendix A', '# Appendix'):
+            text = ('# Heading?\n~~~python\n# References\nwhy?\n~~~\n'
+                    '\x60\x60\x60\n?\n\x60\x60\x60\n\x60why?\x60 <!-- ? --> [site](https://x.y/?v)\n'
+                    '| 叶？ | more |\n' + title + '\nIgnored?')
+            stats, errors, _ = self.audit(text, suffix='.md')
+            self.assertEqual(stats['question_mark_count'], 2, errors)
+            self.assertEqual(stats['inline_math_count'], 0)
+
+    def test_display_same_line_separators_and_operators(self):
+        for sep in (',', ';', r'\quad ', r'\qquad ', r'\hspace{2em}'):
+            for operator in ('=', ':=', r'\triangleq '):
+                with self.subTest(sep=sep, operator=operator):
+                    text = '\n' + r'\begin{equation}' + '\n A=1' + sep + ' B' + operator + r'2\end{equation}'
+                    stats, errors, _ = self.audit(text)
+                    self.assertEqual(stats['display_equation_violations'], 1, errors)
+                    self.assertIn('line 3: multiple equations on one display line', errors)
+
+    def test_display_nested_groups_cases_and_chain(self):
+        for body in (r'A=B=C', r'A=\sum_{i=1,j=2}^N f(i,j)^{k=1}',
+                     r'A=\sum_{\substack{i=1\\ j=2,k=3}}^N z_i',
+                     r'A=\text{a=1\\b=2,c=3}',
+                     r'A=\{x:x=1,y=2\}', r'A=\left\{x\mid f(x)=1,g(x)=2\right\}',
+                     r'A=f(x=2,y=3),\quad\text{for } i=1,\dots,n',
+                     r'A=\begin{cases}x& i=1, j=2\\y& i=2\end{cases}',
+                     r'A=\operatorname{foo=x,bar=y}+\mathrm{x=1,y=2}+\text{a=1,b=2}',
+                     r'A=B,\quad C\le D'):
+            with self.subTest(body=body):
+                stats, errors, _ = self.audit(r'\begin{equation}' + body + r'\end{equation}')
+                self.assertEqual(stats['display_equation_violations'], 0, errors)
+
+    def test_display_aligned_gathered_and_continuations(self):
+        for env in ('aligned', 'gathered'):
+            def wrap(lines):
+                return (r'\begin{equation}\begin{' + env + '}' + lines
+                        + r'\end{' + env + r'}\end{equation}')
+            stats, errors, _ = self.audit(wrap(r'x&=1\\[3pt]y&=2'))
+            self.assertEqual(stats['display_equation_violations'], 1)
+            self.assertIn('share one equation number', errors)
+            for op in ('=', '+', '-', r'\cdot ', r'\le ', r'\ge ', '<', '>', r'\approx ', r'\to '):
+                text = wrap(r'A&=B\\&' + op + 'C')
+                self.assertEqual(self.audit(text)[1], '')
+            self.assertFalse(self.audit(wrap(r'A&=B\\&=C\\&+D\\&\cdot E'))[1])
+
+    def test_display_unnumbered_only_for_paper(self):
+        blocks = [r'\[x=1\]', '$$y=2$$']
+        for env in ('equation*', 'align*', 'gather*', 'flalign*', 'multline*', 'IEEEeqnarray*'):
+            blocks.append(r'\begin{' + env + r'}x=1\end{' + env + '}')
+        for env in ('align', 'gather', 'flalign'):
+            blocks.append(r'\begin{' + env + r'}x&=1\notag\\&=2\nonumber\\y=3\nonumber\end{' + env + '}')
+        text = '\n'.join(blocks)
+        self.assertEqual(self.audit(text)[0]['display_equation_violations'], 0)
+        stats, errors, _ = self.audit(paper(method=text), 'paper')
+        self.assertEqual(stats['display_equation_violations'], 14)
+        self.assertEqual(errors.count('unnumbered display equation'), 14)
+
+    def test_math_skips_hidden_and_back_matter(self):
+        bad = r'\[x=1,y=2\] $\sum_i a_i$'
+        text = '% ' + bad + '\n'
+        for env in ('comment', 'verbatim', 'lstlisting', 'minted'):
+            text += r'\begin{' + env + '}' + bad + r'\end{' + env + '}'
+        stats, errors, _ = self.audit(paper() + text, 'paper')
+        self.assertEqual(stats['display_equation_violations'], 0)
+        self.assertEqual(stats['inline_math_count'], 0)
+        stats, _, _ = self.audit(text + r'\appendix ' + bad, 'paper')
+        self.assertEqual(stats['display_equation_violations'], 0)
+        self.assertEqual(stats['inline_math_count'], 0)
+
+    def test_inline_simple_assignments_subscripts_and_length(self):
+        light = [r'G=4', r'k=1', r'\tau=0.7', 's=5', r'\alpha=0.5', 'N=512', 't=0',
+                 'x=y_i', r'x_{ij}=z', 'A_{i=1}', 'a'*35]
+        stats, _, _ = self.audit(' '.join('$'+x+'$' for x in light))
+        self.assertEqual(stats['inline_math_count'], len(light))
+        self.assertEqual(stats['heavy_inline_math_count'], 0)
+        heavy = [r'\frac ab', r'\dfrac12', r'\sum_i', r'\prod_i', r'\int_0', r'\arg\max_i',
+                 r'\arg \min x', r'\operatorname{foo}', r'\begin{matrix}x\end{matrix}',
+                 r'\{x:y\}', r'\{x|y\}', 'A=B+C', 'a'*36]
+        stats, errors, _ = self.audit(' '.join(r'\(' + x + r'\)' for x in heavy))
+        self.assertEqual(stats['heavy_inline_math_count'], len(heavy))
+        self.assertNotIn('heavy inline', errors)
+
+    def test_running_text_exclusions_and_escaped_dollar(self):
+        text = r'\$20 $x$ \(y\) $$z$$ \[z\] \footnote{Nested \textbf{$x$}} \caption{Here $y$}'
+        for env in ('figure*', 'table', 'algorithm', 'tabular', 'align', 'equation'):
+            text += r'\begin{' + env + r'}$\sum_i x_i$\end{' + env + '}'
+        stats, _, _ = self.audit(text)
+        self.assertEqual(stats['inline_math_count'], 2)
+        self.assertEqual(stats['heavy_inline_math_count'], 0)
+
+    def test_inline_severity_and_density_boundaries(self):
+        for n in (0, 1, 3, 4):
+            stats, errors, warnings = self.audit(paper(method=r'$\sum_i x_i$ ' * n), 'paper')
+            self.assertEqual(stats['heavy_inline_math_count'], n)
+            self.assertEqual('heavy inline math' in errors, n > 3)
+            self.assertEqual('heavy inline math' in warnings, 1 <= n <= 3)
+        for words, n, level in ((499, 30, ''), (500, 11, ''), (500, 12, 'warning'),
+                                (1000, 35, 'warning'), (1000, 36, 'error'), (501, 18, 'error')):
+            stats, errors, warnings = self.audit('body '*words + '$x$ '*n, 'paper')
+            self.assertEqual(stats['word_count'], words)
+            self.assertEqual(stats['inline_math_per_100_words'], round(100*n/words, 2))
+            self.assertEqual('inline math density' in errors, level == 'error')
+            self.assertEqual('inline math density' in warnings, level == 'warning')
+
     def test_conclusion_positive(self):
         for last in (
             "We are limited in dim light, e.g., indoor scenes.",
@@ -73,6 +209,90 @@ class PaperTests(unittest.TestCase):
         ):
             with self.subTest(last=last):
                 self.assertEqual(self.check(paper(last))[0], [])
+
+    def comparison(self, title='Section comparison'):
+        text = REPORT.replace('# E1 E2 E3', '# ' + title)
+        for heading in ('Title / Abstract', 'Introduction', 'Related Work', 'Method', 'Experiments', 'Conclusion'):
+            block = '## ' + heading + '\n'
+            for tag in ('E1', 'E2', 'E3', 'Ours'):
+                block += f'### [{tag}]\nThe {heading} passage from {tag} describes the evidence.\n'
+            text = text.replace('## ' + heading + '\n', block)
+        return text
+
+    def sample_sections(self, *samples):
+        rows = [dict(id=f'Example-{i}', sections=sections) for i, sections in enumerate(samples, 1)]
+        return self.put('exemplar_sections.json', json.dumps(dict(schema_version='3.2', exemplars=rows)))
+
+    def test_comparison_report_all_blocks_and_alias(self):
+        report = self.put('compare.md', self.comparison().replace('[Ours]', '本文初稿'))
+        draft = self.put('p.tex', paper())
+        samples = self.sample_sections({'abstract': ['A different sentence.']})
+        cmd = [sys.executable, '-B', str(SCRIPTS / 'validate_paper_structure.py'), str(draft), '--json',
+               '--exemplar-sections', str(samples)]
+        a, b = [json.loads(subprocess.check_output(cmd + [option, str(report)]))
+                for option in ('--comparison-report', '--imitation-report')]
+        self.assertEqual(a, b)
+        self.assertTrue(a['imitation_report_checked'])
+        self.assertEqual(a['error_count'], 0)
+        self.assertIsInstance(a['max_exemplar_overlap_words'], int)
+
+    def test_comparison_missing_empty_or_placeholder_in_one_section(self):
+        for title in ('Section Comparison', '逐板块复核', '并排报告'):
+            for tag in ('E1', 'E2', 'E3', 'Ours'):
+                for substitute in ('', '<!-- hidden text -->', 'TODO', '---'):
+                    block = f'The Method passage from {tag} describes the evidence.'
+                    report = self.put('report.md', self.comparison(title).replace(block, substitute))
+                    errors, _ = self.check(paper(), imitation_report=report)
+                    self.assertIn(f'Section comparison missing substantive [{tag}] block in methodology', errors)
+        legacy = self.put('report.md', REPORT)
+        self.assertFalse(self.check(paper(), imitation_report=legacy)[0])
+        errors, _ = self.check(paper(), imitation_report=legacy,
+                               exemplar_sections=self.sample_sections({'method': ['Different words.']}))
+        self.assertEqual(sum('Section comparison' in e for e in errors), 24)
+
+    def test_overlap_exact_ten_and_longest_across_sections(self):
+        words = 'one two three four five six seven eight nine ten eleven twelve thirteen'.split()
+        sample = self.sample_sections({'abstract': [' '.join(words[:10])]},
+                                      {'method': [' '.join(words[:6]), ' '.join(words[6:11])],
+                                       'experiments': [' '.join(words[11:])]})
+        draft = r'ONE, two \emph{three} FOUR five \cite{key} six seven eight nine ten eleven twelve thirteen.'
+        stats, errors, _ = self.audit(draft, samples=sample)
+        self.assertEqual(stats['max_exemplar_overlap_words'], 13)
+        self.assertIn('Example-1: 10 consecutive words', errors)
+        self.assertIn('Example-2: 13 consecutive words', errors)
+        self.assertIn(' '.join(words), errors)
+
+    def test_overlap_nine_words_reference_and_no_cross_exemplar_match(self):
+        phrase = 'one two three four five six seven eight nine'
+        samples = self.sample_sections({'related_work': [phrase], 'references': ['ten eleven twelve']},
+                                       {'conclusion': ['ten eleven twelve']})
+        stats, errors, _ = self.audit(phrase + ' ten eleven twelve', samples=samples)
+        self.assertEqual(stats['max_exemplar_overlap_words'], 9)
+        self.assertFalse(errors)
+        sample = self.sample_sections({'abstract': ['on the other hand', phrase + ' ten']})
+        for draft, suffix in (('On the other hand.\n# References\n' + phrase + ' ten', '.md'),
+                              ('On the other hand.' + r'\bibliography{b}' + phrase + ' ten', '.tex')):
+            stats, errors, _ = self.audit(draft, suffix=suffix, samples=sample)
+            self.assertFalse(errors)
+            self.assertEqual(stats['max_exemplar_overlap_words'], 4)
+        self.assertIsNone(self.audit(phrase)[0]['max_exemplar_overlap_words'])
+
+    def test_overlap_invalid_input_does_not_pass_silently(self):
+        for value in ('invalid', '{}', '{"exemplars":[{"sections":{"method":"broken"}}]}'):
+            self.assertTrue(self.audit('Words.', samples=self.put('bad.json', value))[1])
+
+    def test_longest_run_extends_repeated_shingle_at_later_offset(self):
+        short = 'one two three four five six seven eight nine ten'.split()
+        long = short + ['extra'] * 2000
+        self.assertEqual(validator._longest_overlap(short + ['gap'] + long, long), long)
+        self.assertEqual(validator._longest_overlap(long, short + ['gap'] + long), long)
+
+    def test_comparison_inline_labels_and_missing_sample(self):
+        text = self.comparison().replace('### [', '**[').replace(']\nThe', ']**: The')
+        self.assertFalse(self.check(paper(), imitation_report=self.put('inline.md', text))[0])
+        text = text.replace('**[E2]**: The Introduction passage from E2 describes the evidence.', '')
+        errors, _ = self.check(paper(), imitation_report=self.put('inline.md', text))
+        self.assertEqual(errors, ['Section comparison missing substantive [E2] block in introduction'])
 
     def test_conclusion_must_be_final_and_specific(self):
         for last in (
@@ -142,7 +362,10 @@ class PaperTests(unittest.TestCase):
         for equation in (r"\[x\]", r"\begin{equation*}1\end{equation*}",
                          r"\begin{gather}x\end{gather}", r"\begin{align*}x\end{align*}"):
             errors, warnings = self.check(paper(method="word " * 121 + r"\cref{fig:net}" + equation))
-            self.assertFalse(errors)
+            numbered = equation.startswith(r"\begin{gather}")
+            self.assertEqual(len(errors), 0 if numbered else 1)
+            if not numbered:
+                self.assertIn("unnumbered display equation", errors[0])
             self.assertFalse(any("equation" in w or "figure" in w for w in warnings))
         for venue in validator.VENUES:
             errors, warnings = self.check(paper(), venue=venue)
@@ -400,7 +623,7 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         self.assertIn(f"Word count: {total}", output)
         report = self.put("report.md", REPORT)
         data = json.loads(subprocess.check_output(cmd + ["--json", "--imitation-report", str(report)]))
-        self.assertEqual(data["schema_version"], "3.1")
+        self.assertEqual(data["schema_version"], "3.2")
         self.assertTrue(data["imitation_report_checked"])
         self.assertEqual(data["word_count"], total)
         self.assertEqual(data["section_word_counts"]["abstract"], 1)

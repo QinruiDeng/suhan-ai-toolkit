@@ -10,6 +10,7 @@ import json
 from collections import Counter
 from pathlib import Path
 import re
+import unicodedata
 
 SECTIONS = {
     'abstract': r'abstract|摘要',
@@ -222,9 +223,9 @@ def section_body(text, title_pattern):
     return next((body for title, body in sections(text) if re.fullmatch(title_pattern, title, re.I)), '')
 
 
-def remove_arguments(text, commands):
+def remove_arguments(text, commands, *, keep_lines=False):
     """Remove entire balanced arguments, including nested formatting in footnotes."""
-    pattern = re.compile(r'\\(' + commands + r')\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)')
+    pattern = re.compile(r'\\(' + commands + r')\*?\s*(?:\[[^\]]*\]\s*)*(?=\{)')
     chunks, cursor = [], 0
     for match in pattern.finditer(text):
         if match.start() < cursor:
@@ -233,7 +234,8 @@ def remove_arguments(text, commands):
         if arg and match[1] == 'href':
             arg = brace_group(text, arg[1]) or arg
         if arg:
-            chunks.extend((text[cursor:match.start()], ' '))
+            replacement = ' ' + '\n' * text.count('\n', match.start(), arg[1]) if keep_lines else ' '
+            chunks.extend((text[cursor:match.start()], replacement))
             cursor = arg[1]
     return ''.join(chunks) + text[cursor:]
 
@@ -277,6 +279,147 @@ def count_prose_words(text, tex=True):
     text = re.sub(r'^[ \t]*\\textbf\{[^{}\n]*[.?!。？！]\}', ' ', text, flags=re.M)
     text = remove_arguments(text, r'title|author|date|affiliation|input|include|includegraphics|vspace|hspace')
     return len(PROSE_WORD.findall(prose(text)))
+
+
+CODE = re.compile(
+    r'<!--.*?-->|^[ \t]*(\x60{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)'
+    r'|(\x60+)[^\n]*?\2|\\verb\*?([^\w\s]).*?\3', re.M | re.S)
+URL = re.compile(r'(?:https?://|www\.|\b10\.\d{4,9}/)[^\s<>{}\]）)？]+', re.I)
+DISPLAY_BLOCK = re.compile(
+    r'\\begin\s*\{(?P<env>(?:equation|align(?:at)?|gather|multline|displaymath|eqnarray|'
+    r'IEEEeqnarray|flalign)\*?)\}(?P<body>.*?)\\end\s*\{(?P=env)\}'
+    r'|\\\[(?P<bracket>.*?)\\\]|(?<!\\)\$\$(?P<dollars>.*?)(?<!\\)\$\$', re.S)
+INLINE = re.compile(r'(?<!\\)\$(?!\$)((?:\\.|[^$\\])+?)\$|\\\((.*?)\\\)', re.S)
+
+
+def _main_text(raw, tex):
+    """Keep source line numbers even across hidden material and preamble declarations."""
+    text = CODE.sub(lambda m: '\n' * m[0].count('\n'), _mask_non_prose_containers(raw))
+    if tex:
+        text = strip_comments(text)
+        start = re.search(r'\\begin\s*\{document\}', text)
+        if start:
+            header = text[:start.end()]
+            # The paper title is often declared before the document begins.
+            title = re.search(r'\\title\s*(?:\[[^\]]*\]\s*)?(?=\{)', header)
+            group = brace_group(header, title.end()) if title else None
+            if group:
+                header = ('\n' * header.count('\n', 0, title.start()) + header[title.start():group[1]]
+                          + '\n' * header.count('\n', group[1]))
+            else:
+                header = '\n' * header.count('\n')
+            text = header + text[start.end():]
+    else:
+        text = re.split(r'^[ \t]{0,3}#{1,6}[ \t]+(?:references|appendix|appendices)\b',
+                        text, maxsplit=1, flags=re.I | re.M)[0]
+    return _trim_back_matter(text)
+
+
+def audit_questions(text, errors):
+    visible = remove_arguments(text, r'url|href|doi|label|[cC]ite[a-zA-Z]*|parencite|textcite|'
+                               r'autocite|nocite|ref|eqref|autoref|pageref|[cC]ref|[vV]ref', keep_lines=True)
+    visible = URL.sub(' ', visible)
+    count = 0
+    for number, line in enumerate(visible.split('\n'), 1):
+        for match in re.finditer('[?？]', line):
+            snippet = line[max(0, match.start()-50):match.end()+20].strip()
+            errors.append(f'line {number}: rhetorical question mark {match[0]!r} found in {snippet!r}; '
+                          'rewrite as a declarative academic statement')
+            count += 1
+    return count
+
+
+def _top_level(expr):
+    """Hide nested equality signs and delimiters while retaining an operand for groups."""
+    stack, result = [], []
+    pairs = {'{': '}', '(': ')', '[': ']', r'\{': r'\}', r'\langle': r'\rangle'}
+    for match in re.finditer(r'\\[A-Za-z]+|\\.|.', expr, re.S):
+        token = match[0]
+        if stack and token == stack[-1]:
+            stack.pop()
+        elif token in pairs:
+            if not stack:
+                result.append('{}')
+            stack.append(pairs[token])
+        elif not stack or token == '\n':
+            result.append(' ' if token in (r'\,', r'\;') else token)
+    return ''.join(result)
+
+
+def _independent_equation(fragment):
+    operator = re.search(r':?=|\\triangleq(?![a-zA-Z])', fragment)
+    if not operator:
+        return False
+    lhs = fragment[:operator.start()].replace('&', '').strip()
+    return bool(re.search(r'[a-zA-Z0-9{]', lhs) and
+                not re.match(r'[-+<>]|\\(?:cdot|leq?|geq?|approx|to|times)(?![a-zA-Z])', lhs))
+
+
+def audit_equations(text, scope, errors):
+    before = len(errors)
+    unnumbered = 'unnumbered display equation; every display equation must occupy one line with its own equation number'
+    for display in DISPLAY_BLOCK.finditer(text):
+        env = display['env'] or ''
+        if scope == 'paper' and (not env or env.endswith('*') or env == 'displaymath'):
+            errors.append(f'line {line_no(text, display.start())}: {unnumbered}')
+        key = next(k for k in ('body', 'bracket', 'dollars') if display[k] is not None)
+        body = remove_arguments(display[key], r'label|tag', keep_lines=True)
+        body = re.sub(r'\\begin\s*\{((?:[dr]?cases|[pbvBV]?matrix|array)\*?)\}.*?\\end\s*\{\1\}',
+                      lambda m: '{}' + '\n' * m[0].count('\n'), body, flags=re.S)
+        aligned = re.search(r'\\begin\s*\{(?:aligned|gathered)\}', body)
+        body = re.sub(r'\\(?:begin|end)\s*\{(?:aligned|gathered|split)\}(?:\[[tbc]\])?', '', body)
+        # Mask groups before splitting rows. A substack or text argument may itself contain \\.
+        body = re.sub(r'\\text\s*\{\s*(?:for|where|with|if|when|such that)\b', r'\\condition{', body)
+        body = _top_level(re.sub(r'\\\\\*?(?:\[[^\]]*\])?', r'\\\\', body))
+        independent = 0
+        number = line_no(text, display.start(key))
+        for row in body.split(r'\\'):
+            row_number = number + row[:len(row)-len(row.lstrip())].count('\n')
+            number += row.count('\n')
+            expr = re.sub(r'\\(?:nonumber|notag)\b', '', row.partition(r'\condition{}')[0])
+            parts = re.split(r'[,;]|\\(?:q?quad\b|hspace\*?\s*\{\})', expr)
+            count = sum(_independent_equation(part) for part in parts)
+            if count >= 2:
+                errors.append(f'line {row_number}: multiple equations on one display line; '
+                              'use one equation per line with its own number')
+            if count:
+                independent += 1
+                if (scope == 'paper' and env in ('align', 'gather', 'flalign')
+                        and re.search(r'\\(?:nonumber|notag)\b', row)):
+                    errors.append(f'line {row_number}: {unnumbered}')
+        if env == 'equation' and aligned and independent >= 2:
+            errors.append(f'line {line_no(text, display.start())}: multiple equations in aligned/gathered '
+                          'share one equation number; give each equation its own numbered line')
+    return len(errors) - before
+
+
+HEAVY_MATH = re.compile(r'\\(?:d?frac|sum|prod|int|operatorname|arg\s*\\(?:max|min))(?![A-Za-z])|'
+                        r'\\begin\s*\{|\\\{.*?(?:[:|]|\\mid\b).*?\\\}', re.S)
+ATOM = r'(?:[A-Za-z]|\\[A-Za-z]+)(?:\s*_\s*(?:[a-zA-Z0-9]|\{[a-zA-Z0-9]+\}))?'
+SIMPLE_ASSIGNMENT = re.compile(rf'{ATOM}\s*=\s*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)|{ATOM})')
+
+
+def audit_inline_math(text, scope, word_count, errors, warnings):
+    running = NON_PROSE_ENV.sub(' ', text)
+    running = DISPLAY_BLOCK.sub(' ', running)
+    running = remove_arguments(running, r'caption|footnote(?:text)?|title|(?:sub)*section|(?:sub)?paragraph|'
+                               r'url|href|label|thanks|author')
+    count = heavy = 0
+    for match in INLINE.finditer(running):
+        expr = (match[1] or match[2]).strip()
+        count += 1
+        if (len(expr) > 35 or HEAVY_MATH.search(expr)
+                or ('=' in _top_level(expr) and not SIMPLE_ASSIGNMENT.fullmatch(expr))):
+            heavy += 1
+    rate = 100 * count / word_count if word_count else 0.0
+    if scope == 'paper':
+        if heavy:
+            (errors if heavy > 3 else warnings).append(
+                f'{heavy} heavy inline math expression(s); move complex formulas to numbered display lines')
+        if word_count >= 500 and rate > 2.2:
+            (errors if rate > 3.5 else warnings).append(
+                f'inline math density: {rate:.2f} per 100 words; reduce inline math in running prose')
+    return dict(inline_math_count=count, heavy_inline_math_count=heavy, inline_math_per_100_words=round(rate, 2))
 
 
 def sentences(text):
@@ -473,7 +616,41 @@ def _substantive_cell(cell):
     return bool(re.search(r'[^\W_]', cleaned)) and not REPORT_PLACEHOLDER.search(cleaned)
 
 
-def audit_imitation_report(path, errors, warnings):
+BLOCK_TAG = re.compile(r'^[ \t]*(?:#{1,6}[ \t]+)?(?:[-+*][ \t]+)?(?:\*\*|__)?'
+                       r'(?:\[(E[123]|Ours|本文初稿)\]|(本文初稿))(?:\*\*|__)?[ \t]*[:：]?', re.I | re.M)
+
+
+def _comparison_blocks(report, errors):
+    report = CODE.sub('', report)
+    headings = list(re.finditer(r'^[ \t]*(#{1,6})[ \t]+(.+)$', report, re.M))
+    for name, pattern in SECTIONS.items():
+        if name == 'abstract':
+            pattern += '|题摘'
+        filled = set()
+        for i, heading in enumerate(headings):
+            if BLOCK_TAG.match(heading[0]) or not re.search(rf'(?<![a-z])(?:{pattern})(?![a-z])', heading[2], re.I):
+                continue
+            stop = next((h.start() for h in headings[i+1:]
+                         if len(h[1]) <= len(heading[1]) and not BLOCK_TAG.match(h[0])), len(report))
+            section = report[heading.end():stop]
+            for tag in BLOCK_TAG.finditer(section):
+                following = section[tag.end():]
+                boundary = re.search(r'^[ \t]*(?:#{1,6}\s|\|)', following, re.M)
+                sibling = BLOCK_TAG.search(following)
+                end = min([m.start() for m in (boundary, sibling) if m] + [len(following)])
+                body = following[:end].strip(' \t\n*_:：')
+                if tag[0].lstrip().startswith('#') and '\n' in following:
+                    body = following[:end].partition('\n')[2].strip()
+                if (_substantive_cell(body) and not PLACEHOLDER.search(body)
+                        and len(PROSE_WORD.findall(body)) >= 2):
+                    label = (tag[1] or tag[2]).upper()
+                    filled.add('Ours' if label in ('OURS', '本文初稿') else label)
+        for label in ('E1', 'E2', 'E3', 'Ours'):
+            if label not in filled:
+                errors.append(f'Section comparison missing substantive [{label}] block in {name}')
+
+
+def audit_imitation_report(path, errors, warnings, require_blocks=False):
     try:
         report = Path(path).read_text(encoding='utf-8-sig').strip()
     except (OSError, UnicodeError) as exc:
@@ -490,6 +667,8 @@ def audit_imitation_report(path, errors, warnings):
             errors.append(f'Imitation report missing exemplar {tag}')
     headings_with_spans = list(re.finditer(r'^[ \t]*#{1,6}[ \t]+(.+)$', report, re.M))
     titles = [m[1].strip() for m in headings_with_spans]
+    if require_blocks or re.search(r'并排|逐板块|section comparison', titles[0] if titles else report.splitlines()[0], re.I):
+        _comparison_blocks(report, errors)
     labels = list(titles)
     mapping = missing_words = False
     for header, cells in markdown_rows(report):
@@ -535,14 +714,89 @@ def audit_imitation_report(path, errors, warnings):
         warnings.append('Imitation report: exemplar word counts unavailable (未提供/未载)')
 
 
+def _english_words(text):
+    return re.findall(r'[a-z]+', unicodedata.normalize('NFKC', text).lower())
+
+
+def _longest_overlap(draft, sample):
+    """Extend matching 10-grams only at the beginning of a shared run."""
+    index = {}
+    for i in range(len(draft) - 9):
+        index.setdefault(tuple(draft[i:i+10]), []).append(i)
+    best = []
+    for j in range(len(sample) - 9):
+        if len(sample) - j <= len(best):
+            break
+        for i in index.get(tuple(sample[j:j+10]), ()):
+            if len(draft) - i <= len(best):
+                break
+            if i and j and draft[i-1] == sample[j-1]:
+                continue
+            length = 10
+            while (i+length < len(draft) and j+length < len(sample)
+                   and draft[i+length] == sample[j+length]):
+                length += 1
+            if length > len(best):
+                best = sample[j:j+length]
+    if best:
+        return best
+    # Preserve the exact metric even for sub-threshold matches.
+    for size in range(min(9, len(draft), len(sample)), 0, -1):
+        windows = {tuple(draft[i:i+size]) for i in range(len(draft)-size+1)}
+        for j in range(len(sample)-size+1):
+            if tuple(sample[j:j+size]) in windows:
+                return sample[j:j+size]
+    return []
+
+
+def audit_exemplar_overlap(text, path, errors):
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError) as exc:
+        errors.append(f'Cannot read exemplar sections {path}: {exc}')
+        return 0
+    samples = data.get('exemplars') if isinstance(data, dict) else None
+    if not isinstance(samples, list) or not samples:
+        errors.append('Exemplar sections must contain a nonempty exemplars array')
+        return 0
+    running = INLINE.sub(' ', DISPLAY_BLOCK.sub(' ', NON_PROSE_ENV.sub(' ', text)))
+    running = re.sub(r'^[ \t]*#{1,6}[ \t]+.*$', ' ', running, flags=re.M)
+    draft = _english_words(prose(remove_arguments(running, r'title|author|date|affiliation')))
+    longest = 0
+    for i, sample in enumerate(samples, 1):
+        sections = sample.get('sections') if isinstance(sample, dict) else None
+        if not isinstance(sections, dict):
+            errors.append(f'Invalid exemplar sections for E{i}')
+            continue
+        name = sample.get('id') or f'E{i}'
+        paragraphs = []
+        for key in ('abstract', 'introduction', 'related_work', 'method', 'experiments', 'conclusion'):
+            body = sections.get(key, [])
+            if not isinstance(body, list) or not all(isinstance(p, str) for p in body):
+                errors.append(f'Invalid exemplar paragraphs for {name} in {key}')
+                continue
+            paragraphs.extend(body)
+        words = _english_words(_trim_back_matter('\n'.join(paragraphs)))
+        if not any(p.strip() for p in paragraphs):
+            errors.append(f'No exemplar text available for overlap audit: {name}')
+            continue
+        match = _longest_overlap(draft, words)
+        longest = max(longest, len(match))
+        if len(match) >= 10:
+            snippet = ' '.join(match[:30])
+            errors.append(f'Exemplar overlap with {name}: {len(match)} consecutive words: "{snippet}"')
+    return longest
+
+
 def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
              venue: str = 'auto', blueprint: Path | None = None,
-             imitation_report: Path | None = None) -> tuple[list[str], list[str]]:
-    errors, warnings, _ = _validate(path, scope, bib, venue, blueprint, imitation_report)
+             imitation_report: Path | None = None,
+             exemplar_sections: Path | None = None) -> tuple[list[str], list[str]]:
+    errors, warnings, _ = _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections)
     return errors, warnings
 
 
-def _validate(path, scope, bib, venue, blueprint, imitation_report):
+def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections=None):
     raw = path.read_text(encoding='utf-8')
     tex = path.suffix.lower() == '.tex'
     text = strip_comments(raw) if tex else raw
@@ -552,8 +806,13 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
     budget = venue_word_budget(venue)
     total = count_prose_words(text, tex=tex)
     counts = {}
+    main_text = _main_text(raw, tex)
+    questions = audit_questions(main_text, errors)
+    displays = audit_equations(main_text, scope, errors) if tex else 0
+    inline = audit_inline_math(main_text if tex else '', scope, total, errors, warnings)
+    overlap = audit_exemplar_overlap(main_text, exemplar_sections, errors) if exemplar_sections is not None else None
     if imitation_report is not None:
-        audit_imitation_report(imitation_report, errors, warnings)
+        audit_imitation_report(imitation_report, errors, warnings, exemplar_sections is not None)
     if scope == 'paper' and total < budget['min_warning']:
         warnings.append(f'{venue.upper()}: short paper ({total} words < {budget["min_warning"]}). '
                         f'Recommended full-length range: {budget["recommended_min"]}-{budget["recommended_max"]} words.')
@@ -645,7 +904,9 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report):
         for key in sorted(core - cited):
             errors.append(f'missing blueprint core citation: {key}')
     return errors, warnings, dict(word_count=total, section_word_counts=counts, venue_word_budget=budget,
-                                  imitation_report_checked=imitation_report is not None)
+                                  imitation_report_checked=imitation_report is not None,
+                                  question_mark_count=questions, display_equation_violations=displays,
+                                  max_exemplar_overlap_words=overlap, **inline)
 
 
 def main() -> int:
@@ -655,7 +916,8 @@ def main() -> int:
     ap.add_argument('--bib', type=Path)
     ap.add_argument('--venue', choices=VENUES, default='auto')
     ap.add_argument('--blueprint', type=Path)
-    ap.add_argument('--imitation-report', type=Path)
+    ap.add_argument('--imitation-report', '--comparison-report', dest='imitation_report', type=Path)
+    ap.add_argument('--exemplar-sections', type=Path)
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args()
     for p in (args.draft, args.bib, args.blueprint):
@@ -663,11 +925,11 @@ def main() -> int:
             ap.error(f'file not found: {p}')
     try:
         errors, warnings, stats = _validate(args.draft, args.scope, args.bib, args.venue,
-                                            args.blueprint, args.imitation_report)
+                                            args.blueprint, args.imitation_report, args.exemplar_sections)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
     if args.json:
-        print(json.dumps(dict(schema_version='3.1', draft=str(args.draft), scope=args.scope, venue=args.venue,
+        print(json.dumps(dict(schema_version='3.2', draft=str(args.draft), scope=args.scope, venue=args.venue,
                               errors=errors, warnings=warnings, error_count=len(errors),
                               warning_count=len(warnings), **stats), ensure_ascii=False))
     else:
