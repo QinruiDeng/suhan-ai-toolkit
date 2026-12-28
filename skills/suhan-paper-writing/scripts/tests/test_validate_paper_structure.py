@@ -72,8 +72,9 @@ class PaperTests(unittest.TestCase):
         path.write_text(value, encoding="utf-8")
         return path
 
-    def check(self, text, **kwargs):
-        return validator.validate(self.put("p.tex", text), **kwargs)
+    def check(self, text, min_citations=0, **kwargs):
+        # Tiny structural fixtures opt out. Default-depth tests call validate or audit directly.
+        return validator.validate(self.put("p.tex", text), min_citations=min_citations, **kwargs)
 
     def audit(self, text, scope='section', suffix='.tex', samples=None, report=None, **kwargs):
         errors, warnings, stats = validator._validate(
@@ -86,7 +87,7 @@ class PaperTests(unittest.TestCase):
             with self.subTest(n=n):
                 group = ','.join('k%d' % i for i in range(n))
                 draft = paper().replace('{a,b}', '{' + group + '}').replace('Intro.', r'\cite*{k1,k1}.')
-                errors, warnings = self.check(draft, bib=bib)
+                errors, warnings = validator.validate(self.put('p.tex', draft), bib=bib)
                 expected = (f'insufficient citation depth: {n} unique cited references (< 30 minimum for full '
                             'top-venue paper; target 35-55 verified references across Introduction, Related Work, '
                             'Method, and Experiments)')
@@ -97,7 +98,10 @@ class PaperTests(unittest.TestCase):
         base = paper().replace('Intro.', r'Intro. \cite*{a,b,c,d,a}')
         base = base.replace('}Related ', r'}Related \citet{c,d,e,f,g,h,i,j,k,l,m,n} ')
         draft = base.replace('Intro.', 'Intro. ' + 'word ' * (500 - validator.count_prose_words(base)))
-        self.assertFalse(self.check(draft.replace('word ', '', 1))[0])
+        stats, errors, warnings = self.audit(draft.replace('word ', '', 1), 'paper')
+        self.assertEqual(stats['word_count'], 499)
+        self.assertIn('insufficient citation depth: 14', errors)
+        self.assertNotIn('cites only', warnings)
         stats, errors, warnings = self.audit(draft, 'paper')
         self.assertEqual(stats['word_count'], 500)
         self.assertEqual(stats['unique_citations_count'], 14)
@@ -120,7 +124,7 @@ class PaperTests(unittest.TestCase):
                  .replace('Intro.', r'\cite*[see]{a,c} \nocite{*,d} \verb|\cite{code}|')
                  .replace('Results.', 'Results. % \\cite{comment}\n')
                  .replace(r'\end{document}', r'\appendix\cite{appendix}\end{document}'))
-        stats, errors, _ = self.audit(draft, 'paper')
+        stats, errors, _ = self.audit(draft, 'paper', min_citations=0)
         self.assertFalse(errors)
         self.assertEqual(stats['unique_citations_count'], 3)
         self.assertEqual(stats['intro_citation_count'], 2)
@@ -143,8 +147,51 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(stats['intro_citation_count'], 2)
         self.assertEqual(stats['related_work_citation_count'], 2)
 
+    def test_short_paper_default_citation_depth_without_bib(self):
+        draft = paper().replace('Intro.', 'Intro. ' + 'word ' * (499 - validator.count_prose_words(paper())))
+        path = self.put('short.tex', draft)
+        errors, warnings = validator.validate(path)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('insufficient citation depth: 2 unique cited references (< 30 minimum', errors[0])
+        self.assertFalse(any('cites only' in w for w in warnings))
+        self.assertEqual(validator.validate(path, scope='section')[0], [])
+        self.assertEqual(validator.validate(path, min_citations=0)[0], [])
+        result = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'validate_paper_structure.py'),
+                                 str(path), '--json'], capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual((data['word_count'], data['min_citations'], data['unique_citations_count']), (499, 30, 2))
+        self.assertEqual(data['errors'], errors)
+
+    def test_nested_iffalse_citations_and_lines(self):
+        draft = r"""\section{Introduction}\cite{before}\iffalse \cite{hidden}
+\iffalse \cite{nested}\fi % \fi
+\iftrue \cite{inner}\fi \cite{stillhidden}
+\fi \cite{after} Visible?
+\iffalse\cite{other}\else\cite{active}\fi"""
+        stats, errors, _ = self.audit(draft)
+        self.assertEqual((stats['unique_citations_count'], stats['intro_citation_count']), (3, 3))
+        self.assertEqual(validator._citation_keys(validator._main_text(draft, True), True),
+                         {'before', 'after', 'active'})
+        self.assertIn('line 4: rhetorical question mark', errors)
+
+    def test_frontmatter_excluded_only_at_start(self):
+        draft = '---\nnocite: |\n  @fake @another\ntitle: Why?\n---\n# Introduction\n@real?\n---\n@second\n---'
+        stats, errors, _ = self.audit(draft, suffix='.md')
+        self.assertEqual((stats['unique_citations_count'], stats['intro_citation_count']), (2, 2))
+        self.assertEqual(stats['question_mark_count'], 1)
+        self.assertIn('line 7: rhetorical question mark', errors)
+
+    def test_tex_quotes_preserve_citations_and_markdown_code_stays_hidden(self):
+        for quote in ('"word"', "\x60\x60word''", "\x60word'"):
+            with self.subTest(quote=quote):
+                text = quote + r' \cite{a} ' + quote + r' \verb|\cite{fake}|'
+                self.assertEqual(validator._citation_keys(validator._main_text(text, True), True), {'a'})
+        stats, _, _ = self.audit('\x60\x60@fake\x60\x60 @real', suffix='.md')
+        self.assertEqual(stats['unique_citations_count'], 1)
+
     def test_explicit_min_citations(self):
-        self.assertFalse(self.check(paper())[0])
+        self.assertFalse(self.check(paper(), min_citations=0)[0])
         self.assertIn('insufficient citation depth', self.check(paper(), min_citations=30)[0][0])
         with self.assertRaises(ValueError):
             self.check(paper(), min_citations=-1)
@@ -163,7 +210,7 @@ class PaperTests(unittest.TestCase):
         draft = self.put('p.tex', paper().replace('Intro.', 'word ' * 100))
         zh = self.put('main_zh.md', ZH)
         cmd = [sys.executable, '-B', str(SCRIPTS / 'validate_paper_structure.py'), str(draft),
-               '--json', '--zh-translation', str(zh)]
+               '--json', '--min-citations', '0', '--zh-translation', str(zh)]
         data = json.loads(subprocess.check_output(cmd))
         self.assertTrue(data['zh_translation_checked'])
         self.assertEqual(data['zh_char_count'], len(re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', ZH)))
@@ -189,13 +236,33 @@ class PaperTests(unittest.TestCase):
                 errors, _ = self.check(paper(), zh_translation=zh)
                 self.assertIn('placeholder', errors[0])
 
+    def test_translation_placeholder_delimiters_and_normal_brackets(self):
+        for tag in ('[待填结果]', '[待补充]', '【待填】', '[占位]', '【占位】', '<待补数据>',
+                    '＜待核实＞', '[insert figure]', '[placeholder]', '<fill in>', '【TODO】'):
+            with self.subTest(tag=tag):
+                zh = self.put('zh.md', ZH.replace('本文', tag + '本文'))
+                errors, _ = self.check(paper(), zh_translation=zh)
+                self.assertTrue(any('unfilled template placeholder' in e for e in errors), errors)
+        zh = self.put('zh.md', ZH.replace('本文', '[1] [E1] [Ours] 【基线】本文'))
+        self.assertEqual(self.check(paper(), zh_translation=zh)[0], [])
+
+    def test_translation_sections_need_body_beyond_markdown(self):
+        for name, body in zip(validator.SECTIONS, ZH.splitlines()[1::2]):
+            for empty in ('---', '  ***  ', '___', '### 3.1 子节', '<!-- 隐藏\n说明 -->\n###### 标题\n---\n  '):
+                with self.subTest(name=name, empty=empty):
+                    zh = self.put('zh.md', ZH.replace(body, empty))
+                    errors, _ = self.check(paper(), zh_translation=zh)
+                    self.assertIn('Chinese translation missing required section: ' + name, errors)
+        zh = self.put('zh.md', ZH.replace('我们融合', '### 3.1 子节\n---\n我们融合'))
+        self.assertEqual(self.check(paper(), zh_translation=zh)[0], [])
+
     def test_zh_visible_questions_and_characters(self):
         hidden = ('<!-- 注释？ -->\n~~~\n代码?\n# 附录\n~~~\n'
                   '[link](https://site.com/?a=b)\n$$中文$$\n')
         for heading in ('# 参考文献', '## References', '## 附录 A'):
             with self.subTest(heading=heading):
                 zh = self.put('zh.md', hidden + ZH + heading + '\n参考？\n' + '附' * 200)
-                stats, errors, _ = self.audit(paper(), 'paper', zh_translation=zh)
+                stats, errors, _ = self.audit(paper(), 'paper', min_citations=0, zh_translation=zh)
                 self.assertFalse(errors)
                 self.assertEqual(stats['zh_char_count'], len(re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', ZH)))
         zh = self.put('zh.md', ZH.replace('本文', '为什么？Why? 本文'))
@@ -204,6 +271,29 @@ class PaperTests(unittest.TestCase):
         for error in errors:
             self.assertIn('Chinese translation line 2: rhetorical question mark', error)
 
+    def test_url_stops_before_chinese_question(self):
+        for boundary in ('。', '，', '；', '！', '、', '”', ''):
+            with self.subTest(boundary=boundary):
+                sentence = '请见 https://example.org/demo' + boundary + '为什么有效?'
+                self.assertEqual(validator.URL.search(sentence)[0], 'https://example.org/demo')
+                zh = self.put('zh.md', ZH.replace('本文', sentence + '本文'))
+                errors, _ = self.check(paper(), zh_translation=zh)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("Chinese translation line 2: rhetorical question mark '?'", errors[0])
+                self.assertIn('为什么有效?', errors[0])
+
+    def test_markdown_link_targets_hide_only_query_questions(self):
+        links = '[查阅](./results?lang=zh) [图](#fig?view=1) [表](../a(b)?x=2)'
+        zh = self.put('zh.md', ZH.replace('本文', links + '本文'))
+        self.assertEqual(self.check(paper(), zh_translation=zh)[0], [])
+        for link in ('[为什么?](./a)', '[为什么有效?](./results)', '[为什么?](#anchor?lang=zh)'):
+            with self.subTest(link=link):
+                zh = self.put('zh.md', ZH.replace('本文', links + '\n' + link + '本文'))
+                errors, _ = self.check(paper(), zh_translation=zh)
+                self.assertEqual(len(errors), 1)
+                self.assertIn('Chinese translation line 3: rhetorical question mark', errors[0])
+                self.assertIn('为什么', errors[0])
+
     def test_zh_final_sentence(self):
         for last in ('取得良好效果。', '模型没有任何局限。', '本研究仍有一些局限性。', '未来工作将改进推理速度。'):
             with self.subTest(last=last):
@@ -211,6 +301,27 @@ class PaperTests(unittest.TestCase):
                 errors, _ = self.check(paper(), zh_translation=zh)
                 self.assertEqual(errors, ['Chinese translation conclusion final sentence must explicitly '
                                           'state a concrete limitation'])
+
+    def test_zh_negated_and_generic_limitations(self):
+        for sentence in ('该方法不受显存限制', '系统不受到吞吐量限制', '模型无须受限于训练集大小',
+                         '本研究未受数据规模局限', '系统不再受限', '我们仍有很多不足', '仍存在许多局限',
+                         '还有一些不足之处', '仍存在较多问题', '仍存在较多缺陷', '该算法有诸多局限性'):
+            with self.subTest(sentence=sentence):
+                self.assertFalse(validator.concrete_limitation(sentence))
+                zh = self.put('zh.md', ZH + sentence + '。')
+                errors, _ = self.check(paper(), zh_translation=zh)
+                self.assertEqual(errors, ['Chinese translation conclusion final sentence must explicitly '
+                                          'state a concrete limitation'])
+
+    def test_zh_specific_limitations(self):
+        for sentence in ('模型无法处理超过 512 个词元的输入', '推理速度在百万级候选集上显著下降',
+                         '仅在静态室内仿真中验证，尚未在真实动态场景测试', '系统不能解析嵌套表格',
+                         '尚未评估跨语言检索', '强噪声下精度退化', '仅在单卡上进行了测试',
+                         '图像边长超过 4096 时显存超限', '批量超过 128 时推理超时'):
+            with self.subTest(sentence=sentence):
+                self.assertTrue(validator.concrete_limitation(sentence))
+                zh = self.put('zh.md', ZH + sentence + '。')
+                self.assertEqual(self.check(paper(), zh_translation=zh)[0], [])
 
     def test_zh_length_boundary(self):
         outline = self.put('outline.md', '## 摘要\n甲\n## 引言\n乙\n## 相关工作\n丙\n## 方法\n丁\n'
@@ -224,12 +335,24 @@ class PaperTests(unittest.TestCase):
         for target in (count, 139, 140):
             with self.subTest(target=target):
                 zh = self.put('zh.md', ZH.replace('本文', '文' * (target - count) + '本文'))
-                stats, errors, _ = self.audit(draft, 'paper', zh_translation=zh)
+                stats, errors, _ = self.audit(draft, 'paper', min_citations=0, zh_translation=zh)
                 self.assertEqual(stats['zh_char_count'], target)
                 expected = (f'Chinese translation appears truncated or summarized ({target} CJK chars < '
                             '140 expected for 200-word English paper)')
                 self.assertEqual(errors, expected if target < 140 else '')
                 self.assertFalse(self.check(draft, scope='section', zh_translation=zh)[0])
+
+    def test_zh_exact_integer_length_at_5130_words(self):
+        draft = paper().replace('Intro.', 'Intro. ' + 'word ' * (5130 - validator.count_prose_words(paper())))
+        base = len(re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', ZH))
+        for size in (3590, 3591):
+            with self.subTest(size=size):
+                zh = self.put('zh.md', ZH.replace('本文', '甲' * (size - base) + '本文'))
+                stats, errors, _ = self.audit(draft, 'paper', min_citations=0, zh_translation=zh)
+                self.assertEqual((stats['word_count'], stats['zh_char_count']), (5130, size))
+                expected = ('Chinese translation appears truncated or summarized '
+                            '(3590 CJK chars < 3591 expected for 5130-word English paper)')
+                self.assertEqual(errors, expected if size == 3590 else '')
 
     def test_zh_display_and_table_warnings(self):
         equation = r'\begin{equation}x=1\end{equation}'
@@ -241,11 +364,47 @@ class PaperTests(unittest.TestCase):
         self.assertFalse(any('Chinese translation' in w for w in self.check(
             paper(method=equation * 2), zh_translation=zh)[1]))
         for formula in ('$$x=1$$', equation):
-            extra = formula + '\n| 方法 | 得分 |\n| --- | --- |\n| 基线 | 1 |\n'
+            extra = (formula + '\n') * 2 + '| 方法 | 得分 |\n| --- | --- |\n| 基线 | 1 |\n'
             zh = self.put('zh.md', ZH.replace('## 结论', extra + '## Conclusion'))
             errors, warnings = self.check(draft, zh_translation=zh)
             self.assertFalse(errors)
             self.assertFalse(any('Chinese translation' in w for w in warnings))
+
+    def test_translation_display_ratio_counts_independent_rows(self):
+        align = r'\begin{align}a&=1\\[2pt]b&=2\\&+3\\c&=\begin{matrix}1\\2\end{matrix}\\\end{align}'
+        gather = r'\begin{gather*}a=1\\-b=2\end{gather*}'
+        singles = r'\begin{equation}d=4\end{equation} $$e=5$$ \[f=6\]'
+        for main, translated, en, zh in (
+                (gather, '', 2, 0), (align, '', 3, 0), (align, r'\[a=1\]', 3, 1),
+                (singles, gather, 3, 2), (align + gather, gather, 5, 2),
+                (align + singles, gather, 6, 2), (align + singles, singles, 6, 3),
+                (align + singles, align, 6, 3)):
+            with self.subTest(en=en, zh=zh, translated=translated):
+                errors, warnings = [], []
+                path = self.put('zh.md', ZH.replace('## 结论', translated + '\n## 结论'))
+                validator.audit_zh_translation(path, main, 'paper', 0, errors, warnings)
+                self.assertEqual(errors, [])
+                if en >= 3 and zh * 2 < en:
+                    self.assertEqual(len(warnings), 1)
+                    self.assertIn('display equations', warnings[0])
+                    self.assertIn(f'English: {en}, Chinese: {zh}', warnings[0])
+                else:
+                    self.assertEqual(warnings, [])
+
+    def test_translation_table_count_uses_blocks_not_rows(self):
+        draft = paper(method=r'\begin{table}a\end{table}\begin{table*}b\end{table*}')
+        table = '| 方法 | 得分 |\n| :--- | ---: |\n| 甲 | 1 |\n| 乙 | 2 |\n\n'
+        for blocks in (0, 1, 2, 3):
+            with self.subTest(blocks=blocks):
+                extra = table * blocks + '~~~\n' + table + '~~~\n'
+                zh = self.put('zh.md', ZH.replace('## 结论', extra + '## 结论'))
+                errors, warnings = self.check(draft, zh_translation=zh)
+                self.assertEqual(errors, [])
+                sync = [w for w in warnings if 'Chinese translation' in w]
+                self.assertEqual(len(sync), int(blocks < 2))
+                if blocks < 2:
+                    self.assertIn('Markdown table blocks', sync[0])
+                    self.assertIn(f'English: 2, Chinese: {blocks}', sync[0])
 
     def test_question_locations_and_line_numbers(self):
         text = r"""\title{Why?}
@@ -257,7 +416,7 @@ class PaperTests(unittest.TestCase):
 \appendix Ignored?
 \end{document}"""
         for scope in ('paper', 'section'):
-            stats, errors, _ = self.audit(text, scope)
+            stats, errors, _ = self.audit(text, scope, min_citations=0)
             self.assertEqual(stats['question_mark_count'], 8)
             self.assertEqual(errors.count('rewrite as a declarative academic statement'), 8)
             self.assertIn("line 5: rhetorical question mark '?'", errors)
@@ -327,7 +486,7 @@ https://example.com/?a=b 10.5678/item?x
             blocks.append(r'\begin{' + env + r'}x&=1\notag\\&=2\nonumber\\y=3\nonumber\end{' + env + '}')
         text = '\n'.join(blocks)
         self.assertEqual(self.audit(text)[0]['display_equation_violations'], 0)
-        stats, errors, _ = self.audit(paper(method=text), 'paper')
+        stats, errors, _ = self.audit(paper(method=text), 'paper', min_citations=0)
         self.assertEqual(stats['display_equation_violations'], 14)
         self.assertEqual(errors.count('unnumbered display equation'), 14)
 
@@ -336,10 +495,10 @@ https://example.com/?a=b 10.5678/item?x
         text = '% ' + bad + '\n'
         for env in ('comment', 'verbatim', 'lstlisting', 'minted'):
             text += r'\begin{' + env + '}' + bad + r'\end{' + env + '}'
-        stats, errors, _ = self.audit(paper() + text, 'paper')
+        stats, errors, _ = self.audit(paper() + text, 'paper', min_citations=0)
         self.assertEqual(stats['display_equation_violations'], 0)
         self.assertEqual(stats['inline_math_count'], 0)
-        stats, _, _ = self.audit(text + r'\appendix ' + bad, 'paper')
+        stats, _, _ = self.audit(text + r'\appendix ' + bad, 'paper', min_citations=0)
         self.assertEqual(stats['display_equation_violations'], 0)
         self.assertEqual(stats['inline_math_count'], 0)
 
@@ -366,13 +525,13 @@ https://example.com/?a=b 10.5678/item?x
 
     def test_inline_severity_and_density_boundaries(self):
         for n in (0, 1, 3, 4):
-            stats, errors, warnings = self.audit(paper(method=r'$\sum_i x_i$ ' * n), 'paper')
+            stats, errors, warnings = self.audit(paper(method=r'$\sum_i x_i$ ' * n), 'paper', min_citations=0)
             self.assertEqual(stats['heavy_inline_math_count'], n)
             self.assertEqual('heavy inline math' in errors, n > 3)
             self.assertEqual('heavy inline math' in warnings, 1 <= n <= 3)
         for words, n, level in ((49, 3, ''), (94, 4, 'error'), (500, 11, ''), (500, 12, 'warning'),
                                 (1000, 35, 'warning'), (1000, 36, 'error'), (501, 18, 'error')):
-            stats, errors, warnings = self.audit('body '*words + '$x$ '*n, 'paper')
+            stats, errors, warnings = self.audit('body '*words + '$x$ '*n, 'paper', min_citations=0)
             self.assertEqual(stats['word_count'], words)
             self.assertEqual(stats['inline_math_per_100_words'], round(100*n/words, 2))
             self.assertEqual('inline math density' in errors, level == 'error')
@@ -406,7 +565,7 @@ https://example.com/?a=b 10.5678/item?x
             r"\begin{equation}x = 1\notag\end{equation}",
         ):
             with self.subTest(bad_eq=bad_eq):
-                stats, errs, _ = self.audit(paper(method=bad_eq), 'paper')
+                stats, errs, _ = self.audit(paper(method=bad_eq), 'paper', min_citations=0)
                 self.assertGreaterEqual(stats['display_equation_violations'], 1, errs)
 
         # 4. Inline \tfrac is heavy; \href visible text preserves question marks and 10-gram overlap.
@@ -419,7 +578,7 @@ https://example.com/?a=b 10.5678/item?x
                                   {'abstract': ['completely separate second paper words']},
                                   {'abstract': ['completely separate third paper words']})
         draft_href = r"alpha beta gamma delta \href{https://example.com}{epsilon zeta} eta theta iota kappa."
-        stats_ov, errs_ov, _ = self.audit(draft_href, 'paper', samples=s3)
+        stats_ov, errs_ov, _ = self.audit(draft_href, 'paper', min_citations=0, samples=s3)
         self.assertEqual(stats_ov['max_exemplar_overlap_words'], 10)
         self.assertIn("consecutive words", errs_ov)
         self.assertNotIn(words10, errs_ov)
@@ -428,10 +587,10 @@ https://example.com/?a=b 10.5678/item?x
         dup = self.sample_sections({'abstract': ['same text words repeated']},
                                    {'abstract': ['same text words repeated']},
                                    {'abstract': ['same text words repeated']})
-        _, errs_dup, _ = self.audit(paper(), 'paper', samples=dup)
+        _, errs_dup, _ = self.audit(paper(), 'paper', min_citations=0, samples=dup)
         self.assertTrue("Duplicate exemplar" in errs_dup)
         one = self.sample_sections({'abstract': ['only one exemplar present']})
-        _, errs_one, _ = self.audit(paper(), 'paper', samples=one)
+        _, errs_one, _ = self.audit(paper(), 'paper', min_citations=0, samples=one)
         self.assertIn("requires 3 distinct exemplars", errs_one)
 
         # 6. Round 2 hardening: repeated \input, inequality \notag & split, CJK duplicate exemplars, non-填 template placeholders.
@@ -440,16 +599,17 @@ https://example.com/?a=b 10.5678/item?x
         s_rep = self.sample_sections({'abstract': ['alpha beta gamma delta epsilon alpha beta gamma delta epsilon']},
                                      {'abstract': ['unique second paper text here']},
                                      {'abstract': ['unique third paper text here']})
-        stats_rep, errs_rep, _ = self.audit(rep_draft, 'paper', samples=s_rep)
+        stats_rep, errs_rep, _ = self.audit(rep_draft, 'paper', min_citations=0, samples=s_rep)
         self.assertEqual(stats_rep['max_exemplar_overlap_words'], 10, errs_rep)
         for ineq in (r"\begin{equation}x\leq 1\notag\end{equation}",
                      r"\begin{equation}\begin{split}a &= 1\\b &\leq 2\end{split}\end{equation}"):
             with self.subTest(ineq=ineq):
-                self.assertGreaterEqual(self.audit(paper(method=ineq), 'paper')[0]['display_equation_violations'], 1)
+                stats, _, _ = self.audit(paper(method=ineq), 'paper', min_citations=0)
+                self.assertGreaterEqual(stats['display_equation_violations'], 1)
         cjk_dup = self.sample_sections({'abstract': ['中文重复样文内容测试']},
                                        {'abstract': ['中文重复样文内容测试']},
                                        {'abstract': ['中文重复样文内容测试']})
-        self.assertIn("Duplicate exemplar content", self.audit(paper(), 'paper', samples=cjk_dup)[1])
+        self.assertIn("Duplicate exemplar content", self.audit(paper(), 'paper', min_citations=0, samples=cjk_dup)[1])
         partial_tpl = self.put("partial_tpl.md", tpl.replace("P〈填〉 S〈填〉", "P01 S1").replace("〈填〉", "ok"))
         self.assertTrue(any("placeholder" in e.lower() for e in self.check(paper(), imitation_report=partial_tpl)[0]))
 
@@ -490,7 +650,7 @@ https://example.com/?a=b 10.5678/item?x
             {'abstract': ['A different third sentence for gamma paper.']},
         )
         cmd = [sys.executable, '-B', str(SCRIPTS / 'validate_paper_structure.py'), str(draft), '--json',
-               '--exemplar-sections', str(samples)]
+               '--min-citations', '0', '--exemplar-sections', str(samples)]
         a, b = [json.loads(subprocess.check_output(cmd + [option, str(report)]))
                 for option in ('--comparison-report', '--imitation-report')]
         self.assertEqual(a, b)
@@ -740,11 +900,12 @@ Memory is limited.
 ## References
 Smith et al. (2025).
 """
-        errors, warnings = validator.validate(self.put("p.md", text))
+        errors, warnings = validator.validate(self.put("p.md", text), min_citations=0)
         self.assertEqual(errors, [])
         self.assertEqual(len(warnings), 1)
         self.assertIn("short paper", warnings[0])
-        self.assertIn(validator.LIMIT_ERROR, validator.validate(self.put("p.md", text.replace("limited", "ample")))[0])
+        self.assertIn(validator.LIMIT_ERROR, validator.validate(
+            self.put("p.md", text.replace("limited", "ample")), min_citations=0)[0])
 
     def test_strict_prose_count(self):
         text = r"""\documentclass{article}
@@ -810,19 +971,22 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
             r"\section{Evaluation}Results.",
             r"\section{Experiments}One two.\subsection{Experimental Setup}Three four five.",
         )
-        _, _, stats = validator._validate(self.put("nested.tex", nested), "paper", None, "cvpr", None, None)
+        _, _, stats = validator._validate(self.put("nested.tex", nested), "paper", None, "cvpr", None, None,
+                                          min_citations=0)
         self.assertEqual(stats["section_word_counts"]["experiments"], 5)
         sibling = paper().replace(
             r"\section{Evaluation}Results.",
             r"\section{Experiments}One two.\section{Evaluation}Three four five.",
         )
-        _, _, stats_sib = validator._validate(self.put("sib.tex", sibling), "paper", None, "cvpr", None, None)
+        _, _, stats_sib = validator._validate(self.put("sib.tex", sibling), "paper", None, "cvpr", None, None,
+                                              min_citations=0)
         self.assertEqual(stats_sib["section_word_counts"]["experiments"], 5)
         cross = (r"\begin{document}\begin{abstract}Abs.\end{abstract}\section{Introduction}Intro."
                  r"\section{Related Work}Rel.\section{Method}One two.\subsection{Experimental Setup}Three four five."
                  r"\begin{verbatim}\section{Method}Fake nine ten.\end{verbatim}"
                  r"\section{Conclusion}Limited by memory.\appendix\section{Method}Appendix extra.\end{document}")
-        _, _, stats_cross = validator._validate(self.put("cross.tex", cross), "paper", None, "cvpr", None, None)
+        _, _, stats_cross = validator._validate(self.put("cross.tex", cross), "paper", None, "cvpr", None, None,
+                                                min_citations=0)
         self.assertEqual(stats_cross["section_word_counts"]["method"], 2)
         self.assertEqual(stats_cross["section_word_counts"]["experiments"], 3)
 
@@ -882,7 +1046,8 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
 
     def test_cli_word_stats_and_report_status(self):
         draft = self.put("p.tex", paper())
-        cmd = [sys.executable, "-B", str(SCRIPTS / "validate_paper_structure.py"), str(draft), "--venue", "eccv"]
+        cmd = [sys.executable, "-B", str(SCRIPTS / "validate_paper_structure.py"), str(draft),
+               "--venue", "eccv", "--min-citations", "0"]
         output = subprocess.check_output(cmd, text=True)
         total = validator.count_prose_words(paper())
         self.assertIn(f"Word count: {total}", output)
@@ -891,7 +1056,7 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         self.assertEqual(data["schema_version"], "3.3")
         self.assertFalse(data["zh_translation_checked"])
         self.assertIsNone(data["zh_char_count"])
-        self.assertEqual(data["min_citations"], 30)
+        self.assertEqual(data["min_citations"], 0)
         self.assertEqual(data["unique_citations_count"], 2)
         self.assertTrue(data["imitation_report_checked"])
         self.assertEqual(data["word_count"], total)
@@ -904,7 +1069,7 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         self.assertEqual(json.loads(result.stdout)["error_count"], 1)
 
     def test_cli_codes_and_json(self):
-        cmd = [sys.executable, "-B", str(SCRIPTS / "validate_paper_structure.py"), "--json"]
+        cmd = [sys.executable, "-B", str(SCRIPTS / "validate_paper_structure.py"), "--json", "--min-citations", "0"]
         for code, last in ((0, "Limited data."), (1, "Success.")):
             result = subprocess.run(cmd + [str(self.put("p.tex", paper(last)))], text=True, capture_output=True)
             self.assertEqual(result.returncode, code)

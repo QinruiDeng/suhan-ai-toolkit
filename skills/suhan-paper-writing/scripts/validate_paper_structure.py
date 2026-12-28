@@ -334,10 +334,15 @@ def count_prose_words(text, tex=True):
     return len(PROSE_WORD.findall(prose(text)))
 
 
-CODE = re.compile(
+CODE_BLOCKS = (
     r'<!--.*?-->|^[ \t]*(\x60{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)'
-    r'|(\x60+)[^\n]*?\2|\\verb\*?([^\w\s]).*?\3', re.M | re.S)
-URL = re.compile(r'(?:https?://|www\.|\b10\.\d{4,9}/)[^\s<>{}\]）)？]+', re.I)
+    r'|\\verb\*?([^\w\s]).*?\2')
+TEX_CODE = re.compile(CODE_BLOCKS, re.M | re.S)
+CODE = re.compile(CODE_BLOCKS + r'|(\x60+)[^\n]*?\3', re.M | re.S)
+FRONTMATTER = re.compile(r'\A\ufeff?---[ \t]*\r?\n.*?^(?:---|\.\.\.)[ \t]*\r?$', re.M | re.S)
+URL = re.compile(r'(?:https?://|www\.|\b10\.\d{4,9}/)'
+                 r'[^\s<>{}\])\u3000-\u303f\u3400-\u9fff\uff01-\uff65“”‘’…—]+', re.I)
+MARKDOWN_LINK = re.compile(r'(\[[^\]\n]*\])\((?:\\.|[^()\\\n]|\([^()\n]*\))*\)')
 DISPLAY_BLOCK = re.compile(
     r'\\begin\s*\{(?P<env>(?:equation|align(?:at)?|gather|multline|displaymath|eqnarray|'
     r'IEEEeqnarray|flalign)\*?)\}(?P<body>.*?)\\end\s*\{(?P=env)\}'
@@ -345,11 +350,38 @@ DISPLAY_BLOCK = re.compile(
 INLINE = re.compile(r'(?<!\\)\$(?!\$)((?:\\.|[^$\\])+?)\$|\\\((.*?)\\\)', re.S)
 
 
+def _mask_iffalse(text):
+    """Skip inactive TeX branches, retaining newlines and any active outer else."""
+    if r'\iffalse' not in text:
+        return text
+    depth = start = 0
+    chunks = []
+    for token in re.finditer(r'\\(?:[a-zA-Z@]+|.)', text):
+        command = token[0]
+        if not depth:
+            if command == r'\iffalse':
+                chunks.append(text[start:token.start()])
+                start, depth = token.start(), 1
+        elif command.startswith(r'\if'):
+            depth += 1
+        elif command == r'\fi' or (depth == 1 and command == r'\else'):
+            depth -= 1
+            if not depth:
+                chunks.append('\n' * text.count('\n', start, token.end()))
+                start = token.end()
+    chunks.append('\n' * text.count('\n', start) if depth else text[start:])
+    return ''.join(chunks)
+
+
 def _main_text(raw, tex):
     """Keep source line numbers even across hidden material and preamble declarations."""
-    text = CODE.sub(lambda m: '\n' * m[0].count('\n'), _mask_non_prose_containers(raw))
+    if not tex:
+        raw = FRONTMATTER.sub(lambda m: '\n' * m[0].count('\n'), raw)
+    # TeX opening quotation marks are not Markdown inline code delimiters.
+    code = TEX_CODE if tex else CODE
+    text = code.sub(lambda m: '\n' * m[0].count('\n'), _mask_non_prose_containers(raw))
     if tex:
-        text = strip_comments(text)
+        text = _mask_iffalse(strip_comments(text))
         start = re.search(r'\\begin\s*\{document\}', text)
         if start:
             header = text[:start.end()]
@@ -372,6 +404,7 @@ def audit_questions(text, errors):
     visible = unwrap_href(text, keep_lines=True)
     visible = remove_arguments(visible, r'url|doi|label|[cC]ite[a-zA-Z]*|parencite|textcite|'
                                r'autocite|nocite|ref|eqref|autoref|pageref|[cC]ref|[vV]ref', keep_lines=True)
+    visible = MARKDOWN_LINK.sub(r'\1', visible)
     visible = URL.sub(' ', visible)
     count = 0
     for number, line in enumerate(visible.split('\n'), 1):
@@ -412,6 +445,35 @@ def _independent_equation(fragment):
                 not re.match(r'[-+<>]|\\(?:cdot|leq?|geq?|approx|to|times)(?![a-zA-Z])', lhs))
 
 
+def _display_rows(body):
+    """Split top-level display rows without splitting matrices or grouped arguments."""
+    body = remove_arguments(body, r'label|tag', keep_lines=True)
+    body = re.sub(r'\\begin\s*\{((?:[dr]?cases|[pbvBV]?matrix|array)\*?)\}.*?\\end\s*\{\1\}',
+                  lambda m: '{}' + '\n' * m[0].count('\n'), body, flags=re.S)
+    aligned = re.search(r'\\begin\s*\{(?:aligned|gathered|split)\}', body)
+    body = re.sub(r'\\(?:begin|end)\s*\{(?:aligned|gathered|split)\}(?:\[[tbc]\])?', '', body)
+    body = re.sub(r'\\text\s*\{\s*(?:for|where|with|if|when|such that)\b', r'\\condition{', body)
+    body = _top_level(re.sub(r'\\\\\*?(?:\[[^\]]*\])?', r'\\\\', body))
+    return body.split(r'\\'), aligned
+
+
+def _display_count(text):
+    count = 0
+    for display in DISPLAY_BLOCK.finditer(text):
+        if (display['env'] or '').rstrip('*') in ('align', 'alignat', 'flalign', 'gather'):
+            rows, _ = _display_rows(display['body'])
+            for row in rows:
+                expr = re.sub(r'\\(?:nonumber|notag)\b', '', row).lstrip(' &\t\n\r')
+                if not expr or re.match(rf'{REL_OP}|\\(?:cdot|times|to)\b', expr):
+                    continue
+                # A leading sign can start a new equation or continue the previous row.
+                if expr[0] not in '+-' or re.search(REL_OP, expr):
+                    count += 1
+        elif (display['body'] or display['bracket'] or display['dollars'] or '').strip():
+            count += 1
+    return count
+
+
 def audit_equations(text, scope, errors):
     before = len(errors)
     unnumbered = 'unnumbered display equation; every display equation must occupy one line with its own equation number'
@@ -420,17 +482,10 @@ def audit_equations(text, scope, errors):
         if scope == 'paper' and (not env or env.endswith('*') or env == 'displaymath'):
             errors.append(f'line {line_no(text, display.start())}: {unnumbered}')
         key = next(k for k in ('body', 'bracket', 'dollars') if display[k] is not None)
-        body = remove_arguments(display[key], r'label|tag', keep_lines=True)
-        body = re.sub(r'\\begin\s*\{((?:[dr]?cases|[pbvBV]?matrix|array)\*?)\}.*?\\end\s*\{\1\}',
-                      lambda m: '{}' + '\n' * m[0].count('\n'), body, flags=re.S)
-        aligned = re.search(r'\\begin\s*\{(?:aligned|gathered|split)\}', body)
-        body = re.sub(r'\\(?:begin|end)\s*\{(?:aligned|gathered|split)\}(?:\[[tbc]\])?', '', body)
-        # Mask groups before splitting rows. A substack or text argument may itself contain \\.
-        body = re.sub(r'\\text\s*\{\s*(?:for|where|with|if|when|such that)\b', r'\\condition{', body)
-        body = _top_level(re.sub(r'\\\\\*?(?:\[[^\]]*\])?', r'\\\\', body))
+        rows, aligned = _display_rows(display[key])
         independent = 0
         number = line_no(text, display.start(key))
-        for row in body.split(r'\\'):
+        for row in rows:
             row_number = number + row[:len(row)-len(row.lstrip())].count('\n')
             number += row.count('\n')
             expr = re.sub(r'\\(?:nonumber|notag)\b', '', row.partition(r'\condition{}')[0])
@@ -505,17 +560,20 @@ def concrete_limitation(sentence):
         return False
     if re.search(r'\b(?:not\s+limited|free\s+of\s+limitation|without\s+limitation)\b', s):
         return False
-    if re.search(r'没有(?:任何)?(?:限制|局限)|无(?:限制|局限)|不存在(?:限制|局限)', s):
+    if re.search(r'没有(?:任何)?(?:限制|局限)|无(?:限制|局限)|不存在(?:限制|局限)|'
+                 r'(?:不再?|未曾?|没有|无须|无需|不必)受(?:限|到?[^，。；,;!?！？]*(?:限制|局限|约束|制约))', s):
         return False
-    if re.fullmatch(r'(?:(?:我们(?:的)?|本|该|此)(?:文|研究|工作|方法|模型|系统|方案)?)?'
-                    r'(?:仍然?|还|依然)?(?:存在|具有|有|面临|受到)?(?:一些|一定的?|若干|部分)?'
-                    r'(?:局限性?|限制|不足|瓶颈)[。.]?', s):
+    if re.fullmatch(r'(?:我们(?:的)?|本|该|此)?(?:文|研究|工作|方法|模型|系统|方案|算法|性能)?'
+                    r'(?:目前|当前)?(?:仍然?|还|依然)?(?:存在着?|具有|有|面临|受到)?'
+                    r'(?:一些|一定|若干|部分|很多|许多|较多|不少|诸多|多种|各种|明显|一定程度上|显著)?的?'
+                    r'(?:局限性?|限制|不足(?:之处)?|瓶颈|问题|缺陷|无法|不能|尚未|退化|下降|仅在|超限|超时)[。.]?', s):
         return False
     if 'future work' in s or '未来工作' in s or '未来将' in s:
         return False
 
     signal = re.search(
         r'局限|限制|瓶颈|不足|受限|开销|假设|难以|依赖于|不适用|失败|仅适用|仍需|'
+        r'无法|不能|尚未|退化|下降|仅在|超限|超时|'
         r'\b(?:limitation\w*|limited|limits?|constrain\w*|bottleneck\w*|assumption\w*|'
         r'overhead\w*|trade[ -]?offs?|fail(?:s|ed|ure\w*)?|restrict\w*|scope|challeng\w*|'
         r'bound(?:ed|s|ary|aries)?|struggl\w*|cannot|unable|suffer\w*|sensitive|'
@@ -555,11 +613,7 @@ def grouped_keys(pattern, text):
             if key.strip() and '#' not in key}
 
 
-class _DefaultMinCitations(int):
-    """Distinguish an omitted threshold from an explicit 30 on short drafts."""
-
-
-DEFAULT_MIN_CITATIONS = _DefaultMinCitations(30)
+DEFAULT_MIN_CITATIONS = 30
 
 
 def _markdown_keys(text):
@@ -584,8 +638,7 @@ def audit_citations(main_text, tex, scope, word_count, bib, min_citations, error
     n = len(_citation_keys(main_text, tex))
     intro = len(_citation_keys('\n'.join(parts['introduction']), tex))
     related = len(_citation_keys('\n'.join(parts['related work']), tex))
-    explicit = min_citations is not DEFAULT_MIN_CITATIONS
-    if scope == 'paper' and min_citations > 0 and (word_count >= 500 or bib is not None or explicit):
+    if scope == 'paper' and min_citations > 0:
         if n < min_citations:
             errors.append(f'insufficient citation depth: {n} unique cited references (< {min_citations} minimum '
                           'for full top-venue paper; target 35-55 verified references across Introduction, '
@@ -701,9 +754,10 @@ def audit_method(method, warnings):
         warnings.append('Method has no figure reference')
 
 
-def markdown_rows(text):
-    """Yield header and data cells for pipe tables with a Markdown delimiter row."""
+def _markdown_table_rows(text):
+    """Mark the first data row of each table so repeated headers count separately."""
     previous, header = [], []
+    first = False
     for line in text.splitlines():
         if '|' not in line:
             previous, header = [], []
@@ -711,12 +765,24 @@ def markdown_rows(text):
         cells = [cell.strip() for cell in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
         if len(cells) >= 2 and all(re.fullmatch(r':?-+:?', cell) for cell in cells):
             header = previous if len(previous) == len(cells) else []
+            first = True
         elif header and len(cells) == len(header):
-            yield header, cells
+            yield header, cells, first
+            first = False
         previous = cells
 
 
-REPORT_PLACEHOLDER = re.compile(r'〈[^〉\n]{1,80}〉|<fill>|\b(?:TODO|TBD|FIXME|XXX)\b', re.ASCII)
+def markdown_rows(text):
+    """Yield header and data cells for pipe tables with a Markdown delimiter row."""
+    for header, cells, _ in _markdown_table_rows(text):
+        yield header, cells
+
+
+REPORT_PLACEHOLDER = re.compile(
+    r'〈[^〉\n]{1,80}〉|\b(?:TODO|TBD|FIXME|XXX)\b|'
+    r'[\[【<＜][ \t]*(?:待|占位|填写|填入|fill(?:in)?\b|insert\b|placeholder\b)[^\]】>＞\n]*[\]】>＞]',
+    re.ASCII | re.I)
+MARKDOWN_DECORATION = re.compile(r'^[ \t]*(?:#{1,6}[ \t]+.*|[-*_]{3,})[ \t]*$', re.M)
 
 
 def audit_zh_translation(path, main_text, scope, word_count, errors, warnings):
@@ -739,21 +805,25 @@ def audit_zh_translation(path, main_text, scope, word_count, errors, warnings):
     visible = URL.sub(' ', DISPLAY_BLOCK.sub(' ', text))
     parts = partition_section_bodies(visible)
     for name, bodies in parts.items():
-        if not any(body.strip() for body in bodies):
+        if not any(re.search(r'[^\W_]', MARKDOWN_DECORATION.sub('', body)) for body in bodies):
             errors.append(f'Chinese translation missing required section: {name}')
     if parts['conclusion'] and not concrete_limitation(final_sentence(parts['conclusion'][-1])):
         errors.append('Chinese translation conclusion final sentence must explicitly state a concrete limitation')
 
     count = len(re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', visible))
-    required = int(word_count * 0.7)
+    required = (word_count * 7) // 10
     if scope == 'paper' and word_count >= 100 and count < required:
         errors.append(f'Chinese translation appears truncated or summarized ({count} CJK chars < '
                       f'{required} expected for {word_count}-word English paper)')
-    if sum(1 for _ in DISPLAY_BLOCK.finditer(main_text)) >= 3 and not any(
-            m['dollars'] is not None or m['env'] in ('equation', 'equation*') for m in DISPLAY_BLOCK.finditer(text)):
-        warnings.append('Chinese translation lacks display equations present in the English draft')
-    if re.search(r'\\begin\s*\{table\*?\}', main_text) and not any(markdown_rows(visible)):
-        warnings.append('Chinese translation lacks Markdown table rows present in the English draft')
+    en_equations, zh_equations = _display_count(main_text), _display_count(text)
+    if en_equations >= 3 and 2 * zh_equations < en_equations:
+        warnings.append(f'Chinese translation has fewer than half the display equations '
+                        f'(English: {en_equations}, Chinese: {zh_equations})')
+    en_tables = len(re.findall(r'\\begin\s*\{table\*?\}', main_text))
+    zh_tables = sum(first for _, _, first in _markdown_table_rows(visible))
+    if zh_tables < en_tables:
+        warnings.append(f'Chinese translation has fewer Markdown table blocks than English tables '
+                        f'(English: {en_tables}, Chinese: {zh_tables})')
     return count
 
 
