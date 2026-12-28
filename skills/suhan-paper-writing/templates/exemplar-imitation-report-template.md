@@ -1,6 +1,6 @@
-# v3.2 逐板块原文与初稿并排对照 · `exemplar_section_comparison.md`
+# v3.3 逐板块原文与初稿并排对照 · `exemplar_section_comparison.md`
 
-**本机私有**　本文件与 `exemplars/exemplar_sections.json` 仅供本机创作和审稿对照，严禁外发、上传或随投稿 `source.zip` 分发。另两件核心交付物为同版 `main.tex` 和本机 `pdflatex` 实编的 `main.pdf`。
+**核心四件套**　同版 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、本机私有六板块三篇原文并排对照件 `exemplar_section_comparison.md` 和逐节逐段等义的完整中文译稿 `main_zh.md`。本件与 `exemplars/exemplar_sections.json` 严禁上传或外发。投稿 `source.zip` 仅含英文源稿及依赖，自动排除上述两份私有文件和 `main_zh.md`。
 
 项目与稿件版本〈填〉 · 会刊、年份、稿型与栏数〈填〉 · 蓝图与母模板版本〈填〉 · 核验人及日期〈填〉
 
@@ -222,9 +222,9 @@ Conclusion 覆盖〈已映射段数/总段数、已映射句数/总句数、漏�
 | Experiments | 〈填〉 | 〈填〉 | 〈填〉 | 〈填〉 |
 | Conclusion | 〈填〉 | 〈填〉 | 〈填〉 | 〈填〉 |
 
-## Gemini 四大硬门控与七维自审摘要
+## Gemini 六大硬门控与七维自审摘要
 
-[Stage 5](../references/release-and-archive.md) 实际命令〈含 `--comparison-report exemplar_section_comparison.md --exemplar-sections exemplars/exemplar_sections.json`〉、退出码、错误与告警处置〈填〉。
+[Stage 5](../references/release-and-archive.md) 实际命令〈含 `--comparison-report exemplar_section_comparison.md --exemplar-sections exemplars/exemplar_sections.json --min-citations 30 --zh-translation main_zh.md`〉、退出码、错误与告警处置〈填〉。
 
 | 独立否决项 | 必核依据 | 实测、定位、修复与复验判定 |
 |---|---|---|
@@ -232,6 +232,8 @@ Conclusion 覆盖〈已映射段数/总段数、已映射句数/总句数、漏�
 | ② 风格一致且零抄袭 | 六节四份全文与三篇原文逐段逐句核实，24 项通过，`max_exemplar_overlap_words` <10 | 〈填〉 |
 | ③ 一式一行一序号与轻行内公式 | `display_equation_violations` 无违规，标签唯一。`heavy_inline_math_count` 人工清零，`inline_math_per_100_words` 建议 <2.2，禁止 >3.5 | 〈填〉 |
 | ④ 本机实编与视觉版面 | `pdflatex` 命令与日志、页数、逐页题注、公式编号、栏宽、留白与平衡，未定义引用、截断、重叠和越栏均为 0 | 〈填〉 |
+| ⑤ 全文去重核验引文 | `min_citations` = 30，实录 `unique_citations_count`、`intro_citation_count`、`related_work_citation_count`，按原文合并版本后全文实引且核验 ≥ 30 篇，未核验或虚构 0 篇 | 全文核验〈填〉篇，计数与证据〈填〉 |
+| ⑥ 中文全文等义 | `--zh-translation main_zh.md`，记录 `zh_translation_checked`、`zh_char_count` 和英文正文词数，比例 ≥ 0.7。逐段复核标题与六节、公式编号、表格、图注、算法、引文、数字、语气及末句具体局限，问句与占位符均为 0 | 〈填〉 |
 
 按[红队量表](../references/quality-rubric-and-redteam.md)逐维附定位、反证与返修结论。任一硬门控失败或未核即【挡上线】。
 

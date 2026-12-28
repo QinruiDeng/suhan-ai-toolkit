@@ -1,4 +1,4 @@
-# 六大会刊体系的写作与版式校准 · v3.2
+# 六大会刊体系的写作与版式校准 · v3.3
 
 **以当年官方 Author Kit 为准。** 下表按列明的主会研究论文或期刊常规稿校准。先核对 `target_venue` 的年份、赛道、稿型和提交阶段，再打开该行官方指南、模板样例与提交表。工作坊、短文、数据集专轨、综述及特刊不得直接沿用主会长文预算。若当届规则有变，更新本次写作计划，并记录所依据的官方条款位置。
 
@@ -6,16 +6,18 @@
 
 表中“图下、表上”表示图注在图下方，表题在表上方。图表与图表题注均占正文版面，计算英文实词时剔除公式、浮动体、参考文献与附录。样式名用于识别模板，审稿与终稿选项、类文件、参考文献样式和字体均从该届示例继承。图表位置未被官方单独规定时，按表内写作惯例排版并与实际样例核对。
 
-| 体系与官方入口 | 初投页数及例外 | 终稿或其他阶段 | 栏数与 LaTeX 类 / 宏包 | 题注位置 | 正文推荐实词预算 |
-|---|---|---|---|---|---|
-| 1 · [CVPR 2026](https://cvpr.thecvf.com/Conferences/2026/AuthorGuidelines) | 正文最多 8 页，额外页仅放引用文献 | 按 8 页规划，终稿核对出版通知 | 双栏，`article` + `cvpr.sty` | 图下、表上 | 4,500–6,200 |
-| 1 · [ICCV 2025](https://iccv.thecvf.com/Conferences/2025/AuthorGuidelines) | 正文最多 8 页，额外页仅放引用文献 | 按 8 页规划，另查当届终稿通知 | 双栏，`article` + ICCV Author Kit 的 `iccv.sty` | 图下、表上 | 4,500–6,200 |
-| 1 · [ECCV 2026](https://eccv.ecva.net/Conferences/2026/SubmissionPolicies) | 正文最多 14 页，额外页仅放引用文献，初投主文件不含附录 | 按 14 页规划，终稿核对 Springer 要求 | 单栏，LNCS 的 `llncs.cls` + [`eccv.sty`](https://github.com/paolo-favaro/paper-template) | 图下、表上 | 5,200–7,500 |
-| 2 · [NeurIPS 2026 主赛道](https://neurips.cc/Conferences/2026/MainTrackHandbook) | 正文最多 9 页，参考文献、技术附录、强制清单另计 | 终稿正文最多 10 页 | 单栏，`article` + `neurips_2026.sty` | 图下、表上 | 4,800–6,800 |
-| 3 · [ICLR 2026](https://iclr.cc/Conferences/2026/AuthorGuide) | 正文最多 9 页，参考文献、文后附录及符合要求的可选声明另计 | 讨论修订及终稿正文最多 10 页 | 单栏，`article` + `iclr2026_conference.sty` | 图下、表上 | 4,800–6,800 |
-| 4 · [ICML 2026 主赛道](https://icml.cc/Conferences/2026/AuthorInstructions) | 正文最多 8 页，影响声明、参考文献及附录另计 | 终稿正文最多 9 页 | 正文双栏，`article` + `icml2026.sty` | 图下、表上 | 4,500–6,200 |
-| 5 · [ACL / EMNLP 经 ARR](https://aclrollingreview.org/cfp) | 长文最多 8 页，短文最多 4 页。合规的 Limitations、伦理讨论、参考文献及附录另计 | 常规终稿长文 9 页、短文 5 页，按目标会议确认 | 双栏，`article` + `acl.sty` | **图下、表下**，见 [ACLPUB](https://acl-org.github.io/ACLPUB/formatting.html) | 长文 4,500–6,000 |
-| 6 · [IEEE TPAMI / Transactions](https://www.computer.org/publications/author-resources/calls-for-papers) | 常规稿先按 12 个双栏页做内部预算，预留参考文献与作者简介。初投硬上限须查具体刊名及稿型 | 单独核对最终排版页数及超页计费线，不能从预算推断初投上限 | 常见双栏，`IEEEtran.cls` 期刊模式，按 [IEEE Template Selector](https://template-selector.ieee.org/) 选择具体刊物 | 图下、表上 | TPAMI 6,000–8,500 |
+| 体系与官方入口 | 初投页数及例外 | 终稿或其他阶段 | 栏数与 LaTeX 类 / 宏包 | 题注位置 | 正文推荐实词预算 | 全长稿实引文献（篇） |
+|---|---|---|---|---|---|---|
+| 1 · [CVPR 2026](https://cvpr.thecvf.com/Conferences/2026/AuthorGuidelines) | 正文最多 8 页，额外页仅放引用文献 | 按 8 页规划，终稿核对出版通知 | 双栏，`article` + `cvpr.sty` | 图下、表上 | 4,500–6,200 | 35–55，≥ 30 |
+| 1 · [ICCV 2025](https://iccv.thecvf.com/Conferences/2025/AuthorGuidelines) | 正文最多 8 页，额外页仅放引用文献 | 按 8 页规划，另查当届终稿通知 | 双栏，`article` + ICCV Author Kit 的 `iccv.sty` | 图下、表上 | 4,500–6,200 | 35–55，≥ 30 |
+| 1 · [ECCV 2026](https://eccv.ecva.net/Conferences/2026/SubmissionPolicies) | 正文最多 14 页，额外页仅放引用文献，初投主文件不含附录 | 按 14 页规划，终稿核对 Springer 要求 | 单栏，LNCS 的 `llncs.cls` + [`eccv.sty`](https://github.com/paolo-favaro/paper-template) | 图下、表上 | 5,200–7,500 | 35–55，≥ 30 |
+| 2 · [NeurIPS 2026 主赛道](https://neurips.cc/Conferences/2026/MainTrackHandbook) | 正文最多 9 页，参考文献、技术附录、强制清单另计 | 终稿正文最多 10 页 | 单栏，`article` + `neurips_2026.sty` | 图下、表上 | 4,800–6,800 | 35–55，≥ 30 |
+| 3 · [ICLR 2026](https://iclr.cc/Conferences/2026/AuthorGuide) | 正文最多 9 页，参考文献、文后附录及符合要求的可选声明另计 | 讨论修订及终稿正文最多 10 页 | 单栏，`article` + `iclr2026_conference.sty` | 图下、表上 | 4,800–6,800 | 35–55，≥ 30 |
+| 4 · [ICML 2026 主赛道](https://icml.cc/Conferences/2026/AuthorInstructions) | 正文最多 8 页，影响声明、参考文献及附录另计 | 终稿正文最多 9 页 | 正文双栏，`article` + `icml2026.sty` | 图下、表上 | 4,500–6,200 | 35–55，≥ 30 |
+| 5 · [ACL / EMNLP 经 ARR](https://aclrollingreview.org/cfp) | 长文最多 8 页，短文最多 4 页。合规的 Limitations、伦理讨论、参考文献及附录另计 | 常规终稿长文 9 页、短文 5 页，按目标会议确认 | 双栏，`article` + `acl.sty` | **图下、表下**，见 [ACLPUB](https://acl-org.github.io/ACLPUB/formatting.html) | 长文 4,500–6,000 | 35–55，≥ 30 |
+| 6 · [IEEE TPAMI / Transactions](https://www.computer.org/publications/author-resources/calls-for-papers) | 常规稿先按 12 个双栏页做内部预算，预留参考文献与作者简介。初投硬上限须查具体刊名及稿型 | 单独核对最终排版页数及超页计费线，不能从预算推断初投上限 | 常见双栏，`IEEEtran.cls` 期刊模式，按 [IEEE Template Selector](https://template-selector.ieee.org/) 选择具体刊物 | 图下、表上 | TPAMI 6,000–8,500 | TPAMI 45–70，≥ 30 |
+
+**引文预算**　表中篇数为本流程的推荐范围和硬底线，按常规全长稿全文实际引用并去重核验的独立工作计数，不代表会刊官方配额。低于 30 篇退回 [Stage 2](research-and-citation-audit.md) 扩检，禁止凑数。
 
 **单栏薄稿陷阱**　推荐词数用于全长稿规划，页限以当届模板为准。单栏 ICLR / NeurIPS 按 8–9 页规划，约 2,600 词即使被大图和留白撑满也须回查推导、对照与证伪条件。单栏（含 ECCV）`<3,800` 词、双栏 `<3,600` 词告警。核对实编正文页数，记录有意偏离及依据，禁止以虚构结果补量。
 
@@ -49,14 +51,15 @@
 
 ## Stage 5 全文验证与交付
 
-核心三件套为 `main.tex`、本机 `pdflatex` 实编的 `main.pdf` 和 [`exemplar_section_comparison.md`](../templates/exemplar-imitation-report-template.md)。对照件与 `exemplars/exemplar_sections.json` 仅限本机私有创作与审稿，严禁上传或外发。打包投稿 `source.zip` 时按文件名自动排除任意层级的 `exemplar_section_comparison.md` 与 `exemplar_sections.json`，复查包内清单，命中即退回。
+核心四件套为英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文并排对照件 [`exemplar_section_comparison.md`](../templates/exemplar-imitation-report-template.md) 和与主稿逐节逐段等义同步的完整中文 Markdown 翻译稿 `main_zh.md`。对照件与 `exemplars/exemplar_sections.json` 仅限本机私用，严禁上传或外发。投稿 `source.zip` 仅含英文源稿及编译依赖，自动排除任意层级的 `exemplar_section_comparison.md`、`exemplar_sections.json` 和 `main_zh.md`。中文稿可在投稿包外随交付目录单独提供。
 
 按[交付流程](release-and-archive.md)设置验证器绝对路径 `validator` 和目标会刊 `VENUE`，在论文项目根目录执行。
 
 ```bash
 python3 "$validator" main.tex --scope paper --bib references.bib \
   --venue "$VENUE" --blueprint writing_blueprint.json \
-  --comparison-report exemplar_section_comparison.md --exemplar-sections exemplars/exemplar_sections.json --json
+  --comparison-report exemplar_section_comparison.md --exemplar-sections exemplars/exemplar_sections.json \
+  --min-citations 30 --zh-translation main_zh.md --json
 ```
 
 **Stage 5 全文门控**　`question_mark_count` 必须为 0，核查正文、各级标题、图表题注与表格单元格。`display_equation_violations` 必须无违规，按[数学手册](section-playbooks/method-visual-math.md)复查一式一行一序号、唯一标签与轻行内公式。`heavy_inline_math_count` >3 或 `inline_math_per_100_words` >3.5 自动报错，人工清除所有重型行内公式，密度建议 <2.2 个/百词。`max_exemplar_overlap_words` 必须 <10，逐句核实三篇原文与初稿的风格对应和独立证据。缺六板块对照、任一报错、未实编或版面有缺陷均不得放行。

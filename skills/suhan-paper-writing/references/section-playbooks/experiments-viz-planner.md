@@ -1,8 +1,8 @@
-# Experiments 证据盘点与图表推荐 · v3.2
+# Experiments 证据盘点与图表推荐 · v3.3
 
 **全文 0 问句**　正文、题名、各级标题（含 `\subsection`、`\paragraph`、`\textbf{...}`）、图表题注、表头和单元格禁用 `?` 与 `？`。内部引导、Research Question 和消融设问全部改为客观陈述句或名词短语，禁止只删问号。`question_mark_count` 必须为 0。
 
-**轻行内公式**　正文以自然学术英语为主，行内只留原子符号、简单超参标量，每百词建议 `<2.2` 个，禁止 `>3.5` 个。完整赋值、复合式及超过 35 字符的式子改用文字或按[一式一行一序号](method-visual-math.md)独立陈列。实验与消融按[三件套交付流程](../release-and-archive.md)在本机 `exemplar_section_comparison.md` 中逐段逐句对照 [E1]、[E2]、[E3] 的句法、节奏与衔接，实质内容全部来自本项目证据，10-gram 命中须为 0。
+**轻行内公式**　正文以自然学术英语为主，行内只留原子符号、简单超参标量，每百词建议 `<2.2` 个，禁止 `>3.5` 个。完整赋值、复合式及超过 35 字符的式子改用文字或按[一式一行一序号](method-visual-math.md)独立陈列。实验与消融按[四件套交付流程](../release-and-archive.md)在本机 `exemplar_section_comparison.md` 中逐段逐句对照 [E1]、[E2]、[E3] 的句法、节奏与衔接，实质内容全部来自本项目证据，10-gram 命中须为 0。
 
 先陈述每项贡献的检验方法，再决定图表。读取 `writing_blueprint.json` 中的论证顺序和 `exemplar_dna.json` 三篇小模板的主表位置、消融粒度和图注密度。版面预算不能改变证据等级。
 
