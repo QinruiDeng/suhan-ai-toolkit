@@ -1,3 +1,21 @@
+# v3.2 — 2026-12-28
+
+依据用户对多场顶会盲测初稿的深度批注，完成四项核心硬门控升级与核心三件套交付重构；旧版 v3.1 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.1-backup/`。
+
+- **核心三件套交付 + 六板块三篇原文并排逐段对比文件 (`exemplar_section_comparison.md`)**：
+  - 明确 Skill 每次成稿核心交付 **`main.tex`、`main.pdf` 与本机私有对照件 `exemplar_section_comparison.md`**（投稿源码包自动排除私有对照文件）。
+  - 重构 `templates/exemplar-imitation-report-template.md` 为六板块（Abstract → Introduction → Related Work → Method → Experiments → Conclusion）逐板块并排格式：每个板块依次完整呈现 **`[E1]` 原文 → `[E2]` 原文 → `[E3]` 原文 → `[Ours]` 本文全文 → 逐段逐句仿写对应核对表**。
+  - 升级 `scripts/exemplar_scout.py` 在 `--exclude` 盲测过滤后自动导出干净分段原文 `exemplar_sections.json`（`schema_version: "3.2"`），升级 `templates/micro-exemplar-schema.json` 兼容 `["3.0", "3.1", "3.2"]`。
+- **全文 0 问句硬门控 (`audit_questions`)**：
+  - 全链路模板、手册与红队量表统一禁止在正文、章节/段落标题、图注与表格中使用问句（`?` / `？`），Research Question 与消融设问一律改写为客观学术陈述句或名词短语标题。
+  - `scripts/validate_paper_structure.py` 自动扫描主文可见文本并硬报错拦截任何问句（输出 `question_mark_count`），同时豁免 URL、引文、注释与代码块。
+- **公式一式一行一序号 + 正文轻行内公式硬门控 (`audit_equations` & `audit_inline_math`)**：
+  - 彻底清除旧版“背景可用无编号方程”冲突条文，确立**每条独立陈列公式占一行且有唯一编号**（禁止同行多式并排、禁止 `aligned`/`gathered` 多式合号、禁止无编号陈列式）及**正文以自然英语叙述为主、禁用重型行内赋值/复合公式**。
+  - `scripts/validate_paper_structure.py` 自动检测并硬拦截同行多式、多式共用单号、无编号陈列式（`display_equation_violations`），并自动审计重型行内公式与行内公式密度（`heavy_inline_math_count`、`inline_math_per_100_words`，`> 3` 重型或 `> 3.5`/百词报 ERROR）。
+- **逐句真仿写 + 10-gram 零抄袭审计 & Gemini 四大否决门控**：
+  - `validate_paper_structure.py` 新增 `--comparison-report`（`--imitation-report` 等价别名）与 `--exemplar-sections <path>`，自动校验六板块 `[E1]/[E2]/[E3]/[Ours]` 实质并排正文并对主稿执行 10 词滑动窗口连续重合查重（`max_exemplar_overlap_words >= 10` 报错）。
+  - 在 `references/quality-rubric-and-redteam.md` 中将上述四项升级为 Gemini 评判独立否决（【挡上线】）硬门控；纯标准库 `unittest` 扩至 **92 项**全部通过。
+
 # v3.1 — 2026-12-28
 
 基于 **FlightGPT (EMNLP 2025, UAV VLN)**、**INSID3 (CVPR 2026 Oral, 免训练语义分割)** 与 **DiffusionNFT (ICLR 2026 Oral, 扩散强化学习)** 三场跨领域顶会盲测及用户评审反馈完成精准增强。旧版 v3.0 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.0-backup/`。

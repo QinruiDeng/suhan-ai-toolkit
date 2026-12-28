@@ -428,6 +428,17 @@ One sentence.
         self.assertEqual([e["main_body_pages"] for e in dna["exemplars"]], [7.5, 8.5, 9.5])
         self.assertEqual([e["total_word_count"] for e in dna["exemplars"]], [4900, 4901, 4902])
 
+    def test_parent_project_folder_name_does_not_false_exclude_exemplar(self):
+        nested = self.root / "FlightGPT" / "exemplars"
+        nested.mkdir(parents=True)
+        other = nested / "E1_MapGPT.md"
+        other.write_text("# MapGPT\n## Abstract\nMap-guided navigation.\n", encoding="utf-8")
+        target = nested / "FlightGPT_paper.md"
+        target.write_text("# FlightGPT\n## Abstract\nTarget text.\n", encoding="utf-8")
+        _, dna = self.run_scout("--user-exemplars", str(other), "--user-exemplars", str(target),
+                                "--exclude", "FlightGPT", "--count", "1")
+        self.assertEqual([e["title"] for e in dna["exemplars"]], ["MapGPT"])
+
 
 if __name__ == "__main__":
     unittest.main()

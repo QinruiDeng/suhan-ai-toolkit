@@ -526,8 +526,10 @@ def _local_header(path, exclusions):
     """Return only header metadata, or None if the path or header is excluded."""
     blocked, fragments = exclusion_parts(exclusions)
     uri = path.resolve().as_uri()
-    values = [str(path), str(path.resolve()), path.name, path.stem, uri]
-    if matches_exclusion(values, blocked, fragments):
+    # Match explicit path/URI exclusions on the full path, but match title fragments only on filename/header
+    # so saving reference papers inside a project folder named after the target does not false-exclude them.
+    if (matches_exclusion([str(path), str(path.resolve()), uri], blocked, set())
+            or matches_exclusion([path.name, path.stem], blocked, fragments)):
         return None
     suffix = path.suffix.lower()
     if suffix == ".pdf":
@@ -546,8 +548,7 @@ def _local_header(path, exclusions):
     header = re.split(r'\\(?:section|begin\{abstract\}|bibliography)|^(?:#{1,6}\s+)?(?:abstract|references)\b',
                       header, maxsplit=1, flags=re.I | re.M)[0]
     title = _header_title(header, suffix)
-    values.extend((title, header))
-    if matches_exclusion(values, blocked, fragments):
+    if matches_exclusion([title, header], blocked, fragments):
         return None
     return header
 
