@@ -9,7 +9,7 @@ description: Universal SOTA top-venue academic paper writing skill (v3.3) for CV
 
 > **核心范式：1 个整体母模板 + 3 篇同向顶会小模板（真实逐段逐句句法节奏仿写）+ 100% 源码/实测事实锚定**
 > - **核心四件套交付**：每次成稿交付 ① `main.tex`（≥ 30 篇真实核验引文）、② 本机 `pdflatex` 实编 `main.pdf`、③ 私有并排对比文件 `exemplar_section_comparison.md`（按六大板块依次完整陈列 `[E1]`→`[E2]`→`[E3]`→`[Ours]` 原文及逐段逐句仿写对应表，严禁随投稿包外发）、④ **完整中文 Markdown 翻译稿 `main_zh.md`**（非提纲/摘要，完整等义保留六大板块、全部编号公式 `$$...$$`、Markdown 表格、图注、算法步骤、引文标识、全文 0 问句与 Conclusion 末句具体 Limitation；严禁随英文投稿源码包外发）。
-> - **六大自动化格式、引文、中文同步与原创硬门控**：**全文 0 问句（`?` / `？`）**；**公式一行只能有一个且一行一个独立序号**；**正文轻行内公式（禁用重型行内赋值/复合式，默认 `< 2.2` 个/百词）**；**10-gram 零原文抄袭**；**全文去重实引文献 ≥ 30 篇（`--min-citations 30`，零虚构，所有学术文献均须经 Google Scholar 谷歌学术定位与 `Cite → BibTeX` 溯源并经正式出版页交叉纠错，交付 `REFERENCE-AUDIT.md`；遇验证码/反爬绝不绕过、绝不伪称通过）**；**`main_zh.md` 完整性、0 问句与末句 Limitation 强审计（`--zh-translation`）**。
+> - **六大自动化门控 + 谷歌学术引文溯源硬规**：自动化静态审计（`validate_paper_structure.py`）硬拦截 **全文 0 问句（`?` / `？`）**、**公式一式一行一序号**、**正文轻行内公式（禁用重型行内赋值/复合式，默认 `< 2.2` 个/百词）**、**10-gram 零原文抄袭**、**全文去重实引文献 ≥ 30 篇（`--min-citations 30`）**与 **`main_zh.md` 完整性/0 问句/末句 Limitation（`--zh-translation`）**；在此基础上，Stage 2 与 Gemini 终审逐条执行 **Google Scholar（谷歌学术）`Cite → BibTeX` 定位溯源 + 官方出版页交叉纠错 + `REFERENCE-AUDIT.md` 留档**（自动脚本只核实引文键数，不替代谷歌学术人工/调研核验；遇验证码/反爬绝不绕过、绝不伪称通过）。
 > - **母模板定骨相**：[master-macro-template.md](templates/master-macro-template.md) 锁定六大逻辑板块的推进链、文献深度配额、证据绑定与退出门控。
 > - **3 篇小模板定文风与逐句节奏**：[exemplar-imitation-protocol.md](references/exemplar-imitation-protocol.md) 与 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 从同方向顶会/顶刊论文提取 `exemplar_dna.json` 与本机私有六板块原文 `exemplar_sections.json`，**逐段逐句仿写顶会叙事节奏与句法结构，严禁抄袭原文内容、句子、命名或数据**。
 > - **优先级仲裁铁律**：**科学真实性与源码/实测边界 > 母模板与六大自动化硬门控 > 目标会刊官方规定 > 3 篇小模板共识 > 单篇小模板特色**。

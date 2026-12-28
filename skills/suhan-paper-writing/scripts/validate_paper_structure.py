@@ -320,7 +320,7 @@ NON_PROSE_ENV = re.compile(
 def count_prose_words(text, tex=True):
     """Count visible prose, keeping the text inside inline formatting commands."""
     if tex:
-        text = strip_comments(text)
+        text = _mask_iffalse(strip_comments(text))
     text = re.split(r'\\begin\s*\{document\}', text, maxsplit=1)[-1]
     text = NON_PROSE_ENV.sub(' ', text)
     text = BACK_MATTER.split(text, maxsplit=1)[0]
@@ -340,9 +340,14 @@ CODE_BLOCKS = (
 TEX_CODE = re.compile(CODE_BLOCKS, re.M | re.S)
 CODE = re.compile(CODE_BLOCKS + r'|(\x60+)[^\n]*?\3', re.M | re.S)
 FRONTMATTER = re.compile(r'\A\ufeff?---[ \t]*\r?\n.*?^(?:---|\.\.\.)[ \t]*\r?$', re.M | re.S)
-URL = re.compile(r'(?:https?://|www\.|\b10\.\d{4,9}/)'
-                 r'[^\s<>{}\])\u3000-\u303f\u3400-\u9fff\uff01-\uff65“”‘’…—]+', re.I)
+URL = re.compile(
+    r'(?:https?://|www\.|\b10\.\d{4,9}/)'
+    r'(?:/[^\s<>{}\])\u3000-\u303f\uff01-\uff65“”‘’…—?？]+(?=[/#]|\?[A-Za-z0-9_.,~:%&+=-]+)'
+    r'|\?[A-Za-z0-9_.,~:%&+=/#-]+'
+    r'|[^\s<>{}\])\u3000-\u303f\u3400-\u9fff\uff01-\uff65“”‘’…—?？])+',
+    re.I)
 MARKDOWN_LINK = re.compile(r'(\[[^\]\n]*\])\((?:\\.|[^()\\\n]|\([^()\n]*\))*\)')
+MARKDOWN_REF_DEF = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]+\S[^\n]*$', re.M)
 DISPLAY_BLOCK = re.compile(
     r'\\begin\s*\{(?P<env>(?:equation|align(?:at)?|gather|multline|displaymath|eqnarray|'
     r'IEEEeqnarray|flalign)\*?)\}(?P<body>.*?)\\end\s*\{(?P=env)\}'
@@ -362,7 +367,7 @@ def _mask_iffalse(text):
             if command == r'\iffalse':
                 chunks.append(text[start:token.start()])
                 start, depth = token.start(), 1
-        elif command.startswith(r'\if'):
+        elif command.startswith(r'\if') and command != r'\iff':
             depth += 1
         elif command == r'\fi' or (depth == 1 and command == r'\else'):
             depth -= 1
@@ -400,11 +405,13 @@ def _main_text(raw, tex):
     return _trim_back_matter(text)
 
 
-def audit_questions(text, errors):
+def audit_questions(text, errors, tex=True):
     visible = unwrap_href(text, keep_lines=True)
     visible = remove_arguments(visible, r'url|doi|label|[cC]ite[a-zA-Z]*|parencite|textcite|'
                                r'autocite|nocite|ref|eqref|autoref|pageref|[cC]ref|[vV]ref', keep_lines=True)
-    visible = MARKDOWN_LINK.sub(r'\1', visible)
+    if not tex:
+        visible = MARKDOWN_REF_DEF.sub('', visible)
+        visible = MARKDOWN_LINK.sub(r'\1', visible)
     visible = URL.sub(' ', visible)
     count = 0
     for number, line in enumerate(visible.split('\n'), 1):
@@ -460,7 +467,7 @@ def _display_rows(body):
 def _display_count(text):
     count = 0
     for display in DISPLAY_BLOCK.finditer(text):
-        if (display['env'] or '').rstrip('*') in ('align', 'alignat', 'flalign', 'gather'):
+        if (display['env'] or '').rstrip('*') in ('align', 'alignat', 'flalign', 'gather', 'eqnarray', 'IEEEeqnarray'):
             rows, _ = _display_rows(display['body'])
             for row in rows:
                 expr = re.sub(r'\\(?:nonumber|notag)\b', '', row).lstrip(' &\t\n\r')
@@ -551,8 +558,8 @@ def final_sentence(body):
     return parts[-1] if parts else ''
 
 
-def concrete_limitation(sentence):
-    s = sentence.casefold().strip()
+def _clause_concrete_limitation(s):
+    s = s.strip()
     if not s:
         return False
     if re.search(r'\b(?:no|without)\s+(?:any\s+)?(?:known\s+|significant\s+|additional\s+|extra\s+)?'
@@ -561,14 +568,16 @@ def concrete_limitation(sentence):
     if re.search(r'\b(?:not\s+limited|free\s+of\s+limitation|without\s+limitation)\b', s):
         return False
     if re.search(r'没有(?:任何)?(?:限制|局限)|无(?:限制|局限)|不存在(?:限制|局限)|'
-                 r'(?:不再?|未曾?|没有|无须|无需|不必)受(?:限|到?[^，。；,;!?！？]*(?:限制|局限|约束|制约))', s):
+                 r'(?:不再?|未曾?|没有|无须|无需|不必)受(?:限|到?[^，。；,;!?！？]*(?:限制|局限|约束|制约))|'
+                 r'(?:不会|并未|未曾?|没有|不再)(?:出现|发生|造成|导致)?[^，。；,;!?！？]{0,8}'
+                 r'(?:下降|退化|失效|失败|衰减|恶化|受限|限制|局限|瓶颈)|'
+                 r'(?:延迟|时延|耗时|运行时间|推理时间|时间|显存|内存|成本|开销|能耗|误差|损失|'
+                 r'错误率|误报率|计算量|复杂度|参数量)[^，。；,;!?！？]{0,10}(?:下降|降低|减少|缩小|压缩)', s):
         return False
     if re.fullmatch(r'(?:我们(?:的)?|本|该|此)?(?:文|研究|工作|方法|模型|系统|方案|算法|性能)?'
                     r'(?:目前|当前)?(?:仍然?|还|依然)?(?:存在着?|具有|有|面临|受到)?'
                     r'(?:一些|一定|若干|部分|很多|许多|较多|不少|诸多|多种|各种|明显|一定程度上|显著)?的?'
                     r'(?:局限性?|限制|不足(?:之处)?|瓶颈|问题|缺陷|无法|不能|尚未|退化|下降|仅在|超限|超时)[。.]?', s):
-        return False
-    if 'future work' in s or '未来工作' in s or '未来将' in s:
         return False
 
     signal = re.search(
@@ -608,6 +617,16 @@ def concrete_limitation(sentence):
     return True
 
 
+def concrete_limitation(sentence):
+    s = sentence.casefold().strip()
+    if not s or 'future work' in s or '未来工作' in s or '未来将' in s:
+        return False
+    contrast = re.split(r'(?:[，,;；]\s*)?(?:但是?|然而|不过|\b(?:but|however|yet)\b)\s*', s, maxsplit=1)
+    if len(contrast) == 2:
+        return _clause_concrete_limitation(contrast[1])
+    return _clause_concrete_limitation(s)
+
+
 def grouped_keys(pattern, text):
     return {key.strip() for group in re.findall(pattern, text) for key in group.split(',')
             if key.strip() and '#' not in key}
@@ -617,7 +636,10 @@ DEFAULT_MIN_CITATIONS = 30
 
 
 def _markdown_keys(text):
-    for key in re.findall(r'(?<!\w)@([\w:.-]+)', URL.sub(' ', text)):
+    cleaned = MARKDOWN_REF_DEF.sub('', text)
+    cleaned = MARKDOWN_LINK.sub(r'\1', cleaned)
+    cleaned = URL.sub(' ', cleaned)
+    for key in re.findall(r'(?<!\w)@([\w:.-]+)', cleaned):
         key = key.rstrip('.')
         if key:
             yield key, key.startswith(('fig:', 'tab:', 'fig-', 'tbl-'))
@@ -780,9 +802,20 @@ def markdown_rows(text):
 
 REPORT_PLACEHOLDER = re.compile(
     r'〈[^〉\n]{1,80}〉|\b(?:TODO|TBD|FIXME|XXX)\b|'
-    r'[\[【<＜][ \t]*(?:待|占位|填写|填入|fill(?:in)?\b|insert\b|placeholder\b)[^\]】>＞\n]*[\]】>＞]',
+    r'[\[【<＜（(][ \t]*(?:待|占位|填写|填入|fill(?:in)?\b|insert\b|placeholder\b)[^\]】>＞）)\n]*[\]】>＞）)]',
     re.ASCII | re.I)
 MARKDOWN_DECORATION = re.compile(r'^[ \t]*(?:#{1,6}[ \t]+.*|[-*_]{3,})[ \t]*$', re.M)
+MARKDOWN_IMAGE = re.compile(r'!\[[^\]\n]*\]\((?:\\.|[^()\\\n]|\([^()\n]*\))*\)')
+BARE_CITATION_TOKEN = re.compile(r'\[\s*(?:@?[\w:.-]+|\d+(?:\s*[-–,，]\s*\d+)*)\s*\]')
+
+
+def _zh_has_substantive_prose(body):
+    cleaned = MARKDOWN_DECORATION.sub('', body)
+    cleaned = MARKDOWN_IMAGE.sub('', cleaned)
+    cleaned = MARKDOWN_REF_DEF.sub('', cleaned)
+    cleaned = MARKDOWN_LINK.sub(r'\1', cleaned)
+    cleaned = BARE_CITATION_TOKEN.sub('', cleaned)
+    return bool(re.search(r'[\u3400-\u9fffA-Za-z]', cleaned))
 
 
 def audit_zh_translation(path, main_text, scope, word_count, errors, warnings):
@@ -800,18 +833,18 @@ def audit_zh_translation(path, main_text, scope, word_count, errors, warnings):
 
     text = _main_text(raw, tex=False)
     question_errors = []
-    audit_questions(text, question_errors)
+    audit_questions(text, question_errors, tex=False)
     errors.extend(f'Chinese translation {message}' for message in question_errors)
     visible = URL.sub(' ', DISPLAY_BLOCK.sub(' ', text))
     parts = partition_section_bodies(visible)
     for name, bodies in parts.items():
-        if not any(re.search(r'[^\W_]', MARKDOWN_DECORATION.sub('', body)) for body in bodies):
+        if not any(_zh_has_substantive_prose(body) for body in bodies):
             errors.append(f'Chinese translation missing required section: {name}')
     if parts['conclusion'] and not concrete_limitation(final_sentence(parts['conclusion'][-1])):
         errors.append('Chinese translation conclusion final sentence must explicitly state a concrete limitation')
 
     count = len(re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', visible))
-    required = (word_count * 7) // 10
+    required = (word_count * 7 + 9) // 10
     if scope == 'paper' and word_count >= 100 and count < required:
         errors.append(f'Chinese translation appears truncated or summarized ({count} CJK chars < '
                       f'{required} expected for {word_count}-word English paper)')
@@ -819,7 +852,7 @@ def audit_zh_translation(path, main_text, scope, word_count, errors, warnings):
     if en_equations >= 3 and 2 * zh_equations < en_equations:
         warnings.append(f'Chinese translation has fewer than half the display equations '
                         f'(English: {en_equations}, Chinese: {zh_equations})')
-    en_tables = len(re.findall(r'\\begin\s*\{table\*?\}', main_text))
+    en_tables = len(re.findall(r'\\begin\s*\{(?:table\*?|longtable)\}', main_text))
     zh_tables = sum(first for _, _, first in _markdown_table_rows(visible))
     if zh_tables < en_tables:
         warnings.append(f'Chinese translation has fewer Markdown table blocks than English tables '
@@ -1040,7 +1073,7 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     tex = path.suffix.lower() == '.tex'
     if tex:
         raw = _expand_tex_inputs(raw, path.parent, {path.resolve()})
-    text = strip_comments(raw) if tex else raw
+    text = _mask_iffalse(strip_comments(raw)) if tex else raw
     errors, warnings = [], []
     if venue == 'auto' and re.search(r'\\documentclass(?:\[[^\]]*\])?\{IEEEtran\}', text, re.I):
         venue = 'ieee'
@@ -1052,7 +1085,7 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     zh_chars = None
     if zh_translation is not None:
         zh_chars = audit_zh_translation(zh_translation, main_text, scope, total, errors, warnings)
-    questions = audit_questions(main_text, errors)
+    questions = audit_questions(main_text, errors, tex=tex)
     displays = audit_equations(main_text, scope, errors) if tex else 0
     inline = audit_inline_math(main_text if tex else '', scope, total, errors, warnings)
     overlap = audit_exemplar_overlap(main_text, exemplar_sections, errors, scope=scope) if exemplar_sections is not None else None

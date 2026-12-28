@@ -1080,6 +1080,82 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
             result = subprocess.run(cmd + [str(self.root / "p.tex")] + args, capture_output=True)
             self.assertEqual(result.returncode, 2)
 
+    def test_v33_round2_review_edge_cases(self):
+        # 1. Markdown link path with @key must not inflate citations; ref-def link must not false-flag questions.
+        cites29 = " ".join(f"[@k{i}]" for i in range(1, 30))
+        md = (f"# Abstract\nSummary.\n## Introduction\nWe present a model {cites29} "
+              "[资料](https://example.org/作者/@k30) https://example.org/示例?lang=zh\n"
+              "[ref]: ./results?lang=zh\n"
+              "## Related Work\nRelated.\n## Method\nFigure 1. $$x = 1$$\n"
+              "## Experiments\nTable.\n## Conclusion\nMemory is limited by GPU capacity.\n")
+        errors, _, stats = validator._validate(self.put("md29.md", md), "paper", None, "cvpr", None, None)
+        self.assertEqual(stats["unique_citations_count"], 29)
+        self.assertTrue(any("insufficient citation depth" in e for e in errors))
+        self.assertEqual(stats["question_mark_count"], 0)
+
+        # 2. \iff inside \iffalse must not swallow subsequent citations/questions; hidden words/sections must not count.
+        hidden_tex = (
+            r"\begin{document}\begin{abstract}Abs.\end{abstract}"
+            r"\section{Introduction}We present a model. \iffalse $a \iff b$ " + "hidden " * 50 +
+            r"\section{Method}Fake method.\fi " + " ".join(rf"\cite{{k{i}}}" for i in range(1, 31)) +
+            r" Why? \section{Related Work}Rel.\section{Experiments}Exp.\section{Conclusion}Memory is limited.\end{document}"
+        )
+        errors_h, _, stats_h = validator._validate(self.put("iff.tex", hidden_tex), "paper", None, "cvpr", None, None)
+        self.assertEqual(stats_h["unique_citations_count"], 30)
+        self.assertEqual(stats_h["question_mark_count"], 1)
+        self.assertLess(stats_h["word_count"], 30)
+        self.assertTrue(any("missing required section: methodology" in e for e in errors_h))
+
+        # 3. LaTeX [1](Why?). must be caught as a question (Markdown link stripping must not run on .tex).
+        tex_q = paper().replace("Intro.", "We study [1](Why?).")
+        errors_q, _ = self.check(tex_q, min_citations=0)
+        self.assertTrue(any("rhetorical question mark" in e for e in errors_q))
+
+        # 4. Chinese placeholders (待补充), bare [1], bare ![](fig1.png) must fail zh translation audit.
+        base_en = paper().replace("Intro.", "Intro. " + "word " * 190)
+        base_zh = (
+            "# 标题\n## 摘要\n" + "摘" * 40 + "\n## 引言\n" + "引" * 40 + "\n## 相关工作\n" + "关" * 40 +
+            "\n## 方法\nMETHOD_SLOT\n## 实验\n" + "实" * 40 + "\n## 结论\n模型无法处理超过512个词元的输入。\n"
+        )
+        for bad_slot in ("（待补充）", "[1]", "![](fig1.png)"):
+            with self.subTest(bad_slot=bad_slot):
+                zh_file = self.put("zh_bad.md", base_zh.replace("METHOD_SLOT", bad_slot))
+                errs_z, _ = self.check(base_en, min_citations=0, zh_translation=zh_file)
+                self.assertTrue(errs_z, f"Expected error for {bad_slot}")
+
+        # 5. Chinese limitation regressions (negated decline, latency reduction vs concession-limitation).
+        for bad_lim in ("在强噪声下精度不会下降。", "该方法使推理延迟下降了30%。", "模型并未出现性能退化。"):
+            with self.subTest(bad_lim=bad_lim):
+                self.assertFalse(validator.concrete_limitation(bad_lim))
+        for good_lim in ("该方法不受显存限制，但无法处理超长序列。", "模型无法处理超过512个词元的输入。"):
+            with self.subTest(good_lim=good_lim):
+                self.assertTrue(validator.concrete_limitation(good_lim))
+
+        # 6. Ceiling CJK char floor: 4501 words -> 3150 rejected, 3151 accepted.
+        en_4501 = paper().replace("Intro.", "Intro. " + "word " * (4501 - validator.count_prose_words(paper())))
+        self.assertEqual(validator.count_prose_words(en_4501), 4501)
+        zh_prefix = "# 标\n## 摘要\n摘\n## 引言\n引\n## 相关工作\n关\n## 方法\n方\n## 实验\n实\n## 结论\n"
+        zh_tail = "模型无法处理超长序列。"
+        # Count existing CJK chars in visible body (excluding headings stripped? wait: audit counts CJK in visible including headings)
+        base_cjk = len(validator.re.findall(r'[\u3400-\u4dbf\u4e00-\u9fff]', zh_prefix + zh_tail))
+        zh_3150 = self.put("zh3150.md", zh_prefix + "文" * (3150 - base_cjk) + zh_tail)
+        zh_3151 = self.put("zh3151.md", zh_prefix + "文" * (3151 - base_cjk) + zh_tail)
+        self.assertTrue(any("truncated or summarized" in e for e in self.check(en_4501, min_citations=0, zh_translation=zh_3150)[0]))
+        self.assertFalse(any("truncated or summarized" in e for e in self.check(en_4501, min_citations=0, zh_translation=zh_3151)[0]))
+
+        # 7. Multi-line IEEEeqnarray/eqnarray equations and longtable trigger Chinese sync warnings.
+        en_eq_tab = (
+            r"\begin{document}\begin{abstract}Abs.\end{abstract}\section{Introduction}We present a model."
+            r"\section{Related Work}Rel.\section{Method}Figure 1."
+            r"\begin{IEEEeqnarray}{rCl}a &=& 1 \\ b &=& 2 \\ c &=& 3\end{IEEEeqnarray}"
+            r"\begin{longtable}{cc}x & y\end{longtable}"
+            r"\section{Experiments}Exp.\section{Conclusion}Memory is limited.\end{document}"
+        )
+        zh_no_eq_tab = self.put("zh_sync.md", zh_prefix + "文" * 120 + zh_tail)
+        _, warns_sync = self.check(en_eq_tab, min_citations=0, zh_translation=zh_no_eq_tab)
+        self.assertTrue(any("fewer than half the display equations" in w for w in warns_sync))
+        self.assertTrue(any("fewer Markdown table blocks" in w for w in warns_sync))
+
 
 if __name__ == "__main__":
     unittest.main()
