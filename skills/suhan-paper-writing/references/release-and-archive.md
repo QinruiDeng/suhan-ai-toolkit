@@ -1,6 +1,6 @@
 # 论文交付、编译与无损归档 · v3.3
 
-核心四件套为英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文并排对照件 [`exemplar_section_comparison.md`](../templates/exemplar-imitation-report-template.md) 和与主稿逐节逐段等义同步的完整中文 Markdown 翻译稿 `main_zh.md`。对照件与 `exemplars/exemplar_sections.json` 仅限本机私用，严禁上传或外发。投稿 `source.zip` 仅含英文源稿及编译依赖，自动排除任意层级的 `exemplar_section_comparison.md`、`exemplar_sections.json` 和 `main_zh.md`。中文稿可在投稿包外随交付目录单独提供。
+核心四件套为英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文并排对照件 [`exemplar_section_comparison.md`](../templates/exemplar-imitation-report-template.md) 和与主稿逐节逐段等义同步的完整中文 Markdown 翻译稿 `main_zh.md`（另随交付目录附论文外谷歌学术引文核验清册 `REFERENCE-AUDIT.md`）。对照件、`exemplars/exemplar_sections.json` 与 `REFERENCE-AUDIT.md` 仅限本机私用，严禁上传或外发。投稿 `source.zip` 仅含英文源稿及编译依赖，自动排除任意层级的 `exemplar_section_comparison.md`、`exemplar_sections.json`、`main_zh.md` 和 `REFERENCE-AUDIT.md`。中文稿与引文核验清册可在投稿包外随交付目录单独提供。
 
 按“冻结同版输入 → 核稿 → 编译验收 → 验证新交付 → 归档旧版 → 复查可恢复性”执行。项目根目录指用户论文项目。版本更新失败时保留当前可用版与全部原始材料。
 
@@ -59,7 +59,7 @@ pdflatex -interaction=nonstopmode -halt-on-error main.tex && \
 
 **放行门槛**　打开本轮渲染的 PDF 逐页检查，要求 **0 未定义引用**（含引文和交叉引用）、**0 `??`、0 越栏**。逐处对照溢出警告，核查公式、图表及题注无截断或重叠，ACL / EMNLP 表题均在表下。记录正文截止处、实编正文页数与 PDF 总页数，核对页限、图文比例、留白及末页视觉平衡。把页码、问题与复验结论写回本机对照件末尾的 Gemini 门控摘要，更新顶部总表实编页数并在原项目重跑全文审计。未实编或未逐页检查不得放行。
 
-投稿包仅从已核准的编译依赖清单新建，禁止增量更新旧包。使用 `zip` 时追加 `-x 'exemplar_section_comparison.md' '*/exemplar_section_comparison.md' 'exemplar_sections.json' '*/exemplar_sections.json' 'main_zh.md' '*/main_zh.md'`，用 `unzip -Z1 source.zip` 复核全路径，任一排除项或副本入包即退回重建。禁止将两份私有文件或其副本同步到 Overleaf、盲评目录或共享归档。
+投稿包仅从已核准的编译依赖清单新建，禁止增量更新旧包。使用 `zip` 时追加 `-x 'exemplar_section_comparison.md' '*/exemplar_section_comparison.md' 'exemplar_sections.json' '*/exemplar_sections.json' 'main_zh.md' '*/main_zh.md' 'REFERENCE-AUDIT*.md' '*/REFERENCE-AUDIT*.md'`，用 `unzip -Z1 source.zip` 复核全路径，任一排除项或副本入包即退回重建。禁止将私有对照、译稿或核验文件同步到 Overleaf、盲评目录或共享归档。
 
 | 环节 | 动作 | 验收 |
 |---|---|---|

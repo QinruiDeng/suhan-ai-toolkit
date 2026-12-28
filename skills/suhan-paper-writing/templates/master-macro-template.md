@@ -6,7 +6,7 @@
 
 核心四件套为英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文并排对照件 [`exemplar_section_comparison.md`](exemplar-imitation-report-template.md) 和与主稿逐节逐段等义同步的完整中文 Markdown 翻译稿 `main_zh.md`。对照件与 `exemplars/exemplar_sections.json` 仅限本机私用，严禁上传或外发。投稿 `source.zip` 仅含英文源稿及编译依赖，自动排除任意层级的 `exemplar_section_comparison.md`、`exemplar_sections.json` 和 `main_zh.md`。中文稿可在投稿包外随交付目录单独提供。
 
-**引文深度**　常规全长稿全文实际引用、去重且逐篇核验的文献 **≥ 30 篇**，推荐 35–55 篇（IEEE TPAMI 45–70 篇）。Introduction 推荐 8–15 篇，Related Work 20–35 篇，Method 与 Experiments 合计 5–12 篇。跨节复用只计一次。Stage 2 按[引文审计](../references/research-and-citation-audit.md)多源检索，建立 35–60 篇的 `verified_references.bib`，区分正式出版与预印本。每条引用紧贴具体论断，缺口须扩检，严禁编造、照抄样文引用串或塞入无关文献。
+**引文深度与谷歌学术溯源**　常规全长稿全文实际引用、去重且逐篇核验的文献 **≥ 30 篇**，推荐 35–55 篇（IEEE TPAMI 45–70 篇）。Introduction 推荐 8–15 篇，Related Work 20–35 篇，Method 与 Experiments 合计 5–12 篇。跨节复用只计一次。Stage 2 按[引文审计](../references/research-and-citation-audit.md)建立 35–60 篇的 `verified_references.bib`，**所有学术参考文献均须经 Google Scholar（谷歌学术）定位与 `Cite → BibTeX` 溯源并结合官方出版页交叉纠错，在论文外留档 `REFERENCE-AUDIT.md`**（遇反爬/验证码严禁绕过亦严禁伪称通过）。每条引用紧贴具体论断，缺口须扩检，严禁编造、照抄样文引用串或塞入无关文献。
 
 **中文全文同步**　给出中文标题，逐段翻译从摘要到结论的六板块及其余全文，全部陈列式用 `$$...$$` 保留原编号，逐表转为 Markdown，逐一对齐图注、算法步骤、引文、数字、限定条件及结论末句的具体局限。禁止提纲化、问句、占位符、虚构数字或增强论断。英文修订即同步译稿，按 [Stage 5](../references/release-and-archive.md) 执行 `--min-citations 30 --zh-translation main_zh.md`，中文字符数 ≥ 英文正文词数的 0.7 倍，另须人工核对等义性。
 

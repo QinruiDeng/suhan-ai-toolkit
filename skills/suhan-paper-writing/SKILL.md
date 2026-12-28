@@ -1,6 +1,6 @@
 ---
 name: suhan-paper-writing
-description: Universal SOTA top-venue academic paper writing skill (v3.3) for CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE across AI, ML, Embodied AI, Robotics, 3D, Diffusion, LLM, and Vision. Delivers 4 core outputs (main.tex, locally compiled main.pdf, section-by-section 3-exemplars-vs-ours exemplar_section_comparison.md, and complete semantically aligned Chinese Markdown translation main_zh.md) with >= 30 unique verified citations hard gate (target 35-55), true sentence/paragraph-level stylistic imitation, automated 10-gram anti-plagiarism check, strict 0-question-marks gate, 1-equation-per-line-1-number + light-inline-math format gates, venue-calibrated full-length word/page budgets, vendored-repo-aware code analysis, decoupled suhan-paper-research pain points, suhan-cvpr-fig Fact Sheet handoff, mandatory Conclusion closing-sentence Limitation gate, and project tmp/ archival.
+description: Universal SOTA top-venue academic paper writing skill (v3.3) for CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE across AI, ML, Embodied AI, Robotics, 3D, Diffusion, LLM, and Vision. Delivers 4 core outputs (main.tex, locally compiled main.pdf, section-by-section 3-exemplars-vs-ours exemplar_section_comparison.md, and complete semantically aligned Chinese Markdown translation main_zh.md) with >= 30 Google-Scholar-sourced verified citations hard gate (target 35-55, Cite->BibTeX + publisher cross-check + REFERENCE-AUDIT.md), true sentence/paragraph-level stylistic imitation, automated 10-gram anti-plagiarism check, strict 0-question-marks gate, 1-equation-per-line-1-number + light-inline-math format gates, venue-calibrated full-length word/page budgets, vendored-repo-aware code analysis, decoupled suhan-paper-research pain points, suhan-cvpr-fig Fact Sheet handoff, mandatory Conclusion closing-sentence Limitation gate, and project tmp/ archival.
 ---
 
 # Suhan Paper Writing（v3.3）— 通用 SOTA 顶会 / 顶刊论文写作 Skill
@@ -9,7 +9,7 @@ description: Universal SOTA top-venue academic paper writing skill (v3.3) for CV
 
 > **核心范式：1 个整体母模板 + 3 篇同向顶会小模板（真实逐段逐句句法节奏仿写）+ 100% 源码/实测事实锚定**
 > - **核心四件套交付**：每次成稿交付 ① `main.tex`（≥ 30 篇真实核验引文）、② 本机 `pdflatex` 实编 `main.pdf`、③ 私有并排对比文件 `exemplar_section_comparison.md`（按六大板块依次完整陈列 `[E1]`→`[E2]`→`[E3]`→`[Ours]` 原文及逐段逐句仿写对应表，严禁随投稿包外发）、④ **完整中文 Markdown 翻译稿 `main_zh.md`**（非提纲/摘要，完整等义保留六大板块、全部编号公式 `$$...$$`、Markdown 表格、图注、算法步骤、引文标识、全文 0 问句与 Conclusion 末句具体 Limitation；严禁随英文投稿源码包外发）。
-> - **六大自动化格式、引文、中文同步与原创硬门控**：**全文 0 问句（`?` / `？`）**；**公式一行只能有一个且一行一个独立序号**；**正文轻行内公式（禁用重型行内赋值/复合式，默认 `< 2.2` 个/百词）**；**10-gram 零原文抄袭**；**全文去重实引文献 ≥ 30 篇（`--min-citations 30`，零虚构）**；**`main_zh.md` 完整性、0 问句与末句 Limitation 强审计（`--zh-translation`）**。
+> - **六大自动化格式、引文、中文同步与原创硬门控**：**全文 0 问句（`?` / `？`）**；**公式一行只能有一个且一行一个独立序号**；**正文轻行内公式（禁用重型行内赋值/复合式，默认 `< 2.2` 个/百词）**；**10-gram 零原文抄袭**；**全文去重实引文献 ≥ 30 篇（`--min-citations 30`，零虚构，所有学术文献均须经 Google Scholar 谷歌学术定位与 `Cite → BibTeX` 溯源并经正式出版页交叉纠错，交付 `REFERENCE-AUDIT.md`；遇验证码/反爬绝不绕过、绝不伪称通过）**；**`main_zh.md` 完整性、0 问句与末句 Limitation 强审计（`--zh-translation`）**。
 > - **母模板定骨相**：[master-macro-template.md](templates/master-macro-template.md) 锁定六大逻辑板块的推进链、文献深度配额、证据绑定与退出门控。
 > - **3 篇小模板定文风与逐句节奏**：[exemplar-imitation-protocol.md](references/exemplar-imitation-protocol.md) 与 [micro-exemplar-schema.json](templates/micro-exemplar-schema.json) 从同方向顶会/顶刊论文提取 `exemplar_dna.json` 与本机私有六板块原文 `exemplar_sections.json`，**逐段逐句仿写顶会叙事节奏与句法结构，严禁抄袭原文内容、句子、命名或数据**。
 > - **优先级仲裁铁律**：**科学真实性与源码/实测边界 > 母模板与六大自动化硬门控 > 目标会刊官方规定 > 3 篇小模板共识 > 单篇小模板特色**。
@@ -51,7 +51,7 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
 按 [调研与引文核验](references/research-and-citation-audit.md) 执行（解耦联动，不侵入对方源码）：
 
 - 调用 `suhan-paper-research`（`paper_scout.py --top 80` 或按子方向多查询合计召回 60–100 篇候选池 + `ask-sol --research --effort high`）调研目标方向近 2–3 年顶会**真实存在的痛点与反例**（严禁凭空编造假痛点或从模块名倒推痛点），区分正式顶会/顶刊与预印本，构建包含 **35–60 篇核验候选题录**的痛点证据表与 `references.bib`（支撑最终成稿 **≥ 30 篇、推荐 35–55 篇**唯一实引文献）。
-- 核对每一条待引用文献的正式录用状态、官方 URL/DOI 与原文论断；禁止从 3 篇小模板直接照搬引用串，亦禁止为凑引用数堆砌无关文献或使用 `\nocite{*}`。
+- **Google Scholar（谷歌学术）全量引文硬规**：论文实际引用的**每一条学术文献均必须来源于 Google Scholar（`scholar.google.com`）定位与官方 `Cite → BibTeX` 导出**（同时检查 `All versions / 所有版本`），再以出版社/会议论文集/官方 DOI 落地页交叉纠正 Scholar 偶发的漏作者、旧预印本年或错误页码（记为 `Scholar 定位，官方纠正`），并在论文外留档 `REFERENCE-AUDIT.md`。禁止从 3 篇小模板直接照搬引用串、为凑引用数堆砌无关文献或使用 `\nocite{*}`；若自动化访问谷歌学术触发验证码/反爬校验，**严禁绕过验证码，亦严禁伪称已通过谷歌学术导出**，须在 `REFERENCE-AUDIT.md` 如实标明“受阻待人工/可见浏览器核验”。
 
 ### Stage 3：融合生成 `writing_blueprint.json`
 
@@ -94,7 +94,7 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
    - 执行 `pdflatex` → `bibtex` → `pdflatex` → `pdflatex` 实编生成 `main.pdf`，核查 0 未定义引用、0 `??`、0 严重越栏并逐页视觉检查公式单行排版、30+ 条参考文献渲染与行文清爽度；
    - 按 [7 维红队 Rubric](references/quality-rubric-and-redteam.md) 由 Gemini 逐板块对照 `[E1/E2/E3]` 原文严格审核逐段逐句仿写一致度、文献引用深度（≥ 30 篇真实核验）、`main_zh.md` 完整忠实翻译、0 问句、公式与行内数学格式及 PDF 版面（必要时追加 `ask-sol --review --effort high` 只读复审）：总分 ≥85、全维合格且零【挡上线】项方可放行。
 4. **源码包隔离与 `tmp/` 无损归档**：
-   - 按 [交付、编译与无损归档](references/release-and-archive.md) 交付对外投稿包（自动剔除 `exemplar_section_comparison.md`、`exemplar_sections.json` 与 `main_zh.md`），论文更新验收后将前代/废弃稿件与缓存无损移入该项目目录的 `tmp/suhan-paper-writing/`（**禁止永久删除，不移入系统废纸篓**）。
+   - 按 [交付、编译与无损归档](references/release-and-archive.md) 交付对外投稿包（自动剔除 `exemplar_section_comparison.md`、`exemplar_sections.json`、`main_zh.md` 与 `REFERENCE-AUDIT.md`），论文更新验收后将前代/废弃稿件与缓存无损移入该项目目录的 `tmp/suhan-paper-writing/`（**禁止永久删除，不移入系统废纸篓**）。
 
 ---
 
