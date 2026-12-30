@@ -10,6 +10,7 @@ import colorsys
 from html import escape
 from copy import deepcopy
 from io import BytesIO
+from itertools import accumulate
 import json
 import math
 from pathlib import Path
@@ -583,11 +584,12 @@ def _items(tree, sx=1, sy=1, ox=0, oy=0):
     """Iterate in paint order, mapping nested group coordinates to slide EMUs."""
     for shape in tree:
         kind = shape.tag.split("}")[-1]
-        if kind not in ("sp", "cxnSp", "pic", "grpSp") or shape.tag != "{%s}%s" % (NS["p"], kind):
+        if (kind not in ("sp", "cxnSp", "pic", "grpSp", "graphicFrame")
+                or shape.tag != "{%s}%s" % (NS["p"], kind)):
             continue
         group = kind == "grpSp"
-        props = shape.find("p:grpSpPr" if group else "p:spPr", NS)
-        transform = props.find("a:xfrm", NS) if props is not None else None
+        path = "p:grpSpPr/a:xfrm" if group else "p:spPr/a:xfrm"
+        transform = shape.find("p:xfrm" if kind == "graphicFrame" else path, NS)
 
         def coord(tag, name):
             return int(_attr(transform, "a:" + tag, name, 0))
@@ -667,8 +669,9 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
             if not 0 <= max_image_area_ratio <= 1:
                 raise ValueError("max_image_area_ratio must be in [0,1]")
             for page, part in enumerate(slides, 1):
-                tree = _slide(package, part).find("p:cSld/p:spTree", NS)
-                gradients = len(tree.findall(".//a:gradFill", NS))
+                content = _slide(package, part).find("p:cSld", NS)
+                tree = content.find("p:spTree", NS)
+                gradients = len(content.findall(".//a:gradFill", NS))
                 result["grad_fill_count"] += gradients
                 if gradients and not allow_grad_fill:
                     errors.append(f"Slide {page}: {gradients} a:gradFill found, use a:solidFill")
@@ -694,7 +697,7 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
                         if area > max_image_area_ratio:
                             errors.append(f"Slide {page}: max_pic_area_ratio {area:.5f} "
                                           f"exceeds {max_image_area_ratio}")
-                    else:
+                    elif kind in ("sp", "cxnSp"):
                         result["sp_count" if kind == "sp" else "cxn_count"] += 1
                         title = (kind == "sp" and 0 <= y < 0.12 * height and w > width / 2
                                  and (_attr(shape, "p:nvSpPr/p:cNvSpPr", "txBox") in ("1", "true")
@@ -739,15 +742,19 @@ def _color(node, default):
     return "#" + value if re.fullmatch("[0-9a-fA-F]{6}", value) else default
 
 
-def _text_html(body, scale, w, h):
+def _text_html(body, scale, w, h, cell=None):
     if body is None:
         return ""
-    anchor = _attr(body, "a:bodyPr", "anchor")
+    anchor = _attr(cell, "a:tcPr", "anchor", _attr(body, "a:bodyPr", "anchor"))
     rot_deg = int(_attr(body, "a:bodyPr", "rot", 0)) / 60000
     valign = {"ctr": "center", "b": "flex-end"}.get(anchor, "flex-start")
-    margin = " ".join(f'{int(_attr(body, "a:bodyPr", side + "Ins", default))*scale}px'
-                      for side, default in (("t", 45720), ("r", 91440),
-                                            ("b", 45720), ("l", 91440)))
+
+    def inset(side, default):
+        value = _attr(body, "a:bodyPr", side + "Ins", default)
+        return int(_attr(cell, "a:tcPr", "mar" + side.upper(), value)) * scale
+
+    margin = " ".join(f"{inset(side, default)}px" for side, default in
+                      (("t", 45720), ("r", 91440), ("b", 45720), ("l", 91440)))
     paragraphs = []
     for para in body.findall("a:p", NS):
         align = {"ctr": "center", "r": "right"}.get(_attr(para, "a:pPr", "algn"), "left")
@@ -793,6 +800,49 @@ def _text_html(body, scale, w, h):
             f'{"".join(paragraphs)}</div></foreignObject>')
 
 
+def _table_svg(shape, w, h, scale):
+    table = shape.find("a:graphic/a:graphicData/a:tbl", NS)
+    if table is None:
+        uri = _attr(shape, "a:graphic/a:graphicData", "uri", "unknown")
+        raise RuntimeError(f"Unsupported p:graphicFrame ({uri}) in SVG")
+
+    def edges(nodes, attr, extent):
+        sizes = [int(node.get(attr, 0)) for node in nodes]
+        if not sizes or min(sizes) <= 0:
+            raise ValueError("Invalid table grid or row dimensions")
+        total = sum(sizes)
+        return [extent * v / total for v in accumulate(sizes, initial=0)]
+
+    rows = table.findall("a:tr", NS)
+    xs = edges(table.findall("a:tblGrid/a:gridCol", NS), "w", w)
+    ys = edges(rows, "h", h)
+    fills, borders, texts = [], [], []
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row.findall("a:tc", NS)):
+            if any(cell.get(key) in ("1", "true") for key in ("hMerge", "vMerge")):
+                continue
+            end_c, end_r = c + int(cell.get("gridSpan", 1)), r + int(cell.get("rowSpan", 1))
+            if not (c < end_c < len(xs) and r < end_r < len(ys)):
+                raise ValueError("Invalid table cell span")
+            x, y, right, bottom = xs[c], ys[r], xs[end_c], ys[end_r]
+            cw, ch = right - x, bottom - y
+            props = cell.find("a:tcPr", NS)
+            fill = _color(props, "none")
+            fills.append(f'<rect x="{x}" y="{y}" width="{cw}" height="{ch}" fill="{fill}"/>')
+            for side, x1, y1, x2, y2 in (("L", x, y, x, bottom), ("R", right, y, right, bottom),
+                                          ("T", x, y, right, y), ("B", x, bottom, right, bottom)):
+                line = cell.find("a:tcPr/a:ln" + side, NS)
+                if line is not None and line.find("a:noFill", NS) is not None:
+                    continue
+                color = _color(line, "#BFBFBF")
+                weight = int(line.get("w", 12700) if line is not None else 6350) * scale
+                borders.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
+                               f'stroke="{color}" stroke-width="{weight}"/>')
+            text = _text_html(cell.find("a:txBody", NS), scale, cw, ch, cell)
+            texts.append(f'<g transform="translate({x} {y})">{text}</g>')
+    return "".join(fills + borders + texts)
+
+
 def _picture_svg(package, rels, shape, w, h):
     rid = _attr(shape, "p:blipFill/a:blip", "{%s}embed" % NS["r"])
     path = rels[rid]
@@ -813,16 +863,71 @@ def _connector_points(props, w, h):
     return [(x, y), (w - x, h - y)]
 
 
-def _arrow_ends(line):
-    # Trim the end first so a short double-headed shaft never reverses.
-    for i, name in ((1, "tailEnd"), (0, "headEnd")):
-        if _attr(line, "a:" + name, "type") == "triangle":
-            yield i
+def _arrow_sizes(line, length, weight):
+    """Marker depth and full width in stroke units, shared by SVG and cropping."""
+    if line is None or length <= 0 or weight <= 0:
+        return {}
+    ends = {i: line.find(tag, NS) for i, tag in enumerate(("a:headEnd", "a:tailEnd"))
+            if _attr(line, tag, "type") == "triangle"}
+    ratio = {"sm": 2 / 3, "med": 1, "lg": 5 / 3}
+    sizes = {}
+    for i, end in ends.items():
+        mw = 3.8 * ratio.get(end.get("len"), 1)
+        mh = 2.8 * ratio.get(end.get("w"), 1)
+        factor = min(1, 0.90 * length / (len(ends) * mw * weight))
+        sizes[i] = mw * factor, mh * factor
+    return sizes
+
+
+def _preset_polygon(props, geom, w, h):
+    adj = {gd.get("name"): int(gd.get("fmla").split()[1]) / 100000
+           for gd in props.findall("a:prstGeom/a:avLst/a:gd", NS)
+           if re.fullmatch(r"val -?\d+", gd.get("fmla", ""))}
+    short = min(w, h)
+    if geom in ("rightArrow", "leftArrow", "upArrow", "downArrow", "notchedRightArrow"):
+        vertical = geom in ("upArrow", "downArrow")
+        length, width = (h, w) if vertical else (w, h)
+        shaft = min(1, max(0, adj.get("adj1", 0.5)))
+        depth = min(length, short * max(0, adj.get("adj2", 0.5)))
+        base, inset = length - depth, width * (1 - shaft) / 2
+        points = [(0, inset), (base, inset), (base, 0), (length, width/2),
+                  (base, width), (base, width - inset), (0, width - inset)]
+        if geom == "notchedRightArrow":
+            points.append((depth * shaft, width/2))
+        if geom in ("leftArrow", "upArrow"):
+            points = [(length - x, y) for x, y in points]
+        if vertical:
+            points = [(y, x) for x, y in points]
+    elif geom == "diamond":
+        points = [(0, h/2), (w/2, 0), (w, h/2), (w/2, h)]
+    elif geom == "triangle":
+        points = [(0, h), (w * min(1, max(0, adj.get("adj", 0.5))), 0), (w, h)]
+    elif geom == "chevron":
+        d = min(w, short * max(0, adj.get("adj", 0.5)))
+        points = [(0, 0), (w-d, 0), (w, h/2), (w-d, h), (0, h), (d, h/2)]
+    elif geom in ("hexagon", "trapezoid", "parallelogram"):
+        d = short * max(0, adj.get("adj" if geom != "hexagon" else "adj1", 0.25))
+        d = min(d, w if geom == "parallelogram" else w/2)
+        if geom == "hexagon":
+            points = [(0, h/2), (d, 0), (w-d, 0), (w, h/2), (w-d, h), (d, h)]
+        elif geom == "trapezoid":
+            points = [(0, h), (d, 0), (w-d, 0), (w, h)]
+        else:
+            points = [(0, h), (d, 0), (w, 0), (w-d, h)]
+    else:
+        raise RuntimeError(f"Unsupported preset geometry in SVG: {geom}")
+    flip_x = _attr(props, "a:xfrm", "flipH") in ("1", "true")
+    flip_y = _attr(props, "a:xfrm", "flipV") in ("1", "true")
+    return " ".join(f"{w-x if flip_x else x},{h-y if flip_y else y}" for x, y in points)
 
 
 def _shape_svg(package, rels, index, item, scale):
     kind, shape, bounds = item
     x, y, w, h = (v * scale for v in bounds)
+    if kind == "graphicFrame":
+        rotation = int(_attr(shape, "p:xfrm", "rot", 0)) / 60000
+        return (f'<g transform="translate({x} {y}) rotate({rotation} {w/2} {h/2})">'
+                + _table_svg(shape, w, h, scale) + "</g>")
     props = shape.find("p:spPr", NS)
     line = props.find("a:ln", NS)
     color = _color(line, "none")
@@ -835,23 +940,25 @@ def _shape_svg(package, rels, index, item, scale):
     content = []
     rotation = int(_attr(props, "a:xfrm", "rot", 0)) / 60000
     if kind == "cxnSp":
-        points = _connector_points(props, w, h)
+        ends = _connector_points(props, w, h)
+        points = list(ends)
+        length = math.hypot(w, h)
         stroke += ' stroke-linecap="butt"'
-        for i in _arrow_ends(line):
-            px, py = points[i]
-            dx, dy = points[1-i][0] - px, points[1-i][1] - py
-            length = math.hypot(dx, dy)
-            if not length or not weight:
-                continue
-            trim = min((3.8 - 1.0) * weight, 0.72 * length)
+        for i, (mw, mh) in _arrow_sizes(line, length, weight).items():
+            px, py = ends[i]
+            dx, dy = ends[1-i][0] - px, ends[1-i][1] - py
+            rx = mw / 3.8
+            trim = (mw - rx) * weight
             points[i] = px + dx / length * trim, py + dy / length * trim
-            rx = max(0.35, min(3.65, 3.8 - trim / max(weight, 1e-6)))
             side = ("start", "end")[i]
             name = f"arrow{index}{side}"
-            content.append(f'<defs><marker id="{name}" markerWidth="3.800" markerHeight="2.800" '
-                           f'refX="{rx:.3f}" refY="1.400" orient="auto-start-reverse" '
-                           f'markerUnits="strokeWidth"><path d="M0,0 L3.800,1.400 L0,2.800 '
-                           f'L0.65,1.400 Z" fill="{color}"/></marker></defs>')
+            # Preserve the default marker spelling without rounding scaled tips or anchors.
+            tip, height, ref, mid = (f"{v:.3f}" if v == round(v, 3) else str(v)
+                                     for v in (mw, mh, rx, mh/2))
+            content.append(f'<defs><marker id="{name}" markerWidth="{tip}" markerHeight="{height}" '
+                           f'refX="{ref}" refY="{mid}" orient="auto-start-reverse" '
+                           f'markerUnits="strokeWidth"><path d="M0,0 L{tip},{mid} '
+                           f'L0,{height} L{0.65*rx},{mid} Z" fill="{color}"/></marker></defs>')
             stroke += f' marker-{side}="url(#{name})"'
         coords = " ".join(f"{px},{py}" for px, py in points)
         content.append(f'<polyline points="{coords}" fill="none" {stroke}/>')
@@ -883,6 +990,11 @@ def _shape_svg(package, rels, index, item, scale):
         elif geom == "ellipse":
             content.append(f'<ellipse cx="{w/2}" cy="{h/2}" rx="{w/2}" ry="{h/2}" '
                            f'fill="{fill}" {stroke}/>')
+        elif geom not in ("", "rect", "roundRect"):
+            coords = _preset_polygon(props, geom, w, h)
+            if fill == "none" and props.find("a:noFill", NS) is None:
+                fill = "#4F81BD"
+            content.append(f'<polygon points="{coords}" fill="{fill}" {stroke}/>')
         else:
             radius = 0
             if geom == "roundRect":
@@ -901,22 +1013,28 @@ def _tight_bounds(tree, pad_pt):
     right = bottom = -math.inf
     for kind, shape, (x, y, w, h) in _items(tree):
         props = shape.find("p:spPr", NS)
-        line = props.find("a:ln", NS)
+        line = shape.find("p:spPr/a:ln", NS)
         sw = int(line.get("w", 12700)) if line is not None and line.find("a:noFill", NS) is None else 0
-        angle = math.radians(int(_attr(props, "a:xfrm", "rot", 0)) / 60000)
+        transform = "p:xfrm" if kind == "graphicFrame" else "p:spPr/a:xfrm"
+        angle = math.radians(int(_attr(shape, transform, "rot", 0)) / 60000)
         cos, sin = math.cos(angle), math.sin(angle)
         if kind == "cxnSp":
             ends = _connector_points(props, w, h)
             points = list(ends)
             length = math.hypot(w, h)
             if length:
-                arrows = set(_arrow_ends(line))
+                arrows = _arrow_sizes(line, length, sw)
                 for i, (px, py) in enumerate(ends):
                     ux = (ends[1-i][0] - px) / length
                     uy = (ends[1-i][1] - py) / length
-                    depth, half = (3.8 * sw, 1.4 * sw) if i in arrows else (0, sw / 2)
+                    mw, mh = arrows.get(i, (0, 1))
+                    depth, half = mw * sw, mh * sw / 2
                     points.extend((px + ux * depth - uy * d, py + uy * depth + ux * d)
                                   for d in (-half, half))
+                    if mh < 1:
+                        trim = depth * (1 - 1 / 3.8)
+                        points.extend((px + ux * trim - uy * d, py + uy * trim + ux * d)
+                                      for d in (-sw/2, sw/2))
         else:
             points = [(px, py) for px in (-sw/2, w + sw/2) for py in (-sw/2, h + sw/2)]
         for px, py in points:
@@ -1102,14 +1220,15 @@ def _export_page(package, deck, part, n, bounds, tight, path, svg, png):
     width, height = view[2:]
     if min(width, height) <= 0:
         raise ValueError("Empty export area")
-    html = _html(package, part, width, height, scale, view)
     pw, ph = max(1, round(width * 1.5)), max(1, round(height * 1.5))
     with tempfile.TemporaryDirectory(prefix="pptx-pdf-") as folder:
         tmp = Path(folder).resolve()
         page = tmp / "slide.html"
-        page.write_text(html, encoding="utf-8")
         pdf = tmp / "slide.pdf"
+        html = None
         try:
+            html = _html(package, part, width, height, scale, view)
+            page.write_text(html, encoding="utf-8")
             _chrome(tmp, page, "--no-pdf-header-footer", "--print-to-pdf=" + str(pdf))
             data = _pdf_bytes(pdf)
             engine = "chrome"
@@ -1120,6 +1239,17 @@ def _export_page(package, deck, part, n, bounds, tight, path, svg, png):
             pdf = _office_pdf(office, deck, tmp, n, bounds if tight else None)
             data = _pdf_bytes(pdf)
             engine = "libreoffice"
+        if svg:
+            if html is not None:
+                vector = html[html.index("<svg"):html.rindex("</svg>") + 6]
+            else:
+                # A frame or preset unsupported by SVG must also survive in the sidecar.
+                converter = shutil.which("pdftocairo")
+                if not converter:
+                    raise RuntimeError("LibreOffice PDF needs pdftocairo for --svg")
+                sidecar = tmp / "slide.svg"
+                _command([converter, "-svg", pdf, sidecar])
+                vector = sidecar.read_text(encoding="utf-8")
         if png:
             if engine == "chrome":
                 # Scale the outer viewport only. The viewBox keeps text and nested images aligned.
@@ -1132,8 +1262,7 @@ def _export_page(package, deck, part, n, bounds, tight, path, svg, png):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         if svg:
-            path.with_suffix(".svg").write_text(html[html.index("<svg"):html.rindex("</svg>") + 6],
-                                                encoding="utf-8")
+            path.with_suffix(".svg").write_text(vector, encoding="utf-8")
         if png:
             path.with_suffix(".png").write_bytes(preview)
     return engine
@@ -1144,7 +1273,13 @@ def export_pdf(pptx_path, out, out_dir=None, slide=1, all_slides=False,
     result = dict(ok=False, mode="export-pdf", pptx_path=str(pptx_path),
                   pdf_path=None, pdf_paths=[], svg_paths=[], png_paths=[], renderer=None, error=None)
     try:
-        deck, out = Path(pptx_path).resolve(), Path(out)
+        deck = Path(pptx_path).resolve()
+        if not out and not out_dir:
+            raise ValueError("export-pdf requires --out or --out-dir")
+        out = Path(out) if out else Path(f"fig{slide}.pdf")
+        if all_slides and (out_dir or out.is_dir() or out.suffix.lower() != ".pdf"):
+            out_dir = Path(out_dir or out)
+            out = Path("fig.pdf")
         if out.suffix.lower() != ".pdf" or not math.isfinite(pad_pt) or pad_pt < 0:
             raise ValueError("Use a .pdf output and a finite non-negative pad-pt")
         if out_dir:
@@ -1205,7 +1340,7 @@ def main(argv=None):
     export.add_argument("--png", action="store_true")
     for cmd in (preview, export):
         cmd.add_argument("pptx_path")
-        cmd.add_argument("--out", required=True)
+        cmd.add_argument("--out", required=cmd is preview)
         selection = cmd.add_mutually_exclusive_group()
         selection.add_argument("--slide", type=int, default=1, help="1-based slide number (default 1)")
         selection.add_argument("--all-slides", action="store_true")
@@ -1229,6 +1364,8 @@ def main(argv=None):
     elif mode == "extract-palette":
         result = extract_palette(**options)
     elif mode == "export-pdf":
+        if not options["out"] and not options["out_dir"]:
+            export.error("provide --out or --out-dir")
         result = export_pdf(**options)
     elif mode == "merge":
         out = options.pop("out")

@@ -56,7 +56,7 @@ class Files(unittest.TestCase):
 
 class SlideFiles(Files):
     """Independent XML fixtures, including when python-pptx is absent."""
-    def fixture(self, contents):
+    def fixture(self, contents, background=""):
         ns = " ".join(f'xmlns:{k}="{v}"' for k, v in kit.NS.items())
         relns = "http://schemas.openxmlformats.org/package/2006/relationships"
         with zipfile.ZipFile(self.deck, "w") as deck:
@@ -74,7 +74,7 @@ class SlideFiles(Files):
                 relations.append(f'<Relationship Id="id{n}" Type="{kit.NS["r"]}/slide" '
                                  f'Target="slides/slide{n}.xml"/>')
                 deck.writestr(f"ppt/slides/slide{n}.xml",
-                              f'<p:sld {ns}><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>')
+                              f'<p:sld {ns}><p:cSld>{background}<p:spTree>{body}</p:spTree></p:cSld></p:sld>')
             deck.writestr("ppt/presentation.xml",
                           f'<p:presentation {ns}><p:sldIdLst>{"".join(ids)}</p:sldIdLst>'
                           '<p:sldSz cx="9144000" cy="5715000"/></p:presentation>')
@@ -125,6 +125,17 @@ class AuditTests(SlideFiles):
             self.assertIn(expected, errors[0])
         waived = self.cli(*args, "--allow-grad-fill", "--allow-missing-glyphs")
         self.assertEqual(waived["forbidden_missing_glyphs"], sorted(symbols))
+
+    def test_gradient_background_shape_and_line_counted_once(self):
+        background = "<p:bg><p:bgPr><a:gradFill/></p:bgPr></p:bg>"
+        shape = "<p:sp><p:spPr><a:gradFill/><a:ln><a:gradFill/></a:ln></p:spPr></p:sp>"
+        self.fixture([self.editable(), shape], background)
+        report = self.cli("audit", self.deck, ok=False)
+        self.assertEqual(report["grad_fill_count"], 4)
+        self.assertEqual(len(report["errors"]), 2)
+        self.assertIn("Slide 1: 1 a:gradFill", report["errors"][0])
+        self.assertIn("Slide 2: 3 a:gradFill", report["errors"][1])
+        self.assertEqual(self.cli("audit", self.deck, "--allow-grad-fill")["grad_fill_count"], 4)
 
     def test_arrow_cap_severity(self):
         arrow = '<p:cxnSp><p:spPr><a:ln {}><a:headEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>'
@@ -280,6 +291,123 @@ class OutputTests(SlideFiles):
         with Image.open(result["png_paths"][0]) as image:
             self.assertEqual(image.size, (468, 180))
 
+    @unittest.skipUnless(importlib.util.find_spec("pptx"), "requires python-pptx for construction")
+    def test_native_table_and_right_arrow_survive_html_svg_and_tight_crop(self):
+        from pptx.enum.shapes import MSO_SHAPE
+        from pptx.oxml import parse_xml
+        from pptx.util import Inches
+
+        deck, slide = kit.create_canvas(10, 6)
+        slide.shapes.add_shape(MSO_SHAPE.RIGHT_ARROW, *map(Inches, (1, 1, 2, 1)))
+        table = slide.shapes.add_table(2, 2, *map(Inches, (4, 2, 4, 2))).table
+        table.columns[0].width, table.columns[1].width = Inches(3), Inches(1)
+        table.rows[0].height, table.rows[1].height = Inches(0.75), Inches(1.25)
+        header = table.cell(0, 0)
+        header.merge(table.cell(0, 1))
+        header.fill.solid()
+        header.fill.fore_color.rgb = kit._rgb("#114477")
+        header._tc.get_or_add_tcPr().insert(0, parse_xml(
+            f'<a:lnB xmlns:a="{kit.NS["a"]}" w="19050"><a:solidFill>'
+            '<a:srgbClr val="AA2233"/></a:solidFill></a:lnB>'))
+        kit.add_rich_text(header, [dict(text="A & B", font="Arial", size_pt=15,
+                                        bold=True, color_hex="#FFFFFF")])
+        table.cell(1, 0).text = "Accuracy"
+        kit.add_rich_text(table.cell(1, 1), [dict(text="97.85", size_pt=12)])
+        deck.save(self.deck)
+        self.pages = []
+        pdf = self.out.with_suffix(".pdf")
+        with patch.object(kit, "_chrome", self.chrome), patch.object(kit, "_office", return_value=None):
+            self.cli("render", self.deck, "--out", self.out, "--width", 960)
+            report = self.cli("export-pdf", self.deck, "--out", pdf, "--tight", "--pad-pt", 0, "--svg")
+        self.assertEqual(report["renderer"], "chrome")
+        for page in self.pages:
+            self.assertIn("97.85", page)
+            self.assertIn("Accuracy", page)
+            self.assertIn("A &amp; B", page)
+            self.assertIn("<polygon ", page)
+        root = ET.parse(pdf.with_suffix(".svg")).getroot()
+        self.assertEqual(list(map(float, root.get("viewBox").split())), [96, 96, 672, 288])
+        arrow, frame = root
+        self.assertNotEqual(arrow.find("{*}polygon").get("fill"), "none")
+        self.assertIn("translate(384.0 192.0)", frame.get("transform"))
+        cells = frame.findall("{*}rect")
+        self.assertEqual(len(cells), 3)
+        self.assertEqual(cells[0].get("fill"), "#114477")
+        self.assertEqual(float(cells[0].get("width")), 384)
+        self.assertEqual([float(cells[-1].get(k)) for k in ("x", "y", "width", "height")],
+                         [288, 72, 96, 120])
+        border = frame.find('{*}line[@stroke="#AA2233"]')
+        self.assertEqual(float(border.get("stroke-width")), 2)
+        spans = {span.text: span.get("style") for span in frame.findall(".//{*}span")}
+        for style in ("font-family:'Arial'", "font-size:20.0px", "font-weight:700", "color:#FFFFFF"):
+            self.assertIn(style, spans["A & B"])
+        self.assertIn("font-size:16.0px", spans["97.85"])
+        self.assertEqual(kit.audit(self.deck)["cxn_count"], 0)
+
+    def test_preset_polygons_have_direction_and_vertices(self):
+        right = [(0, 10), (60, 10), (60, 0), (80, 20), (60, 40), (60, 30), (0, 30)]
+        cases = {
+            "rightArrow": right, "leftArrow": [(80-x, y) for x, y in right],
+            "upArrow": [(20, 40), (20, 20), (0, 20), (40, 0), (80, 20), (60, 20), (60, 40)],
+            "downArrow": [(20, 0), (20, 20), (0, 20), (40, 40), (80, 20), (60, 20), (60, 0)],
+            "notchedRightArrow": right + [(10, 20)],
+            "chevron": [(0, 0), (60, 0), (80, 20), (60, 40), (0, 40), (20, 20)],
+            "trapezoid": [(0, 40), (10, 0), (70, 0), (80, 40)],
+            "parallelogram": [(0, 40), (10, 0), (80, 0), (70, 40)],
+            "diamond": [(0, 20), (40, 0), (80, 20), (40, 40)],
+            "hexagon": [(0, 20), (10, 0), (70, 0), (80, 20), (70, 40), (10, 40)],
+            "triangle": [(0, 40), (40, 0), (80, 40)],
+        }
+        for name, vertices in cases.items():
+            with self.subTest(name=name):
+                shape = ET.fromstring(f'<p:sp xmlns:p="{kit.NS["p"]}" xmlns:a="{kit.NS["a"]}">'
+                                      f'<p:spPr><a:prstGeom prst="{name}"/><a:solidFill>'
+                                      '<a:srgbClr val="118844"/></a:solidFill></p:spPr></p:sp>')
+                item = ("sp", shape, (0, 0, 80, 40))
+                polygon = ET.fromstring(kit._shape_svg(None, {}, 0, item, 1)).find("polygon")
+                self.assertEqual(polygon.get("fill"), "#118844")
+                self.assertEqual([tuple(map(float, p.split(","))) for p in polygon.get("points").split()],
+                                 vertices)
+
+    def test_unsupported_frames_and_presets_fail_clearly_without_office(self):
+        chart = ('<p:graphicFrame><p:xfrm><a:off x="100" y="200"/><a:ext cx="300" cy="400"/>'
+                 '</p:xfrm><a:graphic><a:graphicData uri="chart"/></a:graphic></p:graphicFrame>')
+        preset = '<p:sp><p:spPr><a:prstGeom prst="cloudCallout"/></p:spPr></p:sp>'
+        self.fixture([chart, preset])
+        with patch.object(kit, "_office", return_value=None), patch.object(kit, "_chrome") as chrome:
+            for n, name in enumerate(("graphicFrame", "cloudCallout"), 1):
+                for mode, path in (("render", self.out), ("export-pdf", self.out.with_suffix(".pdf"))):
+                    result = self.cli(mode, self.deck, "--slide", n, "--out", path, ok=False)
+                    self.assertIn(name, result["error"])
+                    self.assertFalse(path.exists())
+            chrome.assert_not_called()
+
+    def test_grouped_chart_uses_office_with_tight_bounds_and_svg(self):
+        self.fixture(['''<p:grpSp><p:grpSpPr><a:xfrm><a:off x="100" y="200"/>
+            <a:ext cx="200000" cy="300000"/><a:chExt cx="200" cy="100"/></a:xfrm></p:grpSpPr>
+            <p:graphicFrame><p:xfrm><a:off x="10" y="5"/><a:ext cx="150" cy="80"/></p:xfrm>
+            <a:graphic><a:graphicData uri="chart"/></a:graphic></p:graphicFrame></p:grpSp>'''])
+
+        def office(office, deck, tmp, n, bounds):
+            self.assertEqual(bounds, (10100, 15200, 150000, 240000))
+            pdf = tmp / "office.pdf"
+            pdf.write_bytes(b"%PDF-1.7\n%%EOF\n")
+            return pdf
+
+        def convert(args):
+            self.assertEqual(args[:2], ["pdftocairo", "-svg"])
+            self.assertEqual(args[2].name, "office.pdf")
+            args[-1].write_text("<svg><text>Chart</text></svg>")
+
+        with patch.object(kit, "_office", return_value="soffice"), patch.object(kit, "_chrome") as chrome, \
+                patch.object(kit, "_office_pdf", office), patch.object(kit, "_command", convert), \
+                patch.object(kit.shutil, "which", side_effect=lambda name: name):
+            report = self.cli("export-pdf", self.deck, "--out", self.out.with_suffix(".pdf"),
+                              "--tight", "--pad-pt", 0, "--svg")
+            chrome.assert_not_called()
+        self.assertEqual(report["renderer"], "libreoffice")
+        self.assertIn("Chart", Path(report["svg_paths"][0]).read_text())
+
     def test_tight_arrow_extents_and_group_scaling(self):
         self.fixture(['''<p:grpSp><p:grpSpPr><a:xfrm><a:off x="914400" y="914400"/>
             <a:ext cx="1828800" cy="914400"/><a:chExt cx="200" cy="100"/></a:xfrm></p:grpSpPr>
@@ -295,6 +423,62 @@ class OutputTests(SlideFiles):
             self.assertAlmostEqual(float(value) * 0.75, pt)
         self.assertIn('refX="1.000"', self.pages[0])
         self.assertIn('stroke-linecap="butt"', self.pages[0])
+
+    def test_export_directory_alone_and_missing_destination(self):
+        self.two_slides()
+        args = ("export-pdf", self.deck)
+        with patch.object(kit, "_chrome", self.chrome):
+            for flag in ("--out-dir", "--out"):
+                folder = self.folder / flag.lstrip("-")
+                batch = self.cli(*args, "--all-slides", flag, folder)
+                self.assertEqual(batch["pdf_paths"], [str(folder / f"fig{n}.pdf") for n in (1, 2)])
+                self.assertTrue(all(Path(path).is_file() for path in batch["pdf_paths"]))
+            single = self.cli(*args, "--slide", 2, "--out-dir", self.out.parent)
+            self.assertEqual(single["pdf_paths"], [str(self.out.parent / "fig2.pdf")])
+            self.assertIn("Second", self.pages[-1])
+        for flags in ([], ["--all-slides"]):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+                kit.main(["export-pdf", str(self.deck), *flags])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("--out or --out-dir", stderr.getvalue())
+
+    def test_marker_width_length_and_tight_bounds(self):
+        for start, end, expected in (
+                ("", "", [(3.8, 2.8), (3.8, 2.8)]),
+                ('w="sm" len="lg"', 'w="lg" len="sm"', [(3.8*5/3, 2.8*2/3), (3.8*2/3, 2.8*5/3)])):
+            self.fixture([f'''<p:cxnSp><p:spPr><a:xfrm><a:ext cx="914400" cy="0"/></a:xfrm>
+                <a:ln w="25400"><a:headEnd type="triangle" {start}/><a:tailEnd type="triangle" {end}/>
+                </a:ln></p:spPr></p:cxnSp>'''])
+            with zipfile.ZipFile(self.deck) as package:
+                tree = kit._slide(package, "ppt/slides/slide1.xml").find("p:cSld/p:spTree", kit.NS)
+            item = next(kit._items(tree))
+            root = ET.fromstring(kit._shape_svg(None, {}, 0, item, 1 / 12700))
+            for side, (mw, mh) in zip(("start", "end"), expected):
+                marker = root.find(f'defs/marker[@id="arrow0{side}"]')
+                self.assertAlmostEqual(float(marker.get("markerWidth")), mw, delta=0.0005)
+                self.assertAlmostEqual(float(marker.get("markerHeight")), mh, delta=0.0005)
+            self.assertAlmostEqual(kit._tight_bounds(tree, 0)[3] / 12700, 2 * max(h for _, h in expected))
+
+    def test_short_arrow_tails_stay_inside_four_point_segment(self):
+        for double in (False, True):
+            head = '<a:headEnd type="triangle"/>' if double else ""
+            self.fixture([f'''<p:cxnSp><p:spPr><a:xfrm><a:ext cx="50800" cy="0"/></a:xfrm>
+                <a:ln w="25400">{head}<a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>'''])
+            with zipfile.ZipFile(self.deck) as package:
+                tree = kit._slide(package, "ppt/slides/slide1.xml").find("p:cSld/p:spTree", kit.NS)
+            item = next(kit._items(tree))
+            root = ET.fromstring(kit._shape_svg(None, {}, 0, item, 1 / 12700))
+            xs = [float(p.split(",")[0]) for p in root.find("polyline").get("points").split()]
+            self.assertLess(xs[0], xs[1])
+            self.assertEqual(kit._tight_bounds(tree, 0)[::2], (0, 50800))
+            for i in ([0, 1] if double else [1]):
+                marker = root.find('defs/marker[@id="arrow0%s"]' % ("start", "end")[i])
+                depth = 2 * float(marker.get("markerWidth"))
+                self.assertLessEqual(depth, 4 * (0.45 if double else 0.90))
+                self.assertAlmostEqual(2 * float(marker.get("markerHeight")), depth * 2.8/3.8, delta=0.001)
+                tail = xs[i] + (1 if i == 0 else -1) * 2 * float(marker.get("refX"))
+                self.assertTrue(0 <= tail <= 4)
 
     def test_export_batch_paths_and_errors(self):
         self.two_slides()
@@ -496,13 +680,24 @@ class EditableFigureTests(Files):
                 self.assertEqual(line.get("marker-" + side), f"url(#{name})")
                 self.assertEqual(marker.get("markerUnits"), "strokeWidth")
                 self.assertEqual(marker.get("orient"), "auto-start-reverse")
-                self.assertEqual(marker.find("path").get("d"),
-                                 "M0,0 L3.800,1.400 L0,2.800 L0.65,1.400 Z")
-                trim = min(5.6, 0.72 * remaining)
+                depth = min(2 * 3.8 * 5/3, length * (0.45 if start and end else 0.90))
+                mw = depth / 2
+                mh = mw * (2.8 * 2) / (3.8 * 5)
+                self.assertAlmostEqual(float(marker.get("markerWidth")), mw)
+                self.assertAlmostEqual(float(marker.get("markerHeight")), mh)
+                path = marker.find("path").get("d").split()
+                self.assertEqual((path[0], path[-1]), ("M0,0", "Z"))
+                self.assertEqual(len(path), 5)
+                for point, (x, y) in zip(path[1:4], [(mw, mh/2), (0, mh), (0.65*mw/3.8, mh/2)]):
+                    self.assertEqual(point[0], "L")
+                    px, py = map(float, point[1:].split(","))
+                    self.assertAlmostEqual(px, x)
+                    self.assertAlmostEqual(py, y)
+                trim = depth * 2.8 / 3.8
                 remaining -= trim
                 self.assertAlmostEqual(math.dist(points[i], target), trim)
-                self.assertEqual(marker.get("refX"), f"{3.8 - trim/2:.3f}")
-                reach = (3.8 - float(marker.get("refX"))) * 2
+                self.assertAlmostEqual(float(marker.get("refX")), mw/3.8)
+                reach = (float(marker.get("markerWidth")) - float(marker.get("refX"))) * 2
                 for p, u, tip in zip(points[i], unit, target):
                     self.assertAlmostEqual(p + sign * reach * u, tip, delta=0.001)
             self.assertAlmostEqual(math.dist(*points), remaining)
