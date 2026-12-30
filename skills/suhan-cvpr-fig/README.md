@@ -1,6 +1,6 @@
 # suhan-cvpr-fig（`v1.2`）
 
-**Suhan AI Team** 驱动的 CVPR / ICLR / NeurIPS / ICCV / ECCV 顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制与原生可编辑 PPTX / 矢量 PDF 导出 Skill。支持 **Mode A 从零绘建** 与 **Mode B 用户自有 `.pptx` 原稿非破坏式精修**；内置 **`T6` Editorial Oral** 高密度开放白底模板、数学级箭杆回缩防穿透修复、多页渲染（`render --slide/--all-slides`）、无白边紧裁剪纯矢量 PDF 导出（`export-pdf --tight`）、参考色板提取（`extract-palette`）、多图 **`1.0×` 无损合并（`merge`）**及防缺字/防渐变/防圆帽箭头 OOXML 硬审计（55 项单测全过）。
+**Suhan AI Team** 驱动的 CVPR / ICLR / NeurIPS / ICCV / ECCV 顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制与原生可编辑 PPTX / 矢量 PDF 导出 Skill。支持 **Mode A 从零绘建** 与 **Mode B 用户自有 `.pptx` 原稿非破坏式精修**；内置 **`T6` Editorial Oral** 高密度开放白底模板、数学级箭杆回缩防穿透修复、多页渲染（`render --slide/--all-slides`）、无白边紧裁剪纯矢量 PDF 导出（`export-pdf --tight`）、参考色板提取（`extract-palette`）、多图 **`1.0×` 无损合并（`merge`）**及防缺字/防渐变/防圆帽箭头 OOXML 硬审计（63 项单测全过）。
 
 ## 核心工作流
 

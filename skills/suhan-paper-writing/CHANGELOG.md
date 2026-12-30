@@ -15,7 +15,7 @@
   - 在必交 `main_zh.md` 基础上新增通用脚本 `scripts/build_venue_zh_pdf.py`（`XeLaTeX + xeCJK` 同会刊双栏中文 PDF，含 macOS TinyTeX 清华 TUNA 镜像与 `Songti SC`/`Heiti SC` 实测字体配置）与 `scripts/export_zh_docx.py`（无裸 LaTeX 符号的可批注 Word `.docx`），并将 `*_zh*`、`*_中文版*`、`*.docx` 纳入 `source.zip` 自动排除。
   - 确立 `source.zip` 交付前必须在干净临时目录解压并独立跑通完整 `pdflatex -> bibtex -> pdflatex × 2` 的硬门控；明确 Overleaf 线上微调 vs 本地闭环编译分工，并在红队手册加入二手审阅文档与原视频/批注 PDF 交叉核准铁律。
 - **Schema 与测试全面加固**：
-  - `templates/micro-exemplar-schema.json`、`scripts/exemplar_scout.py`、`scripts/validate_paper_structure.py` 同步升至 `schema_version: "3.4"`（向下兼容 `3.0–3.4`）；纯标准库 `unittest` 由 119 项扩至 **166 项**全部通过。
+  - `templates/micro-exemplar-schema.json`、`scripts/exemplar_scout.py`、`scripts/validate_paper_structure.py` 同步升至 `schema_version: "3.4"`（向下兼容 `3.0–3.4`）；纯标准库 `unittest` 由 119 项扩至 **183 项**全部通过（含独立只读终审全部边界修复）。
 
 # v3.3 — 2026-12-28
 

@@ -14,7 +14,7 @@
 - **升级 `audit()` 防坑硬门控与顶会美学规范（CF-01 / CF-03 / CF-04 / CF-05）**：
   - `audit()` 新增 `grad_fill_count == 0`（禁 `a:gradFill`）、`round_cap_arrow_count == 0`（禁 `cap="rnd"`）、`forbidden_missing_glyphs == 0`（拦截 macOS `Times New Roman` 缺字集 `∈⊕⊙∇⌊⌋✓ℝ∅⊥`）与画布顶部重复大标题横幅预警；
   - 全链路手册与模板删除「图顶端内置大标题」冲突要求，固化 **Mode B 用户自有 `.pptx` 原稿非破坏式精修**、**参考 PPT 复用三铁律（色板锁定/质感保真/四图四骨架）**、**1 总览 + N 模块图双向同步**、**去公式墙守则（Visual Flow > Formula Wall）**、**并发自包含构建脚本铁律**与 **`sunburst` HTTP 524 → `flare` 降级策略**；
-  - 单元测试扩展至 **55 项**全部通过，并完成 `build_t6_demo_template.py` 端到端 0 错误/0 告警审计与纯矢量 PDF 导出验证。
+  - 单元测试扩展至 **63 项**全部通过（覆盖原生表格与预设箭头形状导出、背景 `a:gradFill` 拦截、短箭头比例缩放与 `--out-dir` 独立调用），并完成 `build_t6_demo_template.py` 端到端 0 错误/0 告警审计与纯矢量 PDF 导出验证。
 
 ## v1.1 — 2026-12-29
 
