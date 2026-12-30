@@ -1,6 +1,6 @@
 # `T6` Editorial Oral 顶会模板规范（Open-Canvas Master + Triple Zoom-in Callouts）
 
-`T6`（主图）与 `T6-M`（模块图）是从 ICLR / CVPR / NeurIPS Oral 高密度编辑风格中抽象出的**通用、领域无关**原生模板，已内置于 `suhan-cvpr-fig`（`v1.1`）。与传统 `T1`/`T2` 大外框分区风格不同，`T6` 采用**纯白开放主画布 + 粗深炭描边 + 梯形编解码器 + 竖向高亮桥接胶囊 + 多彩低饱和矩阵与 2.5D 等距薄片 + 实心黑底 `0`/`sg` 微徽章 + 底部三联彩色虚线放大框**，信息密度高、层次锐利、印刷与双栏缩放辨识度极强。
+`T6`（主图）与 `T6-M`（模块图）是从 ICLR / CVPR / NeurIPS Oral 高密度编辑风格中抽象出的**通用、领域无关**原生模板，已内置于 `suhan-cvpr-fig`（`v1.2`）。与传统 `T1`/`T2` 大外框分区风格不同，`T6` 采用**纯白开放主画布 + 粗深炭描边 + 梯形编解码器 + 竖向高亮桥接胶囊 + 多彩低饱和矩阵与 2.5D 等距薄片 + 实心黑底 `0`/`sg` 微徽章 + 底部三联彩色虚线放大框**，信息密度高、层次锐利、印刷与双栏缩放辨识度极强。
 
 ![T6 Generic Template Preview](assets/t6_template_preview.png)
 
@@ -43,7 +43,7 @@
   - 中（浅桃 `#FDEEE2`）放大创新模块 B，珊瑚虚线引线向上直连竖向珊瑚胶囊；
   - 右（浅蓝紫 `#EBF2FC`）放大融合/门控头，蓝虚线引线向上直连右侧蓝紫胶囊。
 
-### `T6-M` 单模块精细解剖图（`12.000 × 8.000 in`，比例 `1.5:1`，安全留白 ≥ `0.26 in`）
+### `T6-M` 单模块精细解剖图（`12.000 × 8.000 in`，比例 `1.5:1`，上边距 `0.18–0.24 in`，其余三边留白 ≥ `0.26 in`）
 
 支持三种高频变体，均搭配底部单行圆角 `Legend` 条：
 1. **双路并行型**：上 `Path 1a`（浅青虚线框）+ 下 `Path 1b`（浅蓝紫虚线框）+ 顶部/底部恒等残差跳跃直达输出 `⊕`（配 `Zero-Init 0` 投影）。
@@ -89,13 +89,23 @@ Visual style: high-density flat-2D + subtle 2.5D isometric scientific vector ill
 Create a publication-ready CVPR / ICLR Oral-tier standalone module diagram on a pure solid white background (#FFFFFF) matching the T6 editorial style: bold crisp dark charcoal outlines (#1F242B), lavender/aqua-teal/apricot/coral/sage-mint/periwinkle pastels, multi-hue 4x4/5x5 pastel attention or reliability grids, solid-black rounded-square "0" (Zero-Init) and "sg" (Stop-Gradient) badges, flat orange flames, blue snowflakes, padlocks, circular single-letter operator badges ("σ", "G", "C", "N", "⊕", "⊙"), and strict Times New Roman serif typography.
 
 [2. CANVAS & PANEL LAYOUT]
-Horizontal 3:2 layout (1536x1024): top bold title + 1-2 compact status pill badges at top-right; central clean dashed pastel sub-panels with strictly orthogonal arrows and explicit Q/K/V or gate routing; sleek single-row bottom bordered legend strip.
+Horizontal 3:2 layout (1536x1024): start the panel labels or upper module frame 0.18–0.24 in below the top edge on a 12 × 8 in canvas. Omit the full-width figure title. Keep 1–2 compact status pills at the top right. Use clean dashed pastel sub-panels with strictly orthogonal arrows and explicit Q/K/V or gate routing. Place a single-row bordered legend strip at the bottom.
 
 [3. EXACT TEXT LABELS & GUARDRAILS]
-(Quote every tensor shape, equation tag, and label verbatim from Fact Sheet; leave >=3.5% white outer margin; NO heavy drop shadows or unrelated labels.)
+Use exact tensor shapes, equation tags and labels from the Fact Sheet. Leave at least 0.26 in on the left, right and bottom. Keep each formula to one line and at most 25 characters. Replace long expansions with (Eq. k). Omit heavy shadows and unrelated labels.
 ```
 
 ---
+
+### 用户参考 PPT 复用三铁律
+
+1. **锁定原色板**。先执行 `python3 scripts/pptx_toolkit.py extract-palette reference.pptx --json`。逐项核对填充、描边和文字的高频 Hex，按原稿语义绑定到模块。参考稿已有的颜色优先于 `T6_PALETTE`。
+2. **保留工艺质感**。沿用原稿的 2.5D 薄片角度与层距、矩阵格密度和波形线宽，以可编辑形状重建这些细节。核对缩小后的清晰度。
+3. **四图四骨架**。新作套图可用开放总览、双路并行、双行四阶段、三面板监督分别组织四图。依据真实数据流重排面板和连线路由，降低与参考稿的拓扑重合，保持方法依赖不变。用户自有原稿精修遵循 Mode B，保留原骨架。
+
+### 图内公式克制守则
+
+**Visual Flow > Formula Wall**。单框公式 `<= 1` 行且 `<= 25` 字符。保留关键变量、运算和方向，多求和展开式放回 Method，图中只标 `(Eq. k)`。逐一核对正文编号、上下标与算子含义。
 
 ## 4. Phase 4 原生可编辑 PPTX 落地清单（避坑实证）
 

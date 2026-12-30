@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a generic, domain-agnostic T6 Editorial Oral editable PPTX template demo."""
+"""Generate and audit the v1.2 T6 Editorial Oral editable PPTX template demo."""
 from __future__ import annotations
 
 import argparse
@@ -287,6 +287,9 @@ def build_demo(out_path: Path) -> Path:
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     deck.save(out_path)
+    report = tk.audit(out_path)
+    if not report["ok"] or report["warnings"]:
+        raise RuntimeError("T6 demo audit failed: " + " | ".join(report["errors"] + report["warnings"]))
     return out_path
 
 

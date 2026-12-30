@@ -76,5 +76,6 @@ python3 ~/.gemini/config/skills/suhan-cvpr-fig/scripts/generate_figure.py inspec
 | `400 Bad Request`（提示不支持某 `size`） | 中转站或上游仅接受标准宽高（如 `1536x1024`、`1024x1024`、`1024x1536`、`auto`） | 将 `--size` 降级为 `1536x1024`（横向主图）或 `1024x1024`（模块图）重试 |
 | `400 Bad Request`（提示不支持 `quality=xhigh/max`） | 中转站透传限制 | 将 `--quality` 降级为 `high` 或 `auto` |
 | `400/404/405` on `/v1/images/edits` | 极少数中转渠道未开放 `edits` 多图或 `markup` 字段 | 去掉 `--markup` 仅传单张 `--image` 重试；若渠道彻底不支持 `edits`，降级为强化版 `generate` 并如实告知用户 |
+| Cloudflare `HTTP 524`（120s 网关超时） | Phase 2 高密度母版图使用 `sunburst` 时，上游未在网关时限内返回结果 | 停止重放原付费请求，记录请求标识并核对用量。保留提示词、尺寸及参考图，直接切换 `--model flare --quality high` 快速定型构图。延长客户端超时无法延长网关时限，重复提交有重复扣费风险 |
 | `429 Too Many Requests` / `500` / `502` / `503` / `504` / 超时 | 中转站限流、上游高负载或网关超时 | 付费 POST 仅对 `429`/`500`/`502`/`503` 自动指数退避重试（默认 `--retries 2`）；**`504` 与网络读取中断不自动重试付费 POST** 以防重复扣费（安全 GET 检查与图片 URL 下载仍自动重试）。持续拥堵时可延长 `--timeout 240` 或切 `--model flare` |
 | 生成图片触边裁切（`edge_touch_risk` 任一方向 `top`/`bottom`/`left`/`right` 为 `true`） | 模型把元素画到画布最边缘 | 在下一轮 `edit` Prompt 中显式加入 `"Add 5% pure white outer margin on all four edges without shrinking text legibility"` |

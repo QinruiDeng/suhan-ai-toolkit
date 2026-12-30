@@ -4,11 +4,13 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -20,8 +22,9 @@ import pptx_toolkit as kit
 sys.path.pop(0)
 
 AUDIT_KEYS = set("ok mode pptx_path slide_count width_in height_in aspect_ratio sp_count "
-                 "cxn_count pic_count text_run_count max_pic_area_ratio fonts_found errors warnings".split())
-RENDER_KEYS = set("ok mode pptx_path preview_path renderer width height error".split())
+                 "cxn_count pic_count text_run_count max_pic_area_ratio fonts_found errors warnings "
+                 "grad_fill_count round_cap_arrow_count forbidden_missing_glyphs".split())
+RENDER_KEYS = set("ok mode pptx_path preview_path preview_paths renderer width height error".split())
 
 
 class Files(unittest.TestCase):
@@ -51,7 +54,7 @@ class Files(unittest.TestCase):
         image.save(self.src)
 
 
-class AuditTests(Files):
+class SlideFiles(Files):
     """Independent XML fixtures, including when python-pptx is absent."""
     def fixture(self, contents):
         ns = " ".join(f'xmlns:{k}="{v}"' for k, v in kit.NS.items())
@@ -84,6 +87,8 @@ class AuditTests(Files):
                 + '<a:r><a:t> </a:t></a:r>')
         return f'<p:sp><p:spPr/><p:txBody><a:p>{runs}</a:p></p:txBody></p:sp>' * 8
 
+
+class AuditTests(SlideFiles):
     def test_audit_without_site_packages(self):
         self.fixture([self.editable() + "<p:cxnSp/>"])
         proc = subprocess.run([sys.executable, "-S", str(SCRIPT), "audit", str(self.deck),
@@ -101,6 +106,62 @@ class AuditTests(Files):
         self.cli("audit", self.deck, "--expected-aspect", 1.52)
         result = self.cli("audit", self.deck, "--expected-aspect", 1.519, ok=False)
         self.assertIn("aspect_ratio", result["errors"][0])
+
+    def test_gradient_and_glyph_gates_and_independent_waivers(self):
+        symbols = "∈⊕⊙∇⌊⌋✓ℝ∅⊥"
+        self.fixture([self.editable(), f'''<p:sp><p:spPr><a:gradFill/></p:spPr>
+            <p:txBody><a:p><a:r><a:rPr><a:latin typeface="Times New Roman"/></a:rPr>
+            <a:t>{symbols[:-1]}</a:t></a:r><a:r><a:t>⊥⊥</a:t></a:r>
+            </a:p></p:txBody></p:sp>'''])
+        args = ("audit", self.deck, "--allowed-fonts", "*")
+        report = self.cli(*args, ok=False)
+        self.assertEqual(report["grad_fill_count"], 1)
+        self.assertEqual(report["forbidden_missing_glyphs"], sorted(symbols))
+        self.assertEqual(len(report["errors"]), 2)
+        for flag, expected in [("--allow-grad-fill", "add_vector_op_circle"),
+                               ("--allow-missing-glyphs", "gradFill")]:
+            errors = self.cli(*args, flag, ok=False)["errors"]
+            self.assertEqual(len(errors), 1)
+            self.assertIn(expected, errors[0])
+        waived = self.cli(*args, "--allow-grad-fill", "--allow-missing-glyphs")
+        self.assertEqual(waived["forbidden_missing_glyphs"], sorted(symbols))
+
+    def test_arrow_cap_severity(self):
+        arrow = '<p:cxnSp><p:spPr><a:ln {}><a:headEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>'
+        self.fixture([self.editable() + arrow.format('cap="rnd"') + arrow.format("") +
+                      arrow.format('cap="flat"') + arrow.format('cap="rnd"').replace("triangle", "none")])
+        report = self.cli("audit", self.deck, ok=False)
+        self.assertEqual(report["round_cap_arrow_count"], 1)
+        self.assertIn('cap="rnd"', report["errors"][0])
+        self.assertEqual(len(report["warnings"]), 1)
+        self.assertIn('cap="flat"', report["warnings"][0])
+
+    def test_title_warning_boundaries(self):
+        title = '''<p:sp><p:spPr><a:xfrm><a:off y="{}"/><a:ext cx="{}"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:r><a:rPr sz="{}"><a:latin typeface="Times New Roman"/></a:rPr>
+            <a:t>Title</a:t></a:r></a:p></p:txBody></p:sp>'''
+        self.fixture([self.editable() + title.format(0, 4572001, 1600) +
+                      title.format(0, 4572000, 1600) + title.format(685800, 4572001, 1600) +
+                      title.format(0, 4572001, 1599)])
+        warnings = self.cli("audit", self.deck)["warnings"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(r"\caption{}", warnings[0])
+
+    def test_palette_all_slides_standard_library(self):
+        shape = '''<p:sp><p:spPr><a:solidFill><a:srgbClr val="dfd1f2"/></a:solidFill>
+            <a:ln><a:solidFill><a:srgbClr val="223344"/></a:solidFill></a:ln></p:spPr>
+            <p:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="111111"/></a:solidFill>
+            </a:rPr><a:t>text</a:t></a:r></a:p></p:txBody></p:sp>'''
+        self.fixture([shape, "<p:grpSp>" + shape + shape.replace("dfd1f2", "FF0000") + "</p:grpSp>"])
+        proc = subprocess.run([sys.executable, "-S", str(SCRIPT), "extract-palette", str(self.deck),
+                               "--json"], capture_output=True, text=True, check=True)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["slide_count"], 2)
+        self.assertEqual(report["fills"], {"#DFD1F2": 2, "#FF0000": 1})
+        self.assertEqual(report["strokes"], {"#223344": 3})
+        self.assertEqual(report["texts"], {"#111111": 3})
+        self.assertEqual(report["recommended"], dict(pastels=["#DFD1F2"], strokes=["#223344"],
+                                                     texts=["#111111"]))
 
     def test_minimums_independent(self):
         self.fixture([self.editable()])
@@ -132,6 +193,125 @@ class AuditTests(Files):
         result = self.cli("render", self.deck, "--out", self.out, ok=False)
         self.assertEqual(set(result), RENDER_KEYS)
         self.assertFalse(self.out.exists())
+
+
+
+class OutputTests(SlideFiles):
+    def two_slides(self):
+        shape = '''<p:sp><p:spPr><a:xfrm><a:off x="914400" y="1828800"/>
+            <a:ext cx="2743200" cy="914400"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>'''
+        self.fixture([shape.format("First"), shape.format("Second")])
+        self.pages = []
+
+    def chrome(self, tmp, page, *flags):
+        self.pages.append(page.read_text(encoding="utf-8"))
+        if "--no-pdf-header-footer" in flags:
+            self.assertTrue(flags[-1].startswith("--print-to-pdf="))
+            Path(flags[-1].split("=", 1)[1]).write_bytes(b"%PDF-1.7\n%%EOF\n")
+        else:
+            size = tuple(map(int, flags[0].split("=")[1].split(",")))
+            Image.new("RGB", size).save(flags[1].split("=", 1)[1])
+
+    @patch.object(kit, "_office", return_value=None)
+    def test_render_slide_directory_and_prefix(self, _):
+        self.two_slides()
+        with patch.object(kit, "_chrome", self.chrome):
+            args = ("render", self.deck, "--width", 320, "--out")
+            one = self.cli(*args, self.out, "--slide", 2)
+            self.assertEqual(one["preview_paths"], [str(self.out)])
+            self.assertIn("Second", self.pages[0])
+            self.assertNotIn("First", self.pages[0])
+            for path, pattern in [(self.out, "first_slide{}.png"), (self.out.parent, "slide_{}.png")]:
+                report = self.cli(*args, path, "--all-slides")
+                paths = [str(self.out.parent / pattern.format(n)) for n in (1, 2)]
+                self.assertEqual(report["preview_paths"], paths)
+                self.assertEqual(report["preview_path"], paths[0])
+                for name, label, html in zip(paths, ("First", "Second"), self.pages[-2:]):
+                    self.assertIn(label, html)
+                    with Image.open(name) as image:
+                        self.assertEqual(image.size, (320, 200))
+            for n in (0, 3):
+                self.cli(*args, self.out, "--slide", n, ok=False)
+
+    def test_office_render_page_range(self):
+        self.two_slides()
+
+        def command(args):
+            if args[0] == "pdftoppm":
+                self.assertEqual(args[1:5], ["-f", "2", "-l", "2"])
+                Image.new("RGB", (320, 200)).save(args[-1].with_suffix(".png"))
+        with patch.object(kit.shutil, "which", side_effect=lambda name: name), \
+                patch.object(kit, "_command", side_effect=command):
+            result = self.cli("render", self.deck, "--slide", 2, "--width", 320, "--out", self.out)
+        self.assertEqual(result["renderer"], "libreoffice")
+
+    def test_bad_second_png_is_rejected(self):
+        self.two_slides()
+
+        def preview(tmp, page, width, height):
+            shot = page.with_suffix(".png")
+            Image.new("RGB", (width, height if "First" in page.read_text() else 10)).save(shot)
+            return shot
+        with patch.object(kit, "_office", return_value=None), patch.object(kit, "_chrome_preview", preview):
+            result = self.cli("render", self.deck, "--out", self.out, "--all-slides", ok=False)
+        self.assertIn("Slide 2", result["error"])
+        self.assertEqual(len(result["preview_paths"]), 1)
+        self.assertFalse(self.out.with_name("first_slide2.png").exists())
+
+    def test_export_tight_slide_print_and_sidecars(self):
+        self.two_slides()
+        pdf = self.out.with_suffix(".pdf")
+        with patch.object(kit, "_chrome", self.chrome):
+            result = self.cli("export-pdf", self.deck, "--out", pdf, "--slide", 2,
+                              "--tight", "--pad-pt", 9, "--svg", "--png")
+        self.assertEqual(result["pdf_paths"], [str(pdf)])
+        self.assertEqual(result["renderer"], "chrome")
+        html, preview = self.pages
+        self.assertIn("@page { size: 3.250000in 1.250000in; margin: 0;", html)
+        self.assertIn("Second", html)
+        self.assertNotIn("First", html)
+        self.assertIn("Times New Roman", html)
+        self.assertIn("<foreignObject", html)
+        self.assertIn('width="468" height="180"', preview)
+        svg = Path(result["svg_paths"][0]).read_text()
+        self.assertIn(svg, html)
+        self.assertEqual(list(map(float, ET.fromstring(svg).get("viewBox").split())), [84, 180, 312, 120])
+        with Image.open(result["png_paths"][0]) as image:
+            self.assertEqual(image.size, (468, 180))
+
+    def test_tight_arrow_extents_and_group_scaling(self):
+        self.fixture(['''<p:grpSp><p:grpSpPr><a:xfrm><a:off x="914400" y="914400"/>
+            <a:ext cx="1828800" cy="914400"/><a:chExt cx="200" cy="100"/></a:xfrm></p:grpSpPr>
+            <p:cxnSp><p:spPr><a:xfrm flipH="1"><a:off x="0" y="50"/><a:ext cx="200" cy="0"/></a:xfrm>
+            <a:ln w="25400"><a:solidFill><a:srgbClr val="111111"/></a:solidFill>
+            <a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp></p:grpSp>'''])
+        self.pages = []
+        pdf = self.out.with_suffix(".pdf")
+        with patch.object(kit, "_chrome", self.chrome):
+            self.cli("export-pdf", self.deck, "--out", pdf, "--tight", "--svg")
+        root = ET.parse(pdf.with_suffix(".svg")).getroot()
+        for value, pt in zip(root.get("viewBox").split(), (68, 101.2, 152, 13.6)):
+            self.assertAlmostEqual(float(value) * 0.75, pt)
+        self.assertIn('refX="1.000"', self.pages[0])
+        self.assertIn('stroke-linecap="butt"', self.pages[0])
+
+    def test_export_batch_paths_and_errors(self):
+        self.two_slides()
+        args = ("export-pdf", self.deck, "--out", self.out.with_suffix(".pdf"))
+        with patch.object(kit, "_chrome", self.chrome):
+            for opts, pattern in [((), "first_slide{}.pdf"), (("--out-dir", self.out.parent), "fig{}.pdf")]:
+                result = self.cli(*args, "--all-slides", *opts)
+                self.assertEqual([Path(p).name for p in result["pdf_paths"]],
+                                 [pattern.format(n) for n in (1, 2)])
+                self.assertIn("First", self.pages[-2])
+                self.assertIn("Second", self.pages[-1])
+                self.assertIn("10.000000in 6.250000in", self.pages[-1])
+            self.cli(*args, "--slide", 0, ok=False)
+            self.cli(*args, "--tight", "--pad-pt", -1, ok=False)
+        with patch.object(kit, "_chrome", side_effect=RuntimeError("Chrome blocked")), \
+                patch.object(kit, "_office", return_value=None):
+            self.assertIn("Chrome blocked", self.cli(*args, ok=False)["error"])
 
 
 class CropTests(Files):
@@ -172,7 +352,7 @@ class EditableFigureTests(Files):
                 dict(text=label, font="Times New Roman", size_pt=13, bold=True, color_hex="#802010"),
                 dict(text="X", italic=True, newline=True),
                 dict(text=str(index), sub=True), dict(text="2", sup=True)])
-        kit.add_badge_circle(slide, 7.1, 3, 0.4, "⊕")
+        kit.add_badge_circle(slide, 7.1, 3, 0.4, "+")
         kit.add_arrow(slide, [(1.5, 1.75), (2, 1.75)])
         kit.add_arrow(slide, [(3.75, 1.75), (4.3, 1.75), (4.3, 4.5), (5, 4.5)],
                       width_pt=2, head_start=True)
@@ -193,6 +373,10 @@ class EditableFigureTests(Files):
         self.assertEqual(len(slide.findall(".//p:sp/p:spPr/a:effectLst", ns)), 8)
         self.assertEqual(len(slide.findall(".//a:tailEnd[@type='triangle']", ns)), 3)
         self.assertEqual(len(slide.findall(".//a:headEnd[@type='triangle']", ns)), 1)
+        for line in slide.findall(".//p:cxnSp/p:spPr/a:ln", ns):
+            self.assertEqual(line.get("cap"), "flat")
+            for end in line.findall("a:headEnd", ns) + line.findall("a:tailEnd", ns):
+                self.assertEqual((end.get("w"), end.get("len")), ("med", "med"))
         for dash in ("dot", "dash"):
             self.assertIsNotNone(slide.find(f".//a:prstDash[@val='{dash}']", ns))
         for baseline in ("-25000", "30000"):
@@ -235,13 +419,18 @@ class EditableFigureTests(Files):
         self.assertIn("data:image/png;base64,", page)
         self.assertIn('x="-50.0"', page)
 
-    def test_real_chrome_preview_from_saved_first_slide(self):
+    def test_real_preview_from_saved_first_slide(self):
         deck, _ = self.build()
         deck.slides.add_slide(deck.slide_layouts[6])
         deck.save(self.deck)
-        result = self.cli("render", self.deck, "--out", self.out, "--width", 1000)
+        result = kit.render(self.deck, self.out, width=1000)
+        if not result["ok"] and result["error"] in (
+                "Slide 1: chrome: Google Chrome failed (-6): SIGABRT",
+                "Slide 1: chrome: Google Chrome not found"):
+            self.skipTest(result["error"])
+        self.assertTrue(result["ok"], result)
         self.assertEqual(set(result), RENDER_KEYS)
-        self.assertEqual(result["renderer"], "chrome")
+        self.assertIn(result["renderer"], ("chrome", "libreoffice"))
         self.assertEqual((result["width"], result["height"]), (1000, 625))
         with Image.open(self.out) as shot:
             self.assertEqual(shot.format, "PNG")
@@ -268,6 +457,101 @@ class EditableFigureTests(Files):
         self.assertTrue(any("Arial" in e for e in bad_res["errors"]))
         override_res = self.cli("audit", self.deck, "--allowed-fonts", "Times New Roman,Arial")
         self.assertTrue(override_res["ok"])
+
+    def test_arrow_shaft_and_tip_geometry(self):
+        deck, slide = kit.create_canvas(10, 6)
+        # Coordinates in points, including a flipped diagonal and short double-headed edge.
+        cases = [(72, 0, False, True), (0, -50, True, False), (-60, 80, True, True),
+                 (4, 0, False, True), (0, 5, True, True), (0, 0, False, True)]
+        for dx, dy, start, end in cases:
+            kit.add_arrow(slide, [(2, 2), (2 + dx/72, 2 + dy/72)], width_pt=2,
+                          dash="dash", head_start=start, head_end=end, arrow_w="sm", arrow_len="lg")
+        deck.save(self.deck)
+        with zipfile.ZipFile(self.deck) as package:
+            tree = kit._slide(package, "ppt/slides/slide1.xml").find("p:cSld/p:spTree", kit.NS)
+        for index, item in enumerate(kit._items(tree)):
+            dx, dy, start, end = cases[index]
+            group = ET.fromstring(kit._shape_svg(None, {}, index, item, 1 / 12700))
+            line = group.find("polyline")
+            self.assertEqual(line.get("stroke-linecap"), "butt")
+            self.assertIn("stroke-dasharray", line.attrib)
+            points = [tuple(map(float, p.split(","))) for p in line.get("points").split()]
+            length = math.hypot(dx, dy)
+            if not length:
+                self.assertEqual(points[0], points[1])
+                self.assertIsNone(group.find("defs"))
+                continue
+            unit = dx / length, dy / length
+            left = max(0, -dx), max(0, -dy)
+            right = max(0, dx), max(0, dy)
+            remaining = length
+            for i, side, enabled, target, sign in [(1, "end", end, right, 1),
+                                                    (0, "start", start, left, -1)]:
+                if not enabled:
+                    self.assertNotIn("marker-" + side, line.attrib)
+                    self.assertEqual(points[i], target)
+                    continue
+                name = f"arrow{index}{side}"
+                marker = group.find(f"defs/marker[@id='{name}']")
+                self.assertEqual(line.get("marker-" + side), f"url(#{name})")
+                self.assertEqual(marker.get("markerUnits"), "strokeWidth")
+                self.assertEqual(marker.get("orient"), "auto-start-reverse")
+                self.assertEqual(marker.find("path").get("d"),
+                                 "M0,0 L3.800,1.400 L0,2.800 L0.65,1.400 Z")
+                trim = min(5.6, 0.72 * remaining)
+                remaining -= trim
+                self.assertAlmostEqual(math.dist(points[i], target), trim)
+                self.assertEqual(marker.get("refX"), f"{3.8 - trim/2:.3f}")
+                reach = (3.8 - float(marker.get("refX"))) * 2
+                for p, u, tip in zip(points[i], unit, target):
+                    self.assertAlmostEqual(p + sign * reach * u, tip, delta=0.001)
+            self.assertAlmostEqual(math.dist(*points), remaining)
+        for tag in ("headEnd", "tailEnd"):
+            for node in tree.findall(".//a:" + tag, kit.NS):
+                self.assertEqual((node.get("w"), node.get("len")), ("sm", "lg"))
+
+    def test_demo_self_audit(self):
+        script = SCRIPT.with_name("build_t6_demo_template.py")
+        subprocess.run([sys.executable, str(script), "--out", str(self.deck)], check=True,
+                       capture_output=True)
+        report = self.cli("audit", self.deck)
+        for name in ("errors", "warnings", "forbidden_missing_glyphs"):
+            self.assertEqual(report[name], [])
+        for name in ("pic_count", "grad_fill_count", "round_cap_arrow_count"):
+            self.assertEqual(report[name], 0)
+        with zipfile.ZipFile(self.deck) as package:
+            slide = kit._slide(package, "ppt/slides/slide1.xml")
+            self.assertEqual(len(slide.findall(".//p:cxnSp/p:spPr/a:ln[@cap='flat']", kit.NS)),
+                             report["cxn_count"])
+            self.assertIsNone(slide.find(".//a:effectRef[@idx='2']", kit.NS))
+            labels = slide.findall(".//a:bodyPr[@rot='-5400000']", kit.NS)
+            self.assertTrue(labels)
+            self.assertTrue(all(label.get("wrap") == "none" for label in labels))
+
+    def test_export_office_fallback_tight_keeps_original(self):
+        deck, first = kit.create_canvas(10, 6)
+        kit.add_rounded_box(first, 1, 1, 5, 3, "#FFFFFF")
+        second = deck.slides.add_slide(deck.slide_layouts[6])
+        kit.add_rounded_box(second, 2, 2, 3, 1, "#FFFFFF", border_pt=2)
+        deck.save(self.deck)
+        original = self.deck.read_bytes()
+
+        def office(args):
+            target = args[args.index("--convert-to") + 1]
+            self.assertEqual(json.loads(target.split(":", 2)[2])["PageRange"]["value"], "2")
+            with zipfile.ZipFile(args[-1]) as cropped:
+                w, h, slides = kit._presentation(cropped)
+                self.assertEqual((w, h), (226 * 12700, 82 * 12700))
+                tree = kit._slide(cropped, slides[1]).find("p:cSld/p:spTree", kit.NS)
+                self.assertEqual(next(kit._items(tree))[2][:2], (5 * 12700, 5 * 12700))
+            args[-1].with_suffix(".pdf").write_bytes(b"%PDF-1.7\n%%EOF\n")
+
+        with patch.object(kit, "_chrome", side_effect=RuntimeError("Chrome blocked")), \
+                patch.object(kit, "_office", return_value="soffice"), patch.object(kit, "_command", office):
+            report = self.cli("export-pdf", self.deck, "--out", self.out.with_suffix(".pdf"),
+                              "--slide", 2, "--tight")
+        self.assertEqual(report["renderer"], "libreoffice")
+        self.assertEqual(self.deck.read_bytes(), original)
 
     def test_t6_primitives_and_merge(self):
         d1, s1 = kit.create_canvas(13.333, 8.0)
