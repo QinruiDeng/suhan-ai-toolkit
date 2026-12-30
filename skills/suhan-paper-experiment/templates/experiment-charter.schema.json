@@ -1,0 +1,548 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-charter.schema.json",
+  "title": "suhan-paper-experiment v1.0 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
+  "description": "Locked research intake charter, backbone baseline contract, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "charter_id",
+    "created_at",
+    "project_name",
+    "repo_root",
+    "upstream_research",
+    "backbone",
+    "painpoint_targets",
+    "candidate_queue",
+    "metrics_spec",
+    "evaluation_protocol",
+    "hardware_profile_ref",
+    "goal_budget"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "charter_id": {
+      "$ref": "#/$defs/non_empty_string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 10
+    },
+    "project_name": {
+      "$ref": "#/$defs/non_empty_string"
+    },
+    "repo_root": {
+      "$ref": "#/$defs/non_empty_string"
+    },
+    "target_venue": {
+      "enum": ["cvpr", "iccv", "eccv", "neurips", "iclr", "icml", "acl", "emnlp", "ieee"]
+    },
+    "upstream_research": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["survey_version", "papers_json_path", "bib_path", "focus_brief_path", "research_gaps"],
+      "properties": {
+        "survey_version": {
+          "oneOf": [
+            { "$ref": "#/$defs/deliverable_version" },
+            { "type": "null" }
+          ]
+        },
+        "papers_json_path": {
+          "type": ["string", "null"]
+        },
+        "bib_path": {
+          "type": ["string", "null"]
+        },
+        "focus_brief_path": {
+          "type": ["string", "null"]
+        },
+        "redteam_reports": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "research_gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["gap_id", "claim", "min_falsification_spec"],
+            "properties": {
+              "gap_id": { "$ref": "#/$defs/non_empty_string" },
+              "claim": { "$ref": "#/$defs/non_empty_string" },
+              "supporting_venues": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/non_empty_string" }
+              },
+              "min_falsification_spec": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        }
+      }
+    },
+    "backbone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "paper_ref",
+        "repo_url",
+        "local_commit_sha",
+        "entry_train_cmd",
+        "entry_eval_cmd",
+        "config_path",
+        "reported_metrics",
+        "repro_tolerance_abs"
+      ],
+      "properties": {
+        "name": { "$ref": "#/$defs/non_empty_string" },
+        "paper_ref": { "$ref": "#/$defs/non_empty_string" },
+        "bib_key": { "type": ["string", "null"] },
+        "repo_url": { "type": ["string", "null"] },
+        "local_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "entry_train_cmd": { "$ref": "#/$defs/non_empty_string" },
+        "entry_eval_cmd": { "$ref": "#/$defs/non_empty_string" },
+        "config_path": { "$ref": "#/$defs/non_empty_string" },
+        "reported_metrics": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        },
+        "repro_tolerance_abs": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "painpoint_targets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "painpoint_id",
+          "description",
+          "slice_definition",
+          "metric_name",
+          "baseline_failure_rate",
+          "controllable_upper_bound",
+          "target_min_gain",
+          "source_ref"
+        ],
+        "properties": {
+          "painpoint_id": { "$ref": "#/$defs/non_empty_string" },
+          "description": { "$ref": "#/$defs/non_empty_string" },
+          "slice_definition": { "$ref": "#/$defs/non_empty_string" },
+          "metric_name": { "$ref": "#/$defs/non_empty_string" },
+          "baseline_failure_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+          "controllable_upper_bound": { "type": ["number", "null"], "minimum": 0 },
+          "target_min_gain": { "type": "number" },
+          "source_ref": { "$ref": "#/$defs/non_empty_string" }
+        }
+      }
+    },
+    "candidate_queue": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_id",
+          "rank",
+          "name",
+          "module_acronym",
+          "source_paper_ref",
+          "source_repo_files",
+          "hypothesis",
+          "integration_hook",
+          "target_painpoint_ids",
+          "est_extra_params_pct",
+          "est_vram_gb",
+          "status"
+        ],
+        "properties": {
+          "candidate_id": { "$ref": "#/$defs/non_empty_string" },
+          "rank": { "type": "integer", "minimum": 1 },
+          "name": { "$ref": "#/$defs/non_empty_string" },
+          "module_acronym": { "$ref": "#/$defs/non_empty_string" },
+          "forbidden_aliases": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/non_empty_string" },
+            "uniqueItems": true
+          },
+          "source_paper_ref": { "$ref": "#/$defs/non_empty_string" },
+          "source_venue_verified": { "type": "boolean" },
+          "oss_evidence_tier": {
+            "enum": ["full_code_verified", "tree_verified", "custom_design"]
+          },
+          "source_repo_files": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/non_empty_string" }
+          },
+          "hypothesis": { "$ref": "#/$defs/non_empty_string" },
+          "integration_hook": { "$ref": "#/$defs/non_empty_string" },
+          "target_painpoint_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/non_empty_string" }
+          },
+          "est_extra_params_pct": { "type": ["number", "null"], "minimum": 0 },
+          "est_vram_gb": { "type": ["number", "null"], "minimum": 0 },
+          "status": {
+            "enum": ["queued", "active", "passed", "failed", "pivoted", "deferred"]
+          }
+        }
+      }
+    },
+    "metrics_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary", "secondary", "efficiency"],
+      "properties": {
+        "primary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "direction", "decimals", "min_meaningful_delta", "unit"],
+          "properties": {
+            "name": { "$ref": "#/$defs/non_empty_string" },
+            "direction": { "enum": ["higher", "lower"] },
+            "decimals": { "type": "integer", "minimum": 0, "maximum": 6 },
+            "min_meaningful_delta": { "type": "number", "exclusiveMinimum": 0 },
+            "unit": { "type": "string" }
+          }
+        },
+        "secondary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "direction", "decimals", "unit"],
+            "properties": {
+              "name": { "$ref": "#/$defs/non_empty_string" },
+              "direction": { "enum": ["higher", "lower"] },
+              "decimals": { "type": "integer", "minimum": 0, "maximum": 6 },
+              "unit": { "type": "string" },
+              "non_regression_floor": { "type": ["number", "null"] }
+            }
+          }
+        },
+        "efficiency": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "direction", "unit"],
+                "properties": {
+                  "name": { "$ref": "#/$defs/non_empty_string" },
+                  "direction": { "enum": ["higher", "lower"] },
+                  "unit": { "type": "string" },
+                  "max_budget": { "type": ["number", "null"], "minimum": 0 }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "evaluation_protocol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eval_manifest_sha256",
+        "datasets",
+        "min_seeds_full",
+        "seed_list",
+        "val_split",
+        "test_split",
+        "test_set_tuning_forbidden",
+        "max_test_evals",
+        "external_sota_baselines"
+      ],
+      "properties": {
+        "eval_manifest_sha256": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "eval_manifest_paths": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "datasets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "splits", "protocol_id"],
+            "properties": {
+              "name": { "$ref": "#/$defs/non_empty_string" },
+              "domain": { "type": "string" },
+              "splits": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "$ref": "#/$defs/non_empty_string" }
+              },
+              "protocol_id": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        },
+        "min_seeds_full": {
+          "type": "integer",
+          "minimum": 3,
+          "default": 3
+        },
+        "seed_list": {
+          "type": "array",
+          "minItems": 3,
+          "uniqueItems": true,
+          "items": { "type": "integer" }
+        },
+        "val_split": { "$ref": "#/$defs/non_empty_string" },
+        "test_split": { "$ref": "#/$defs/non_empty_string" },
+        "test_set_tuning_forbidden": {
+          "const": true
+        },
+        "max_test_evals": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2,
+          "default": 2
+        },
+        "external_sota_baselines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "year", "venue", "bib_key", "protocol_id", "source_type", "metrics"],
+            "properties": {
+              "name": { "$ref": "#/$defs/non_empty_string" },
+              "year": { "type": "integer", "minimum": 1990, "maximum": 2100 },
+              "venue": { "$ref": "#/$defs/non_empty_string" },
+              "bib_key": { "$ref": "#/$defs/non_empty_string" },
+              "protocol_id": { "$ref": "#/$defs/non_empty_string" },
+              "source_type": { "enum": ["paper_reported", "local_repro"] },
+              "metrics": {
+                "type": "object",
+                "additionalProperties": { "type": "number" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "hardware_profile_ref": {
+      "$ref": "#/$defs/non_empty_string",
+      "default": "exp_hub/compute_profile.json"
+    },
+    "goal_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_total_trials",
+        "max_candidates_to_try",
+        "max_tune_trials_per_candidate",
+        "max_compat_cycles_per_candidate",
+        "max_redesigns_per_candidate",
+        "max_review_rounds_per_candidate",
+        "max_global_review_rounds",
+        "max_gpu_hours",
+        "max_wall_hours",
+        "max_consecutive_failures",
+        "sanity_max_steps",
+        "vram_safety_margin_gb",
+        "require_human_approval_before_test_unlock",
+        "stop_rules"
+      ],
+      "properties": {
+        "max_total_trials": { "type": "integer", "minimum": 1, "default": 20 },
+        "max_candidates_to_try": { "type": "integer", "minimum": 1, "default": 5 },
+        "max_tune_trials_per_candidate": { "type": "integer", "minimum": 1, "default": 6 },
+        "max_compat_cycles_per_candidate": { "type": "integer", "minimum": 1, "default": 2 },
+        "max_redesigns_per_candidate": { "type": "integer", "minimum": 1, "default": 2 },
+        "max_review_rounds_per_candidate": { "type": "integer", "minimum": 1, "default": 3 },
+        "max_global_review_rounds": { "type": "integer", "minimum": 1, "default": 6 },
+        "max_gpu_hours": { "type": "number", "exclusiveMinimum": 0, "default": 16.0 },
+        "max_wall_hours": { "type": "number", "exclusiveMinimum": 0, "default": 8.0 },
+        "max_consecutive_failures": { "type": "integer", "minimum": 1, "default": 3 },
+        "sanity_max_steps": { "type": "integer", "minimum": 1, "default": 20 },
+        "vram_safety_margin_gb": { "type": "number", "minimum": 0.5, "default": 3.0 },
+        "require_human_approval_before_test_unlock": { "type": "boolean", "default": false },
+        "stage_timeouts_sec": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 30 }
+        },
+        "stop_rules": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "pass_requires_review_verdict",
+            "abort_on_unrecoverable_baseline",
+            "escalate_on_budget_exhausted",
+            "escalate_on_all_candidates_failed"
+          ],
+          "properties": {
+            "pass_requires_review_verdict": { "const": "PASS" },
+            "abort_on_unrecoverable_baseline": { "type": "boolean", "default": true },
+            "escalate_on_budget_exhausted": { "type": "boolean", "default": true },
+            "escalate_on_all_candidates_failed": { "type": "boolean", "default": true }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "deliverable_version": {
+      "type": "string",
+      "pattern": "^v[1-9]\\d*\\.\\d{4}$"
+    },
+    "stage_enum": {
+      "enum": [
+        "S0_baseline",
+        "S1_sanity",
+        "S2_falsify",
+        "S3_compat",
+        "S4_full_multiseed",
+        "S5_ablation_stress"
+      ]
+    },
+    "goal_state": {
+      "description": "Crash-safe disk-persisted /goal state machine schema (exp_hub/goal_state.json).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "status",
+        "stage",
+        "active_candidate_id",
+        "active_branch",
+        "current_trial_id",
+        "best_verified_trial_id",
+        "eval_manifest_sha256",
+        "counters",
+        "budget_used",
+        "tried_signatures",
+        "active_jobs",
+        "last_verdict",
+        "halt_reason",
+        "next_action"
+      ],
+      "properties": {
+        "schema_version": { "const": "1.0" },
+        "status": {
+          "enum": [
+            "INIT",
+            "RUNNING",
+            "PAUSED_FOR_TEST_UNLOCK",
+            "HANDOFF_READY",
+            "ESCALATED_TO_USER",
+            "BUDGET_EXHAUSTED_SAFE_STOP"
+          ]
+        },
+        "stage": { "$ref": "#/$defs/stage_enum" },
+        "active_candidate_id": { "type": ["string", "null"] },
+        "active_branch": { "type": ["string", "null"] },
+        "current_trial_id": { "type": ["string", "null"] },
+        "best_verified_trial_id": { "type": ["string", "null"] },
+        "eval_manifest_sha256": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "counters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total_trials",
+            "tune_trials",
+            "compat_cycles",
+            "redesigns",
+            "review_rounds_candidate",
+            "review_rounds_global",
+            "consecutive_failures",
+            "test_evals"
+          ],
+          "properties": {
+            "total_trials": { "type": "integer", "minimum": 0 },
+            "tune_trials": { "type": "integer", "minimum": 0 },
+            "compat_cycles": { "type": "integer", "minimum": 0 },
+            "redesigns": { "type": "integer", "minimum": 0 },
+            "review_rounds_candidate": { "type": "integer", "minimum": 0 },
+            "review_rounds_global": { "type": "integer", "minimum": 0 },
+            "consecutive_failures": { "type": "integer", "minimum": 0 },
+            "test_evals": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "budget_used": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gpu_hours", "wall_hours"],
+          "properties": {
+            "gpu_hours": { "type": "number", "minimum": 0 },
+            "wall_hours": { "type": "number", "minimum": 0 }
+          }
+        },
+        "tried_signatures": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sha256" },
+          "uniqueItems": true
+        },
+        "active_jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["job_id", "backend", "trial_id"],
+            "properties": {
+              "job_id": { "$ref": "#/$defs/non_empty_string" },
+              "backend": { "enum": ["local-cuda", "local-mps", "local-cpu", "ssh-gpu", "slurm"] },
+              "trial_id": { "$ref": "#/$defs/non_empty_string" },
+              "started_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "last_verdict": {
+          "oneOf": [
+            {
+              "enum": [
+                "PASS",
+                "TUNE_HYPERPARAMS",
+                "DIAGNOSE_COMPATIBILITY",
+                "REDESIGN_MODULE",
+                "PIVOT_CANDIDATE",
+                "ABORT_ESCALATE"
+              ]
+            },
+            { "type": "null" }
+          ]
+        },
+        "halt_reason": { "type": ["string", "null"] },
+        "next_action": { "type": ["string", "null"] },
+        "test_unlocked": { "type": "boolean", "default": false },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

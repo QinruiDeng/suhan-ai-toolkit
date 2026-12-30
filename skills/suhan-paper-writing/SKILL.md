@@ -106,6 +106,7 @@ python3 scripts/repo_analyzer.py <user_repo_dir> --out <work_dir>/repo_fact_shee
 
 - **联动 `suhan-ai-team` (`ask-sol v2.5.0`)**：长论文多板块/调研/小模板提炼可通过 `--fleet` 并发多个 GPT-6.3-Astra（`--effort high`）执行，最终成稿可通过 `ask-sol --review --effort high` 做独立只读红队终审；契约见 [INTERFACES.md](../../plugins/suhan-ai-team/INTERFACES.md)。
 - **联动 `suhan-paper-research`**：在 Stage 2 直接复用其 `paper_scout.py` 与双路红队调研流程，为 Introduction 痛点与 Related Work 提供顶会级实证证据与经过核验的 `.bib`。
+- **联动 `suhan-paper-experiment`（论文三部曲中游）**：当项目已由 `suhan-paper-experiment` 完成骨干复现、创新模块兼容性验证与多轮审稿人委员会 `PASS` 终裁时，Stage 0/3/4 可直接承接其 `exp_hub/writing_handoff/` 交付包（`experiment_handoff.json` 三态证据底账、`module_registry.json`、通过六条表格红队铁律的 `table_blueprints.json`/`tables/*.tex`、`figure_blueprints.json`/`csv/*.csv`、`cvpr_fig_fact_sheet.md` 与 `EXPERIMENT-AUDIT.md`），零幻觉直写 Method 与 Experiments。
 - **联动 `suhan-cvpr-fig`**：在 Stage 4 Method 阶段按 `method-visual-math.md §5` 输出标准 Phase 0 Fact Sheet，无缝交接绘制顶会级框架主图/模块图及原生可编辑 `.pptx`。
 
 ---

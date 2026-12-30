@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-ledger-entry.schema.json",
+  "title": "suhan-paper-experiment v1.0 · Hash-Chained Experiment Ledger Entry Schema (exp_hub/experiment_ledger.jsonl)",
+  "description": "Schema for each append-only JSONL record in exp_hub/experiment_ledger.jsonl. Canonical entry_sha256 is computed over json.dumps(obj_without_entry_sha256, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8').",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "seq",
+    "prev_entry_sha256",
+    "entry_sha256",
+    "trial_id",
+    "parent_trial_id",
+    "candidate_id",
+    "timestamp_utc",
+    "stage",
+    "trial_role",
+    "status",
+    "git",
+    "eval_manifest_sha256",
+    "config_signature",
+    "hyperparams",
+    "hyperparams_hash",
+    "active_modules",
+    "split",
+    "seed",
+    "hardware",
+    "metrics",
+    "painpoint_slice_metrics",
+    "compat_signals",
+    "log_path",
+    "log_sha256",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "prev_entry_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "64 zeros ('0'*64) for seq == 1; otherwise exact entry_sha256 of seq - 1."
+    },
+    "entry_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "SHA-256 hex digest of canonical JSON bytes excluding 'entry_sha256'."
+    },
+    "trial_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S+$",
+      "examples": ["T-0001"]
+    },
+    "parent_trial_id": {
+      "type": ["string", "null"]
+    },
+    "candidate_id": {
+      "$ref": "#/$defs/non_empty_string"
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 10
+    },
+    "stage": {
+      "enum": [
+        "S0_baseline",
+        "S1_sanity",
+        "S2_falsify",
+        "S3_compat",
+        "S4_full_multiseed",
+        "S5_ablation_stress"
+      ]
+    },
+    "trial_role": {
+      "enum": [
+        "baseline",
+        "placebo",
+        "candidate",
+        "scramble",
+        "bypass",
+        "ablation",
+        "stress",
+        "tune",
+        "redesign"
+      ]
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "oom",
+        "nan_diverged",
+        "timeout",
+        "failed",
+        "aborted"
+      ]
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha", "branch", "dirty", "diff_patch_sha256"],
+      "properties": {
+        "sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "branch": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "diff_patch_sha256": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "eval_manifest_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "Must match charter.evaluation_protocol.eval_manifest_sha256 once locked."
+    },
+    "config_signature": {
+      "$ref": "#/$defs/sha256",
+      "description": "Deterministic hash of (candidate_id, stage, trial_role, active_modules, hyperparams_hash, split, seed) preventing duplicate p-hacking reruns."
+    },
+    "hyperparams": {
+      "type": "object"
+    },
+    "hyperparams_hash": {
+      "$ref": "#/$defs/sha256"
+    },
+    "active_modules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/non_empty_string" }
+    },
+    "split": {
+      "enum": ["train", "val", "test"]
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "gpu_model",
+        "num_gpus",
+        "peak_vram_gb",
+        "wall_time_sec",
+        "gpu_hours",
+        "params_m",
+        "flops_g",
+        "latency_p50_ms",
+        "latency_p95_ms"
+      ],
+      "properties": {
+        "backend": {
+          "enum": ["local-cuda", "local-mps", "local-cpu", "ssh-gpu", "slurm"]
+        },
+        "gpu_model": { "type": ["string", "null"] },
+        "num_gpus": { "type": "integer", "minimum": 0 },
+        "peak_vram_gb": { "type": ["number", "null"], "minimum": 0 },
+        "wall_time_sec": { "type": ["number", "null"], "minimum": 0 },
+        "gpu_hours": { "type": ["number", "null"], "minimum": 0 },
+        "params_m": { "type": ["number", "null"], "minimum": 0 },
+        "flops_g": { "type": ["number", "null"], "minimum": 0 },
+        "latency_p50_ms": { "type": ["number", "null"], "minimum": 0 },
+        "latency_p95_ms": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "metrics": {
+      "description": "Measured finite numeric metrics only (allow_nan=False; no NaN/Inf/fabricated placeholders).",
+      "type": "object",
+      "additionalProperties": { "type": "number" }
+    },
+    "painpoint_slice_metrics": {
+      "description": "Targeted failure-pool slice measurements and net rescue statistics (net_rescue = fixed - broken).",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "number" },
+          {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "n_samples": { "type": "integer", "minimum": 0 },
+              "metric": { "type": ["number", "null"] },
+              "baseline_delta": { "type": ["number", "null"] },
+              "fixed_count": { "type": "integer", "minimum": 0 },
+              "broken_count": { "type": "integer", "minimum": 0 },
+              "net_rescue": { "type": "integer" }
+            }
+          }
+        ]
+      }
+    },
+    "compat_signals": {
+      "description": "6-point backbone compatibility diagnostics (feature norm/rank/CKA, grad ratio & conflict, inference bypass delta_bypass, stability, net_rescue, VRAM/latency Pareto).",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "feature_norm_ratio": { "type": ["number", "null"], "minimum": 0 },
+        "feature_effective_rank_ratio": { "type": ["number", "null"], "minimum": 0 },
+        "cka_similarity": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "grad_norm_ratio": { "type": ["number", "null"], "minimum": 0 },
+        "grad_cosine_similarity": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+        "delta_bypass": { "type": ["number", "null"] },
+        "dead_gate_fraction": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "loss_spike_count": { "type": ["integer", "null"], "minimum": 0 },
+        "nan_inf_events": { "type": ["integer", "null"], "minimum": 0 },
+        "net_rescue": { "type": ["integer", "null"] },
+        "collateral_regression_delta": { "type": ["number", "null"] },
+        "vram_headroom_gb": { "type": ["number", "null"] },
+        "latency_overhead_pct": { "type": ["number", "null"] }
+      }
+    },
+    "log_path": {
+      "$ref": "#/$defs/non_empty_string",
+      "description": "Existing raw log path on disk whose SHA-256 must match log_sha256."
+    },
+    "log_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "ablation_tag": { "type": ["string", "null"] },
+    "protocol_id": { "type": ["string", "null"] },
+    "dataset": { "type": ["string", "null"] },
+    "backbone": { "type": ["string", "null"] },
+    "command": { "type": ["string", "null"] },
+    "checkpoint_path": { "type": ["string", "null"] },
+    "env_snapshot_path": { "type": ["string", "null"] },
+    "verdict_ref": { "type": ["string", "null"] }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "seq": { "const": 1 } },
+        "required": ["seq"]
+      },
+      "then": {
+        "properties": {
+          "prev_entry_sha256": {
+            "const": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": { "enum": ["S4_full_multiseed", "S5_ablation_stress"] }
+        },
+        "required": ["stage"]
+      },
+      "then": {
+        "properties": {
+          "git": {
+            "properties": {
+              "dirty": { "const": false }
+            },
+            "required": ["dirty"]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

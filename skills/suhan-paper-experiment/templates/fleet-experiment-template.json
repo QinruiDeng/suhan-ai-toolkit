@@ -1,0 +1,62 @@
+{
+  "max_parallel": 3,
+  "default_effort": "high",
+  "default_isolation": "worktree",
+  "stagger_sec": 0.5,
+  "tasks": [
+    {
+      "worker": "cand-a-impl",
+      "mode": "work",
+      "effort": "high",
+      "isolation": "worktree",
+      "caller": "suhan-paper-experiment",
+      "pack": "auto",
+      "owned_paths": [
+        "src/modules/candidate_a.py",
+        "configs/cand_a.yaml",
+        "tests/test_candidate_a.py"
+      ],
+      "task": "# Goal & Role\n你是严格执行官 (GPT-6.3-Astra)，向总指挥 (Gemini) 汇报。唯一交付物：在不改动共享评估脚本与数据划分的前提下，实现候选创新模块 Candidate A（<CAND_A_NAME> / <CAND_A_ACRONYM>），挂载至确认骨干 <BACKBONE_NAME> 的 <INTEGRATION_HOOK>，并跑通 S1 最小 PyTorch 烟雾验证与单元测试。\n\n# Context\n- 项目与骨干入口：<REPO_ROOT>（训练入口 <TRAIN_ENTRY>，评测入口 <EVAL_ENTRY>，基线配置 <BASELINE_CONFIG>）\n- 锁定评估契约：eval_manifest_sha256=<EVAL_MANIFEST_SHA256>（严禁修改任何 eval/split 脚本）\n- 固定接口契约：输入张量 shape=<INPUT_SHAPE> (dtype=<DTYPE>) -> 输出张量 shape=<OUTPUT_SHAPE>，必须支持配置开关 `enable_cand_a: true|false`（关闭时与原骨干逐位等价）及 `scramble_signal: true|false` 供 S2 置乱证伪使用。\n- 单卡安全显存上限：<SAFE_VRAM_CEILING_GB> GiB。\n\n# Constraints\n- 仅允许新建或修改 owned_paths 内文件，严禁修改冻结骨干核心文件、共享评估脚本、数据集划分或 Candidate B 路径；若发现接口冲突立即停下上报总指挥。\n- PyTorch 硬约束：显式断言输入输出张量 shape/dtype/device（禁止静默 squeeze/reshape 掩盖维度错配）；固定 torch/numpy/random 随机种子；所有超参集中于 `configs/cand_a.yaml`，严禁静默修改学习率、batch size 或训练轮数。\n- 优先使用预打包 `<context_pack>` 与 `rg`/`sed -n`/`apply_patch` 最小化读取；历史废弃脚本统一移入 `<REPO_ROOT>/tmp/suhan-paper-experiment/`，禁止永久删除。\n\n# Done When (Closed-Loop Verification)\n- 运行 `pytest tests/test_candidate_a.py` 全部通过（验证 forward/backward 梯度非空且有限、enable=false 逐位退化为骨干、scramble 模式生效）。\n- 运行 1–2 batch S1 sanity check，验证无 NaN/Inf 且峰值单卡显存 <= <SAFE_VRAM_CEILING_GB> GiB，如实汇报真实命令、参数量增量、峰值显存与耗时。\n- 若失败自主定位修复（最多 3 轮），仍失败则立即停下如实上报。\n\n<uncertainty_and_ambiguity>\n- 严禁编造指标、文件或日志；缺失依赖或前提冲突直接标 blocked 并列明缺口。\n</uncertainty_and_ambiguity>\n\n<output_contract>\n- 中文交付，结论先行：列出改动文件、验证命令与真实输出、参数量/显存/耗时实测值及未决阻塞项。\n</output_contract>",
+      "acceptance": [
+        "pytest tests/test_candidate_a.py 全部通过",
+        "1-2 batch forward+backward 梯度有限且无 NaN/Inf",
+        "峰值单卡显存 <= <SAFE_VRAM_CEILING_GB> GiB",
+        "未触碰 owned_paths 之外的任何文件"
+      ]
+    },
+    {
+      "worker": "cand-b-impl",
+      "mode": "work",
+      "effort": "high",
+      "isolation": "worktree",
+      "caller": "suhan-paper-experiment",
+      "pack": "auto",
+      "owned_paths": [
+        "src/modules/candidate_b.py",
+        "configs/cand_b.yaml",
+        "tests/test_candidate_b.py"
+      ],
+      "task": "# Goal & Role\n你是严格执行官 (GPT-6.3-Astra)，向总指挥 (Gemini) 汇报。唯一交付物：在不改动共享评估脚本与数据划分的前提下，实现候选创新模块 Candidate B（<CAND_B_NAME> / <CAND_B_ACRONYM>），挂载至确认骨干 <BACKBONE_NAME> 的 <INTEGRATION_HOOK>，并跑通 S1 最小 PyTorch 烟雾验证与单元测试。\n\n# Context\n- 项目与骨干入口：<REPO_ROOT>（训练入口 <TRAIN_ENTRY>，评测入口 <EVAL_ENTRY>，基线配置 <BASELINE_CONFIG>）\n- 锁定评估契约：eval_manifest_sha256=<EVAL_MANIFEST_SHA256>（严禁修改任何 eval/split 脚本）\n- 固定接口契约：输入张量 shape=<INPUT_SHAPE> (dtype=<DTYPE>) -> 输出张量 shape=<OUTPUT_SHAPE>，必须支持配置开关 `enable_cand_b: true|false`、`bypass_inference: true|false`（供 S3 推理旁路检验）与 `scramble_signal: true|false`（供 S2 置乱证伪）。\n- 单卡安全显存上限：<SAFE_VRAM_CEILING_GB> GiB。\n\n# Constraints\n- 仅允许新建或修改 owned_paths 内文件，严禁修改冻结骨干核心文件、共享评估脚本、数据集划分或 Candidate A 路径；若发现接口冲突立即停下上报总指挥。\n- PyTorch 硬约束：显式断言输入输出张量 shape/dtype/device（禁止静默 squeeze/reshape）；固定 torch/numpy/random 随机种子；所有超参集中于 `configs/cand_b.yaml`，严禁静默修改学习率、batch size 或训练轮数。\n- 优先使用预打包 `<context_pack>` 与 `rg`/`sed -n`/`apply_patch` 最小化读取；历史废弃脚本统一移入 `<REPO_ROOT>/tmp/suhan-paper-experiment/`，禁止永久删除。\n\n# Done When (Closed-Loop Verification)\n- 运行 `pytest tests/test_candidate_b.py` 全部通过（验证 forward/backward 梯度非空且有限、bypass/scramble 开关行为准确）。\n- 运行 1–2 batch S1 sanity check，验证无 NaN/Inf 且峰值单卡显存 <= <SAFE_VRAM_CEILING_GB> GiB，如实汇报真实命令、参数量增量、峰值显存与耗时。\n- 若失败自主定位修复（最多 3 轮），仍失败则立即停下如实上报。\n\n<uncertainty_and_ambiguity>\n- 严禁编造指标、文件或日志；缺失依赖或前提冲突直接标 blocked 并列明缺口。\n</uncertainty_and_ambiguity>\n\n<output_contract>\n- 中文交付，结论先行：列出改动文件、验证命令与真实输出、参数量/显存/耗时实测值及未决阻塞项。\n</output_contract>",
+      "acceptance": [
+        "pytest tests/test_candidate_b.py 全部通过",
+        "1-2 batch forward+backward 梯度有限且无 NaN/Inf",
+        "峰值单卡显存 <= <SAFE_VRAM_CEILING_GB> GiB",
+        "未触碰 owned_paths 之外的任何文件"
+      ]
+    },
+    {
+      "worker": "review-integrity",
+      "mode": "review",
+      "effort": "high",
+      "isolation": "shared",
+      "ephemeral": true,
+      "caller": "suhan-paper-experiment",
+      "owned_paths": [],
+      "task": "对照 suhan-paper-experiment v1.0 科学完整性和防作弊硬门控执行只读独立审稿（严禁修改任何文件）：1) 核验评估脚本与划分清单未被篡改（与 eval_manifest_sha256=<EVAL_MANIFEST_SHA256> 一致）；2) 检查是否存在 test 集泄漏、测试期真值触发、静默改超参、跳过 NaN 样本或预算不公；3) 核对 exp_hub/experiment_ledger.jsonl 中各 trial_id 指标与对应原始日志一致且满足 S4/S5 阶段 git.dirty==false；4) 输出结论（通过/不通过）及【挡上线】/【建议】两级清单，每条引用精确文件路径、行号或 trial_id。",
+      "acceptance": [
+        "零文件修改（严格只读）",
+        "给出明确通过/不通过裁决与带证据定位的两级问题清单"
+      ]
+    }
+  ]
+}

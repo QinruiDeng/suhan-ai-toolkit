@@ -85,5 +85,6 @@ description: 普适性（领域无关）科研论文深度调研、跨方向融�
 
 本 Skill 保持完全独立，通过标准文件与 CLI 接口按需联动：
 - **向上联动 `suhan-ai-team` (`ask-sol v2.5.0`)**：单路用 `--research --effort high` 或双路红队用 `--fleet --max-parallel 2` 并发多个 GPT-6.3-Astra 做原文录用核验与源码逐仓静态审计；选中目标基线与模块代码资产后，整理成 `--spec` 或 `--fleet` 任务单派给 **GPT-6.3-Astra (`high`)** 用 PyTorch 实施最小证伪实验与复现。
+- **向下联动 `suhan-paper-experiment`（论文三部曲中游）**：本 Skill 导出的 `papers_v1.xxxx.json`、`focus_direction_brief_v1.xxxx.md`、实证痛点与最小证伪规格、双一票否决开源代码拼装蓝图及硬件可行性账本，可直接导入 `experiment_charter.json` 驱动骨干复现、候选创新模块受控迭代、兼容性诊断与多轮审稿人委员会验收。
 - **向下联动 `suhan-paper-writing`**：本 Skill 导出的 `references_v1.xxxx.bib`、`papers_v1.xxxx.json` 与审稿防拒实验底线可直接输入写 Related Work、Introduction 痛点论证与全量 Google Scholar 引文核验。
 - **向下联动 `suhan-ppt-skill` / `suhan-cvpr-fig`**：实证重校准后的痛点表、复现诊断图与模块拼装架构可直接转化为组会定题汇报 PPTX 与顶会级原生可编辑框架图。

@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/writing-handoff.schema.json",
+  "title": "suhan-paper-experiment v1.0 · Writing & CVPR-Fig Handoff Schema (exp_hub/writing_handoff/experiment_handoff.json)",
+  "description": "1:1 downstream contract bridging suhan-paper-experiment v1.0 to suhan-paper-writing v3.4 (module_registry, 3 evidence states, 6 red-team table rules, booktabs/Decimal/font purity, 7 viz_gap_signals, closing_limitation_spec) and suhan-cvpr-fig v1.2 (Phase 0 Fact Sheet).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "handoff_version",
+    "generated_at",
+    "target_venue",
+    "method_name",
+    "backbone",
+    "winning_candidate_id",
+    "final_git_tag",
+    "final_git_sha",
+    "eval_manifest_sha256",
+    "ledger_head_seq",
+    "ledger_head_sha256",
+    "pass_verdict_ref",
+    "module_registry",
+    "evidence_inventory",
+    "table_blueprints",
+    "figure_blueprints",
+    "cvpr_fig_fact_sheet",
+    "claim_boundaries_and_negative_results",
+    "supplemental_experiment_suggestions",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "handoff_version": {
+      "type": "string",
+      "pattern": "^v[1-9]\\d*\\.\\d{4}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 10
+    },
+    "target_venue": {
+      "enum": ["cvpr", "iccv", "eccv", "neurips", "iclr", "icml", "acl", "emnlp", "ieee"]
+    },
+    "method_name": {
+      "$ref": "#/$defs/academic_label",
+      "description": "Final paper method name (no snake_case, no question marks)."
+    },
+    "backbone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "paper_ref", "commit_sha", "baseline_trial_ids"],
+      "properties": {
+        "name": { "$ref": "#/$defs/non_empty_string" },
+        "paper_ref": { "$ref": "#/$defs/non_empty_string" },
+        "bib_key": { "type": ["string", "null"] },
+        "repo_url": { "type": ["string", "null"] },
+        "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+        "baseline_trial_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        }
+      }
+    },
+    "winning_candidate_id": { "$ref": "#/$defs/non_empty_string" },
+    "final_git_tag": {
+      "$ref": "#/$defs/non_empty_string",
+      "examples": ["exp/ours-final"]
+    },
+    "final_git_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "eval_manifest_sha256": { "$ref": "#/$defs/sha256" },
+    "ledger_head_seq": { "type": "integer", "minimum": 1 },
+    "ledger_head_sha256": { "$ref": "#/$defs/sha256" },
+    "pass_verdict_ref": { "$ref": "#/$defs/non_empty_string" },
+    "module_registry": {
+      "description": "Drop-in compatible with suhan-paper-writing v3.4 writing_blueprint.json module_registry[].",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/module_registry_item" }
+    },
+    "evidence_inventory": {
+      "description": "Strict 3-state evidence inventory (measured | code_only_unrun | missing).",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/evidence_item" }
+    },
+    "table_blueprints": {
+      "description": "Verified table blueprints satisfying all 6 red-team table rules and pure booktabs invariants.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/table_blueprint" }
+    },
+    "figure_blueprints": {
+      "description": "Figure blueprints mapped to writing v3.4 viz_gap_signals and 9 canonical chart specs.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/figure_blueprint" }
+    },
+    "cvpr_fig_fact_sheet": {
+      "$ref": "#/$defs/cvpr_fig_fact_sheet"
+    },
+    "claim_boundaries_and_negative_results": {
+      "description": "Empirical boundary conditions and negative results feeding conclusion.closing_limitation_spec.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "condition",
+          "observed_or_unverified",
+          "affected_claim",
+          "evidence_trial_ids",
+          "suggested_closing_sentence"
+        ],
+        "properties": {
+          "condition": { "$ref": "#/$defs/non_empty_string" },
+          "observed_or_unverified": {
+            "enum": ["observed_degradation", "unverified_scope"]
+          },
+          "affected_claim": { "$ref": "#/$defs/non_empty_string" },
+          "evidence_trial_ids": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/non_empty_string" }
+          },
+          "suggested_closing_sentence": {
+            "$ref": "#/$defs/declarative_text",
+            "description": "Concrete closing limitation sentence (0 question marks, no 'future work')."
+          }
+        }
+      }
+    },
+    "supplemental_experiment_suggestions": {
+      "description": "P0/P1/P2 follow-up table aligned with experiments-viz-planner.md.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "priority",
+          "claim",
+          "status_and_gap",
+          "minimal_followup",
+          "required_columns",
+          "recommended_chart",
+          "decision_rule"
+        ],
+        "properties": {
+          "priority": { "enum": ["P0", "P1", "P2"] },
+          "claim": { "$ref": "#/$defs/non_empty_string" },
+          "status_and_gap": { "$ref": "#/$defs/non_empty_string" },
+          "minimal_followup": { "$ref": "#/$defs/non_empty_string" },
+          "required_columns": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/non_empty_string" }
+          },
+          "recommended_chart": { "$ref": "#/$defs/non_empty_string" },
+          "decision_rule": { "$ref": "#/$defs/non_empty_string" }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module_registry_path",
+        "table_blueprints_path",
+        "figure_blueprints_path",
+        "cvpr_fig_fact_sheet_path",
+        "experiment_audit_md_path",
+        "tables_dir",
+        "csv_dir"
+      ],
+      "properties": {
+        "module_registry_path": { "$ref": "#/$defs/non_empty_string" },
+        "table_blueprints_path": { "$ref": "#/$defs/non_empty_string" },
+        "figure_blueprints_path": { "$ref": "#/$defs/non_empty_string" },
+        "cvpr_fig_fact_sheet_path": { "$ref": "#/$defs/non_empty_string" },
+        "experiment_audit_md_path": { "$ref": "#/$defs/non_empty_string" },
+        "tables_dir": { "$ref": "#/$defs/non_empty_string" },
+        "csv_dir": { "$ref": "#/$defs/non_empty_string" }
+      }
+    }
+  },
+  "$defs": {
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "declarative_text": {
+      "description": "Text guaranteed free of rhetorical question marks (? and ？).",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^?？]*\\S[^?？]*$"
+    },
+    "academic_label": {
+      "description": "Clean academic name free of snake_case code identifiers and question marks.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^?？]*\\S[^?？]*$",
+      "not": {
+        "pattern": "\\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\\b"
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "module_registry_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "full_name",
+        "acronym",
+        "forbidden_aliases",
+        "trainable_status",
+        "source_files",
+        "backbone_hook"
+      ],
+      "properties": {
+        "full_name": { "$ref": "#/$defs/academic_label" },
+        "acronym": { "$ref": "#/$defs/academic_label" },
+        "forbidden_aliases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" },
+          "uniqueItems": true
+        },
+        "trainable_status": {
+          "enum": ["trainable", "frozen", "parameter_free", "mixed"]
+        },
+        "source_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "backbone_hook": { "$ref": "#/$defs/non_empty_string" },
+        "role_summary": { "type": "string" }
+      }
+    },
+    "evidence_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claim_id",
+        "claim_text",
+        "evidence_state",
+        "dataset",
+        "split",
+        "metric_name",
+        "value",
+        "trial_ids",
+        "log_refs",
+        "source_type"
+      ],
+      "properties": {
+        "claim_id": { "$ref": "#/$defs/non_empty_string" },
+        "claim_text": { "$ref": "#/$defs/declarative_text" },
+        "evidence_state": {
+          "enum": ["measured", "code_only_unrun", "missing"]
+        },
+        "evidence_state_zh": {
+          "enum": ["已有实测数值", "代码支持但尚未跑出日志", "缺失待补"]
+        },
+        "dataset": { "$ref": "#/$defs/non_empty_string" },
+        "split": { "enum": ["train", "val", "test", "n/a"] },
+        "metric_name": { "$ref": "#/$defs/non_empty_string" },
+        "value": { "type": ["number", "null"] },
+        "std": { "type": ["number", "null"], "minimum": 0 },
+        "ci95": {
+          "oneOf": [
+            { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+            { "type": "null" }
+          ]
+        },
+        "trial_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "log_refs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "source_type": {
+          "enum": ["local_verified", "paper_reported", "unrun_protocol", "missing"]
+        },
+        "bib_key": { "type": ["string", "null"] }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "evidence_state": { "const": "measured" },
+              "source_type": { "const": "local_verified" }
+            },
+            "required": ["evidence_state", "source_type"]
+          },
+          "then": {
+            "properties": {
+              "value": { "type": "number" },
+              "trial_ids": { "minItems": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "table_column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "direction", "decimals"],
+      "properties": {
+        "header": { "$ref": "#/$defs/declarative_text" },
+        "key": { "type": ["string", "null"] },
+        "label": { "type": ["string", "null"] },
+        "role": { "enum": ["method", "year", "venue", "metric", "toggle", "text", null] },
+        "metric_name": { "type": ["string", "null"] },
+        "direction": { "enum": ["higher", "lower", "none", null] },
+        "decimals": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
+        "unit": { "type": "string" }
+      }
+    },
+    "table_cell_value": {
+      "oneOf": [
+        { "type": ["number", "string", "boolean", "null"] },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "value": { "type": ["number", "string", "boolean", "null"] },
+            "evidence_state": { "enum": ["measured", "code_only_unrun", "missing"] },
+            "source_type": { "enum": ["local_verified", "paper_reported", "unrun_protocol", "missing"] },
+            "trial_ids": { "type": "array", "items": { "$ref": "#/$defs/non_empty_string" } },
+            "bib_key": { "type": ["string", "null"] },
+            "ledger_metric_key": { "type": ["string", "null"] },
+            "tolerance": { "type": "number", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "table_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "source_type", "cells"],
+      "properties": {
+        "label": { "$ref": "#/$defs/academic_label" },
+        "method": { "type": ["string", "null"] },
+        "name": { "type": ["string", "null"] },
+        "year": { "type": ["integer", "null"], "minimum": 1990, "maximum": 2100 },
+        "venue": { "type": ["string", "null"] },
+        "bib_key": { "type": ["string", "null"] },
+        "source_type": { "enum": ["local_verified", "paper_reported", "summary_row"] },
+        "is_ours": { "type": "boolean", "default": false },
+        "is_baseline": { "type": "boolean", "default": false },
+        "is_intermediate_submodule": { "type": "boolean", "default": false },
+        "is_mean": { "type": "boolean", "default": false },
+        "is_overall": { "type": "boolean", "default": false },
+        "protocol_id": { "type": ["string", "null"] },
+        "trial_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "cells": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "$ref": "#/$defs/table_cell_value" }
+            },
+            {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/table_cell_value" }
+            }
+          ]
+        }
+      }
+    },
+    "table_panel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["panel_id", "columns", "rows"],
+      "properties": {
+        "panel_id": { "type": "string" },
+        "panel_title": { "type": "string" },
+        "protocol_id": { "type": "string" },
+        "columns": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/table_column" }
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/table_row" }
+        }
+      }
+    },
+    "table_blueprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "table_id",
+        "table_kind",
+        "caption",
+        "caption_position",
+        "inline_in_prose",
+        "panels",
+        "tex_path",
+        "redteam_audit"
+      ],
+      "properties": {
+        "table_id": { "$ref": "#/$defs/non_empty_string" },
+        "table_kind": {
+          "enum": ["main_summary", "main_detail", "ablation", "stress_ood", "efficiency", "protocol_only"]
+        },
+        "kind": {
+          "enum": ["main_summary", "main_detail", "ablation", "stress_ood", "efficiency", "protocol_only", null]
+        },
+        "caption": { "$ref": "#/$defs/declarative_text" },
+        "caption_position": {
+          "enum": ["above", "below"],
+          "description": "'above' for CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/IEEE; 'below' for ACL/EMNLP."
+        },
+        "inline_in_prose": {
+          "type": "boolean",
+          "description": "True when an efficiency block has <=3 rows (Rule 6: report inline in prose instead of a trailing mini-table)."
+        },
+        "wide": { "type": "boolean" },
+        "paired_bar_chart_variants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "has_mean_or_overall_row": { "type": "boolean" },
+        "has_first_count_row": { "type": "boolean" },
+        "prose_summary": { "type": ["string", "null"] },
+        "panels": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/table_panel" }
+        },
+        "protocol_blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["columns", "rows"],
+            "properties": {
+              "panel_id": { "type": "string" },
+              "panel_title": { "type": "string" },
+              "protocol_id": { "type": "string" },
+              "columns": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "header": { "$ref": "#/$defs/declarative_text" },
+                    "key": { "type": ["string", "null"] },
+                    "label": { "type": ["string", "null"] },
+                    "role": { "enum": ["method", "year", "venue", "metric", "toggle", "text", null] },
+                    "metric_name": { "type": ["string", "null"] },
+                    "direction": { "enum": ["higher", "lower", "none", null] },
+                    "decimals": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
+                    "unit": { "type": "string" }
+                  },
+                  "anyOf": [
+                    { "required": ["header"] },
+                    { "required": ["key"] },
+                    { "required": ["label"] }
+                  ]
+                }
+              },
+              "rows": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["cells"],
+                  "properties": {
+                    "label": { "$ref": "#/$defs/academic_label" },
+                    "method": { "type": ["string", "null"] },
+                    "name": { "type": ["string", "null"] },
+                    "year": { "type": ["integer", "null"], "minimum": 1990, "maximum": 2100 },
+                    "venue": { "type": ["string", "null"] },
+                    "bib_key": { "type": ["string", "null"] },
+                    "source_type": { "enum": ["local_verified", "paper_reported", "summary_row", null] },
+                    "is_ours": { "type": "boolean", "default": false },
+                    "is_baseline": { "type": "boolean", "default": false },
+                    "is_intermediate_submodule": { "type": "boolean", "default": false },
+                    "is_mean": { "type": "boolean", "default": false },
+                    "is_overall": { "type": "boolean", "default": false },
+                    "protocol_id": { "type": ["string", "null"] },
+                    "trial_ids": {
+                      "type": "array",
+                      "items": { "$ref": "#/$defs/non_empty_string" }
+                    },
+                    "cells": {
+                      "oneOf": [
+                        {
+                          "type": "array",
+                          "items": { "$ref": "#/$defs/table_cell_value" }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": { "$ref": "#/$defs/table_cell_value" }
+                        }
+                      ]
+                    }
+                  },
+                  "anyOf": [
+                    { "required": ["label"] },
+                    { "required": ["method"] },
+                    { "required": ["name"] }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tex_path": { "type": ["string", "null"] },
+        "redteam_audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rule1_year_asc_ok",
+            "rule2_no_dup_repr_preprint_ok",
+            "rule3_min_6_sota_ok",
+            "rule4_stress_no_submodules_ok",
+            "rule5_ablation_zero_dash_ok",
+            "rule6_no_1st_count_or_tail_mini_ok",
+            "booktabs_pure_ok"
+          ],
+          "properties": {
+            "rule1_year_asc_ok": { "type": "boolean" },
+            "rule2_no_dup_repr_preprint_ok": { "type": "boolean" },
+            "rule3_min_6_sota_ok": { "type": "boolean" },
+            "rule4_stress_no_submodules_ok": { "type": "boolean" },
+            "rule5_ablation_zero_dash_ok": { "type": "boolean" },
+            "rule6_no_1st_count_or_tail_mini_ok": { "type": "boolean" },
+            "booktabs_pure_ok": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "figure_blueprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "figure_id",
+        "viz_gap_category",
+        "chart_type",
+        "caption",
+        "csv_path",
+        "x_axis",
+        "y_axis",
+        "trial_ids",
+        "font_spec"
+      ],
+      "properties": {
+        "figure_id": { "$ref": "#/$defs/non_empty_string" },
+        "viz_gap_category": {
+          "enum": [
+            "pareto_efficiency",
+            "ablation_breakdown",
+            "feature_or_attention_viz",
+            "failure_case_analysis",
+            "sensitivity_curve",
+            "scaling_or_convergence",
+            "qualitative_comparison",
+            "architecture_overview",
+            "module_detail"
+          ]
+        },
+        "viz_signal": { "type": ["string", "null"] },
+        "chart_type": {
+          "enum": [
+            "bar",
+            "line",
+            "pareto_scatter",
+            "heatmap",
+            "trajectory",
+            "ecdf",
+            "qualitative_grid",
+            "architecture_diagram"
+          ]
+        },
+        "status": { "type": ["string", "null"] },
+        "title": {
+          "oneOf": [
+            { "$ref": "#/$defs/declarative_text" },
+            { "const": "" },
+            { "type": "null" }
+          ]
+        },
+        "caption": { "$ref": "#/$defs/declarative_text" },
+        "csv_path": { "type": ["string", "null"] },
+        "output_pdf_path": { "type": ["string", "null"] },
+        "x_axis": { "$ref": "#/$defs/declarative_text" },
+        "y_axis": { "$ref": "#/$defs/declarative_text" },
+        "x_col": { "type": ["string", "null"] },
+        "y_col": { "type": ["string", "null"] },
+        "yerr_col": { "type": ["string", "null"] },
+        "group_col": { "type": ["string", "null"] },
+        "std_col": { "type": ["string", "null"] },
+        "label_col": { "type": ["string", "null"] },
+        "row_col": { "type": ["string", "null"] },
+        "col_col": { "type": ["string", "null"] },
+        "val_col": { "type": ["string", "null"] },
+        "x_label": { "type": ["string", "null"] },
+        "y_label": { "type": ["string", "null"] },
+        "x_direction": { "enum": ["higher", "lower", null] },
+        "y_direction": { "enum": ["higher", "lower", null] },
+        "direction": { "enum": ["higher", "lower", "none", null] },
+        "error_bar_type": { "type": ["string", "null"] },
+        "seed_count": { "type": ["integer", "null"], "minimum": 1 },
+        "aligns_with_table_id": { "type": ["string", "null"] },
+        "variant_order": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/academic_label" }
+        },
+        "trial_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "font_spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["family", "zero_cm_fonts"],
+          "properties": {
+            "family": { "const": "Times New Roman" },
+            "mathtext_fontset": { "type": "string", "default": "stix" },
+            "pdf_fonttype": { "const": 42 },
+            "zero_cm_fonts": { "const": true }
+          }
+        }
+      }
+    },
+    "cvpr_fig_fact_sheet": {
+      "description": "5-item Phase 0 Fact Sheet + figure_symbol_registry directly consumable by suhan-cvpr-fig v1.2.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["markdown_path", "figures", "figure_symbol_registry"],
+      "properties": {
+        "markdown_path": { "$ref": "#/$defs/non_empty_string" },
+        "figures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "figure_id",
+              "figure_type",
+              "modules",
+              "data_flow_edges",
+              "math_symbols_and_shapes",
+              "visual_anchors",
+              "no_top_banner_title",
+              "max_formula_chars_per_card",
+              "tnr_safe_glyphs_verified"
+            ],
+            "properties": {
+              "figure_id": { "$ref": "#/$defs/non_empty_string" },
+              "figure_type": { "enum": ["overview", "module", "comparison", "pipeline"] },
+              "modules": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "acronym", "trainable_status"],
+                  "properties": {
+                    "name": { "$ref": "#/$defs/academic_label" },
+                    "acronym": { "$ref": "#/$defs/academic_label" },
+                    "trainable_status": { "enum": ["trainable", "frozen", "parameter_free", "mixed"] }
+                  }
+                }
+              },
+              "data_flow_edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["src", "dst", "edge_type"],
+                  "properties": {
+                    "src": { "$ref": "#/$defs/non_empty_string" },
+                    "dst": { "$ref": "#/$defs/non_empty_string" },
+                    "edge_type": { "enum": ["forward_solid", "grad_loss_dashed", "skip", "recurrent"] },
+                    "label": { "type": "string" }
+                  }
+                }
+              },
+              "math_symbols_and_shapes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["symbol", "shape"],
+                  "properties": {
+                    "symbol": { "$ref": "#/$defs/non_empty_string" },
+                    "shape": { "$ref": "#/$defs/non_empty_string" },
+                    "eq_slot": { "type": ["string", "null"] }
+                  }
+                }
+              },
+              "visual_anchors": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "$ref": "#/$defs/non_empty_string" }
+              },
+              "no_top_banner_title": { "const": true },
+              "max_formula_chars_per_card": { "type": "integer", "minimum": 1, "maximum": 25 },
+              "tnr_safe_glyphs_verified": {
+                "const": true,
+                "description": "Confirms macOS Times New Roman missing glyphs (∈⊕⊙∇⌊⌋✓ℝ∅⊥) are excluded from PPTX text runs."
+              }
+            }
+          }
+        },
+        "figure_symbol_registry": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["module_acronym", "port_in", "port_out", "symbol", "shape", "eq_label", "fig_panel"],
+            "properties": {
+              "module_acronym": { "$ref": "#/$defs/academic_label" },
+              "port_in": { "$ref": "#/$defs/non_empty_string" },
+              "port_out": { "$ref": "#/$defs/non_empty_string" },
+              "symbol": { "$ref": "#/$defs/non_empty_string" },
+              "shape": { "$ref": "#/$defs/non_empty_string" },
+              "eq_label": { "$ref": "#/$defs/non_empty_string" },
+              "fig_panel": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
