@@ -20,11 +20,12 @@ CAPTION = re.compile(r'^(?:图|Fig(?:ure)?\.?|表|Table)\s*(?:\d+|[IVXLCDM]+)[.�
 def _cells(line):
     # Only unescaped pipes outside math are column separators.
     cells = ['']
-    for token in re.finditer(INLINE_MATH + r'|\\\||[^$|\\]+|.', line.strip().strip('|')):
+    line = re.sub(r'^\||(?<!\\)\|$', '', line.strip())
+    for token in re.finditer(INLINE_MATH + r'|\\\||[^$|\\]+|.', line):
         if token[0] == '|':
             cells.append('')
         else:
-            cells[-1] += token[0].replace(r'\|', '|')
+            cells[-1] += '|' if token[0] == r'\|' else token[0]
     return [cell.strip() for cell in cells]
 
 
@@ -98,9 +99,10 @@ def figure_files(directory, extensions):
     return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in extensions)
 
 
+CITE_KEY = r'@?[A-Za-z][A-Za-z0-9_:-]*'
 TEX_TOKENS = re.compile(
     rf'(?P<math>{INLINE_MATH})'
-    r'|(?P<cite>\[@?[A-Za-z0-9_][\w:.-]*(?:\s*[,;]\s*@?[\w:.-]+)*\])(?!\()'
+    rf'|(?P<cite>\[{CITE_KEY}(?:\s*[,;]\s*{CITE_KEY})*\])(?!\()'
     r'|(?P<bold>\*\*.+?\*\*)|(?P<underline><u>.*?</u>)|(?P<code>\x60[^\x60]+\x60)'
     r'|(?P<escape>\\[%_&#{}$])|(?P<special>[%_&#{}$~^\\↑↓±])')
 SPECIAL = {'~': r'\textasciitilde{}', '^': r'\textasciicircum{}', '\\': r'\textbackslash{}',
@@ -154,10 +156,10 @@ PREAMBLE = r"""
 """
 
 
-def _atomic(kind, content, caption):
+def _atomic(kind, content, caption, *, table_caption_below=False):
     title = md_to_tex(CAPTION.sub('', caption).strip())
     label = rf'\captionof{{{kind}}}{{{title}}}'
-    parts = [label, content] if kind == 'table' else [content, label]
+    parts = [label, content] if kind == 'table' and not table_caption_below else [content, label]
     return '\n'.join([r'\par\medskip\noindent\begin{minipage}{\columnwidth}', r'\centering',
                       *parts, r'\end{minipage}\par\medskip'])
 
@@ -173,7 +175,7 @@ def _table(rows):
     return '\n'.join(result + [r'\bottomrule', r'\end{tabular*}'])
 
 
-def render_body(blocks, files, warnings):
+def render_body(blocks, files, warnings, *, venue='ieee'):
     output = []
     abstract = listing = False
     caption = ''
@@ -200,7 +202,7 @@ def render_body(blocks, files, warnings):
         elif kind == 'table_caption':
             caption = data
         elif kind == 'table':
-            output.append(_atomic('table', _table(data), caption))
+            output.append(_atomic('table', _table(data), caption, table_caption_below=venue in ('acl', 'emnlp')))
             caption = ''
         elif kind == 'figure':
             label, target = data
@@ -247,6 +249,15 @@ def compile_project(directory, has_bib):
 
 def build(args):
     out, en = args.out_dir, args.en_dir
+    main = out / 'main.tex'
+    if en and out.resolve() == en.resolve():
+        raise ValueError('--out-dir must differ from --en-dir to protect the English manuscript.')
+    sources = [('--zh-md', args.zh_md)]
+    if en:
+        sources.append(('--en-dir/main.tex', en / 'main.tex'))
+    for option, source in sources:
+        if main.resolve() == source.resolve() or (main.exists() and source.exists() and main.samefile(source)):
+            raise ValueError(f'--out-dir/main.tex would overwrite {option}: {source}')
     blocks = list(parse_blocks(args.zh_md.read_text(encoding='utf-8')))
     title = blocks.pop(0)[1] if blocks and blocks[0][0] == 'h1' else args.zh_md.stem
     title = args.title or title
@@ -271,7 +282,7 @@ def build(args):
             _copy(path, out / 'figures' / path.name)
     if bib:
         _copy(bib, out / 'main.bib')
-    venue = args.venue
+    venue = 'acl' if args.venue == 'emnlp' else args.venue
     cls = r'\documentclass[10pt,twocolumn]{article}'
     style = 'plain'
     if venue == 'ieee':
@@ -287,7 +298,7 @@ def build(args):
         for name in ('IEEEtran.cls' if venue == 'ieee' else venue + '.sty', style + '.bst'):
             if (en / name).is_file():
                 _copy(en / name, out / name)
-    body = render_body(blocks, files, warnings)
+    body = render_body(blocks, files, warnings, venue=args.venue)
     tex = [cls, PREAMBLE, r'\title{' + md_to_tex(title) + '}', r'\author{}\date{}',
            r'\begin{document}', r'\maketitle', body]
     if bib:
@@ -298,7 +309,6 @@ def build(args):
                 style = 'plain'
         tex.extend([rf'\bibliographystyle{{{style}}}', r'\bibliography{main}'])
     tex.append(r'\end{document}')
-    main = out / 'main.tex'
     main.write_text('\n'.join(tex) + '\n', encoding='utf-8')
     if args.compile:
         compile_project(out, bool(bib))
@@ -308,7 +318,7 @@ def build(args):
     elif venue in ('cvpr', 'acl') and not (out / (venue + '.sty')).is_file():
         warnings.append(f'Provide {venue}.sty at compile time or the project will use two-column article.')
     return dict(tex=str(main), pdf=str(out / 'main.pdf') if args.compile else None,
-                venue=venue, figures=len(files), warnings=warnings)
+                venue=args.venue, figures=len(files), warnings=warnings)
 
 
 def main():
@@ -316,7 +326,7 @@ def main():
     parser.add_argument('--zh-md', type=Path, required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--en-dir', type=Path)
-    parser.add_argument('--venue', choices=('ieee', 'cvpr', 'acl', 'article'), default='ieee')
+    parser.add_argument('--venue', choices=('ieee', 'cvpr', 'acl', 'emnlp', 'article'), default='ieee')
     parser.add_argument('--title')
     parser.add_argument('--bib', type=Path)
     parser.add_argument('--figures-dir', type=Path)

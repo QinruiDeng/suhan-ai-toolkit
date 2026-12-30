@@ -39,11 +39,14 @@ def math_to_unicode(expr):
     """Read nested TeX atoms without a manuscript-specific equation dictionary."""
     tokens = iter(re.findall(r'\\[A-Za-z]+|\\.|.', expr, flags=re.S))
 
-    def argument():
+    def next_token():
         token = next(tokens, '')
         while token.isspace():
             token = next(tokens, '')
-        return atom(token)
+        return token
+
+    def argument():
+        return atom(next_token())
 
     def atom(token):
         if token == '{':
@@ -60,7 +63,13 @@ def math_to_unicode(expr):
         if name in ('frac', 'dfrac', 'tfrac'):
             return f'({argument()})/({argument()})'
         if name == 'sqrt':
-            return f'√({argument()})'
+            first = next_token()
+            if first == '[':
+                degree = sequence(']').strip()
+                if not degree.isalnum():
+                    degree = f'({degree})'
+                return f'{degree}√({argument()})'
+            return f'√({atom(first)})'
         if name in ACCENTS:
             return unicodedata.normalize('NFC', argument() + ACCENTS[name])
         if name == 'tag':
@@ -77,10 +86,10 @@ def math_to_unicode(expr):
                                  else str.maketrans('LEHB', 'ℒℰℋℬ'))
         return SYMBOLS.get(name, name)
 
-    def sequence():
+    def sequence(end='}'):
         result = []
         for token in tokens:
-            if token == '}':
+            if token == end:
                 break
             result.append(atom(token))
         return ''.join(result)
@@ -138,6 +147,11 @@ def add_table(doc, rows):
 
 
 def export(args):
+    if args.out.resolve() == args.zh_md.resolve() or (args.out.exists() and args.out.samefile(args.zh_md)):
+        raise ValueError(f'--out would overwrite --zh-md: {args.zh_md}')
+    if args.out.exists() and args.out.suffix.lower() != '.docx':
+        raise ValueError(f'--out would overwrite an existing non-.docx file: {args.out}')
+
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
 
