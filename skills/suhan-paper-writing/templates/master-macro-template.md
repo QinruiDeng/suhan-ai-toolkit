@@ -1,10 +1,14 @@
-# suhan-paper-writing v3.3 整体母模板
+# suhan-paper-writing v3.4 整体母模板
 
 从可验证的研究问题出发，先制定 `writing_blueprint.json`，再写正文。以下六节是逻辑板块。每节内按编号执行 Move，允许在同一段合并相邻动作，允许对多个机制或问题重复对应段组。篇幅、合节和实际标题按[会刊校准表](../references/venue-profiles.md)调整。任何合节都须保留六节的证据和退出检查。
 
-## 核心四件套与全文硬门控
+## 同版交付与全文硬门控
 
-核心四件套为英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文并排对照件 [`exemplar_section_comparison.md`](exemplar-imitation-report-template.md) 和与主稿逐节逐段等义同步的完整中文 Markdown 翻译稿 `main_zh.md`。对照件与 `exemplars/exemplar_sections.json` 仅限本机私用，严禁上传或外发。投稿 `source.zip` 仅含英文源稿及编译依赖，自动排除任意层级的 `exemplar_section_comparison.md`、`exemplar_sections.json` 和 `main_zh.md`。中文稿可在投稿包外随交付目录单独提供。
+DualBridge 与 CREST-Net 复盘中的 `PW-01`–`PW-10` 分别落实在下文的全稿规则与六节写作要求中。样文仅用于校准表达，不得覆盖这些规则。
+
+按[交付流程](../references/release-and-archive.md)核齐英文主稿 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、六板块三篇原文[并排对照件](exemplar-imitation-report-template.md) `exemplar_section_comparison.md` 和三态中文审阅包。必交 `main_zh.md`，并用 `scripts/build_venue_zh_pdf.py`（XeLaTeX + `xeCJK`）生成同模板双栏中文 PDF、用 `scripts/export_zh_docx.py` 导出移动端/Word 批注 `.docx`。对照件、`exemplars/exemplar_sections.json` 与 `REFERENCE-AUDIT*.md` 仅限本机私用。
+
+**投稿包**　Overleaf-ready `source.zip` 只含英文源稿与编译依赖，任意层级排除 `*_zh*`、`*_中文版*`、`*.docx`、`exemplar_section_comparison.md`、`exemplar_sections.json`、`REFERENCE-AUDIT*.md` 和 `tmp/`。按 XF-01 在干净临时目录解压后独立全量复编 `pdflatex → bibtex → pdflatex × 2`，要求 0 Error、0 Undefined、0 Missing File。线上微调与本地闭环按 XF-02 / OPS-01 切换。
 
 **引文深度与谷歌学术溯源**　常规全长稿全文实际引用、去重且逐篇核验的文献 **≥ 30 篇**，推荐 35–55 篇（IEEE TPAMI 45–70 篇）。Introduction 推荐 8–15 篇，Related Work 20–35 篇，Method 与 Experiments 合计 5–12 篇。跨节复用只计一次。Stage 2 按[引文审计](../references/research-and-citation-audit.md)建立 35–60 篇的 `verified_references.bib`，**所有学术参考文献均须经 Google Scholar（谷歌学术）定位与 `Cite → BibTeX` 溯源并结合官方出版页交叉纠错，在论文外留档 `REFERENCE-AUDIT.md`**（遇反爬/验证码严禁绕过亦严禁伪称通过）。每条引用紧贴具体论断，缺口须扩检，严禁编造、照抄样文引用串或塞入无关文献。
 
@@ -14,11 +18,16 @@
 
 **英文 TeX 一式一行一序号**　背景、基线、推导和附录同样适用。每条独立陈列式单占一行，用 `equation` 或 `align` 的独立行自动编号，逐式给唯一 `\label{eq:...}`。禁止用 `,`、`\quad`、`\qquad` 并排多式，禁止在 `equation` 中用 `aligned` 或 `gathered` 打包多式共号。仅单条过长公式本身可续行，续行不得引入新左端变量，整式保留一个编号。禁用 `\[...\]`、`$$...$$`、`equation*`、`align*`、`\nonumber`、`\notag` 及其他无编号陈列式。
 
+**[全稿排印](../references/anti-defensive-writing.md)**　正文、标题、表格和图注禁用 `\texttt`、`\textsc` 与 `snake_case` 代码标识符。禁止堆砌 `\noindent\textbf`（连续 ≥ 2 段或全稿 > 3 处告警）。独立公式统一正文字号，`equation` / `align` 禁用 `\small`、`\footnotesize`、`\scriptsize`、`\resizebox` 缩式，超宽用语义续行或中间记号。全稿数据表用同一原生字号和纯 `booktabs`，禁竖线与 `\resizebox`，同列小数位一致，按方向复算最优 `\textbf{}` 和次优 `\underline{}`。
+
+**[字体与浮动体](../references/venue-profiles.md)**　IEEE/Times 用 `newtxtext` + `newtxmath`，禁用 `times` + `amssymb`。实编后用 `pdffonts main.pdf` 与全文验证器 `--pdf main.pdf` 确认 `CMR` / `CMMI` / `CMSY` / `CMEX` 零嵌入。双栏方法图提前锚定，页顶 `[t]` 每页至多 1 张。实验区设 `\setcounter{bottomnumber}{0}` 和 `\setcounter{dbltopnumber}{2}`，全页顶推进。同页关联表图合入同一 `table*[t]`，表上图下，`\captionof{figure}`，零夹字。Conclusion 与 References 页零图表，末页用 `\IEEEtriggeratref{N}` 或 `\balance` 平衡双栏。
+
 **正文轻行内公式**　以自然连贯的学术英语叙述为主，行内只留原子符号和简单超参标量（如 `$G=4$`、`$\tau=0.7$`）。除简单标量外，含 `=`、`\frac`、`\sum`、`\arg\max`、`\operatorname` 的式子、集合构造式、完整赋值及其他复合式均改用文字或独立编号陈列，长度超过 35 字符的公式一律不得行内放置。行内公式建议每百词 `<2.2` 个，`>3.5` 个禁止。重型行内公式目标为 0，验证器对全稿超过 3 处自动报错，余下 1–3 处也须人工清零。
 
 ## 蓝图与证据规则
 
-- 顶层只写 `schema_version` 和 `master_template_version`（支持 `"3.0"` / `"3.1"` / `"3.2"` / `"3.3"`，新蓝图两者默认写 `"3.3"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、`sections`。三条路径分别指向真实的 `repo_fact_sheet.json`、`exemplar_dna.json` 和 `suhan-paper-research` 调研证据。核验版本、项目和目标会刊一致。
+- 蓝图顶层必填 `schema_version` 和 `master_template_version`（支持 `"3.0"` / `"3.1"` / `"3.2"` / `"3.3"` / `"3.4"`，新蓝图两者默认写 `"3.4"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、`sections`。三条路径分别指向真实的 `repo_fact_sheet.json`、`exemplar_dna.json` 和 `suhan-paper-research` 调研证据。核验版本、项目和目标会刊一致。
+- `writing_blueprint.json` 顶层可选 `module_registry` 列表。每项以 `full_name` 与 `acronym` 锁定一个核心模块的唯一全称及缩写，旧名列入可选 `forbidden_aliases` 数组。全文、图表和译稿共用登记名，传 `--blueprint writing_blueprint.json` 复查禁用别名。新建样文 DNA 按[微模板 Schema](micro-exemplar-schema.json)写 `schema_version` 为 `"3.4"`，不将蓝图字段写入 DNA。
 - `sections` 仅有下述六键。每节的 `rhetorical_plan[]` 依次写段号、动作与待验证命题。`evidence_bindings[]` 用同一段号关联具体断言、来源定位与适用条件。`math_and_figure_slots[]` 记录公式、图表的论证用途、来源和正文引入点。`citation_keys[]` 仅收录核实过的文献键。无图式或无引用时相应数组为 `[]`。仅 `conclusion` 另写 `closing_limitation_spec`。
 - 对实现，沿 `repo_root` 下实际入口定位文件、类或函数、启用配置和版本。对前人工作，回查调研条目指向的原论文、页节或表号。对观测结果，定位运行记录、数据划分、评价脚本、结果文件的行列或样本。对理论结论，定位定义、假设、推导和证明。样文只调节表达。
 - 严格区分文献报告、代码可执行、已运行、实测、理论推导与计划。候选项、脚本和 README 不能独立证明结果。发现同一事实的代码、公式或数值不符，停在该断言并列出冲突位置，待核清后再放行。缺少证据时删去超出证据的主张或保留为待验证问题，禁止用预期值填表。
@@ -37,10 +46,10 @@
 
 **强制骨架**
 
-1. 标题用任务或问题限定对象，用已实现的关键机制或已证明的性质表达区别。标题作为本节首个动作，不新增蓝图字段。
+1. 已有独立方法名时标题默认用 `MethodName: Concise Technical Subtitle`（10–16 词），用任务与已核机制限定对象。标题作为本节首个动作，不新增蓝图字段。
 2. 摘要首句交代任务和关键条件，接着指出该条件下有证据的缺口。
 3. 用核心操作回答研究问题，点明能从架构直接核实的结构性优势，避免罗列模块名。
-4. 交代验证协议、关键对照和主要结果，或定理条件与结论。末句限定能支持的推断。默认单段，按会刊字数压缩。
+4. 交代验证协议、关键对照和主要结果，或定理条件与结论。末句限定能支持的推断。默认单段，按[摘要五条红线](../references/section-playbooks/abstract-conclusion.md)写 180–250 词，硬上限 260 词。实证摘要只列 2–3 组顶层核心指标及相对同协议最强 SOTA 的提升幅度，如实报告未胜出项。禁次要消融流水账、`\textbf`、`First, ... Second, ... Third,` 清单腔、复杂公式与代码标识符。
 
 **证据绑定**　任务由调研和实际输入输出共同限定。机制回指 Method，量化结果回指 Experiments 同一表行，理论结果回指定理。摘要不便引用时仍在蓝图保留来源定位。
 
@@ -56,7 +65,7 @@
 2. 第 2 段依据 `suhan-paper-research` 对比最接近路线的有效条件与失效证据。指出具体受限环节，区分论文直接观察与本文推测的原因。
 3. 第 3 段用一句陈述句概括具名瓶颈与研究目标，提出可检验假设和能证伪该解释的对照。
 4. 第 4 段解释为何选择新路径，逐项对应瓶颈、操作、输出与代价，指向方法总览图或推导结构图。
-5. 收束段用平行条目列出贡献、验证位置与成立条件。结果只概括支撑问题的关键证据。
+5. 收束段逐项列出贡献、验证位置与成立条件。`\item` 段首禁加 `\textbf{...}` 或 `\emph{...}` 小标题。所有条目严格平行，英文一律以 `We <active verb> ...` 开头，中文一律以“我们……”开头，末项不得省略主语。结果只概括支撑问题的关键证据。
 
 **证据绑定**　每个痛点登记原文定位与引用键，每个响应绑定 `architecture_graph.model_classes`、`architecture_graph.pipeline_stages` 中对应的实现或明确推导，每项贡献关联一个实验问题或可检查命题。
 
@@ -64,15 +73,15 @@
 
 ## 3. Related Work · `related_work`
 
-**使命**　说明最近邻工作的已知成果、可比条件与本文的补充贡献。
+**使命**　默认 100% 客观中性综述，本文定位留给 Introduction 与 Method。
 
 **强制骨架**
 
-1. 优先按决定研究问题的核心范式差异分组，例如依赖何种观测、监督或推断条件。
-2. 每条路线一段，按“共同假设 → 代表机制及证据 → 能力边界 → 与本文的具体关系”推进。纳入最强相近工作及可能反驳本文动机的结果。
-3. 末段在相同假设下比较最近邻，界定继承、改变和仍未覆盖之处，引出 Method 的技术问题。
+1. 按共同假设与核心范式聚类前人方法，例如观测、监督或推断条件。覆盖最强近邻及反证。
+2. 每组从共同假设写到代表机制、证据与能力边界，末句指出有依据的客观未解缺口（open gap）。
+3. 严禁出现本文方法名、`our method`、`we propose` 或自夸对比段。仅用户或特定期刊明令单列对比小节时，例外限于该小节。按[引言与综述手册](../references/section-playbooks/intro-related-work.md)用 `--method-name <Name>` 扫描已定方法名并核查自指短语。
 
-**证据绑定**　从调研记录回查出处、版本与实验条件。将论断就近绑定原文引用键，以本项目实现或证明核实差异。比较结果时同时标出双方的数据和协议。
+**证据绑定**　回查原文出处、版本与实验条件，引用键紧贴所支持的论断。仅在同协议下比较前人工作的结果。
 
 **退出门控**　每个归因均有原始来源，每条差异可查。不可比时只比较机制和条件。禁止从样文复制引用串、仅凭标题判断缺陷或把检索未命中写成研究空白。
 
@@ -82,14 +91,16 @@
 
 **强制骨架**
 
+在 `3.1` / `§III-A` 前只写 1 短段、2 句（55–80 词）。第 1 句交代核心问题、总体架构，架构稿在该句一次锚定 Fig. 1 和模块图。第 2 句给子节路线，符号定义留到子节。按[方法手册](../references/section-playbooks/method-visual-math.md)安排实际图件。
+
 1. **背景与最近邻**　定义输入输出、可用信息、目标和假设，区分训练与部署条件。在统一符号下对照标准设定与最近邻的受限条件，凡需陈列的关系逐式单行独立编号。无数学关系的离散流程用条件或状态图表达。
 2. **原创原理与主方程**　先解释为何改变关键依赖，再推导新目标或机制，给出性质成立的条件与可检验预测。按出现顺序编号，借用的标准组件通常用 1–2 句引用概述。
 3. **实例化与算法**　用已定义的关系说明优化、推断、状态更新与停止条件，必要时给伪代码。交代计算或存储开销，区分分析与测量。理论工作按证明依赖展开。
 
 **证据绑定与自主公式规划**
 
-- 凡改变训练、优化、采样、推理或交互范式，必须在 Introduction 或 Method 首图规划“主流旧范式 vs 本文新范式”的拓扑对比，可作总览主面板。按[图表决策矩阵](../references/section-playbooks/method-visual-math.md)核实双方路径。
-- 复查实际调用链和配置，对照 `figure_candidates[]` 编排总览及必要局部图。在 `math_and_figure_slots[]` 中把图号、子图、节点、正文段号与代码位置或命题配对。图注解释符号、线型、阶段和读图结论，正文说明箭头为何成立。
+- 凡改变训练、优化、采样、推理或交互范式，必须在 Introduction 或 Method 首图规划“主流旧范式 vs 本文新范式”的拓扑对比，以总览主面板承载。按[图表决策矩阵](../references/section-playbooks/method-visual-math.md)核实双方路径。
+- 复查实际调用链和配置，对照 `figure_candidates[]` 编排 1 总览图 + K 模块解剖图。制图事实表共享 `figure_symbol_registry`，登记端口、符号、`(Eq. k)` 和面板 `(a)–(c)`。任一图版式或公式变动后反查图 ↔ 英文稿 ↔ 中文稿。在 `math_and_figure_slots[]` 中把图号、子图、节点、正文段号与代码位置或命题配对。图注解释符号、线型、阶段和读图结论，正文说明箭头为何成立。
 - 从待解释的关系自主选式。先列不可由文字无歧义表达的映射、目标、约束、递推或界，再核对 `losses_and_math_candidates[]` 和真实实现。逐式安排定义、输入域、运算、输出、用途与下一步引用。逐项确认求和范围、掩码、正负号、权重、归一化和边界条件。已有公式注明源文献，新增推导写出前提与中间依据。
 - 对离散流程可用带条件的伪代码或状态图，记录无需额外公式的理由。不得按样文公式数量补写损失或定理。理论工作用定义与引理依赖图对照证明路径。
 
@@ -109,6 +120,8 @@
 2. 主结果段先指表行或图，再给出与匹配对照的差异、方向、误差及适用条件。明确绝对变化、百分点或相对变化。
 3. 机制段用受控消融、敏感性检验或反例检验设计预测。报告实际改变的因素与未控制的混杂因素。
 4. 边界段呈现可核实的失败、分组差异和资源代价，交代取样方式。缺少检验时明确尚不能回答的问题，不推测结果。
+
+**[实验表格与消融](../references/section-playbooks/experiments-viz-planner.md)**　多领域 Table I 汇总分领域与总体结果，按发表年份升序列 `Year` 与引用。Table II 展开数据集与步长，方法横排时补 `Year` 行。全量主表建议 ≥ 6 个同协议主流 SOTA 基线，禁止只比骨干或并列同一基线的复现与预印本。压力和跨域表只比完整模型与外部基线。主消融优先 4–5 行渐进叠加或 `w/o` 留一，跨协议拆同一 `table*` 左右面板，零 `--` 占位。柱图变体与顺序 1:1 对齐，参数量对照、依赖失效与不利结果保留在分析段或附录。已有均值或总计默认删 `1st Count`，2–3 组算力或显存写入正文。
 
 **补图清单**　合并 `viz_gap_signals[]` 与 `figure_candidates[]`，按主张去重后在 `math_and_figure_slots[]` 逐项写明所答问题、已有图或缺口、原始数据位置、横纵轴及单位或样本选择规则、对照与不确定性、目标段落和完成条件。分为已有可用、已有数据待绘、需补跑、硬件或权限受限。无数据不得绘制实测曲线。无缺口时在计划中写明已核对的覆盖范围。
 
@@ -140,4 +153,4 @@
 | 3D / World Model | 坐标系、尺度、相机或预测时域 | 视角与序列隔离、误差随时域变化 |
 | 通用 ML 与理论 | 数据生成假设、优化条件、复杂度变量 | 训练与测试隔离、同假设下的界和反例 |
 
-整稿按“标题承诺 → 引言问题 → 相关工作差异 → 方法机制 → 验证证据 → 结论限制”逐条反查。按[仿写协议](../references/exemplar-imitation-protocol.md)在本机逐段逐句对照 [E1]、[E2]、[E3] 原文，记录句法骨架、论证节奏、衔接与取舍。用本项目独立源码、调研、推导或实测证据替换 100% 实质内容，禁止移植措辞、术语、数据和问句修辞。每节依次完整列出三篇原文、[Ours] 全文和逐段逐句仿写对应表。对主稿与三篇全文做 10 词滑动窗口审计，连续重合须少于 10 词。复核篇幅、密度、24 项原创性、[Gemini 六项否决与七维评分](../references/quality-rubric-and-redteam.md)，完成[本机编译及逐页验收](../references/release-and-archive.md)后方可交付。
+整稿按“标题承诺 → 引言问题 → 相关工作未解缺口 → 方法机制 → 验证证据 → 结论限制”逐条反查。按[仿写协议](../references/exemplar-imitation-protocol.md)在本机逐段逐句对照 [E1]、[E2]、[E3] 原文，记录句法骨架、论证节奏、衔接与取舍。用本项目独立源码、调研、推导或实测证据替换 100% 实质内容，禁止移植措辞、术语、数据和问句修辞。每节依次完整列出三篇原文、[Ours] 全文和逐段逐句仿写对应表。对主稿与三篇全文做 10 词滑动窗口审计，连续重合须少于 10 词。复核篇幅、密度、24 项原创性、[Gemini 六项否决与七维评分](../references/quality-rubric-and-redteam.md)，完成[本机编译及逐页验收](../references/release-and-archive.md)后方可交付。
