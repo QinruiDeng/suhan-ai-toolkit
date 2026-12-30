@@ -1172,6 +1172,12 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         self.assertEqual(stats['related_work_self_mentions'], 1)
         self.assertEqual(self.audit(draft, method_name='A+B-Net')[0]['related_work_self_mentions'], 0)
 
+    def test_related_work_normalizes_tex_spaces_and_line_breaks(self):
+        draft = paper().replace('}Related ', '}Our~method. We\n  propose. New~\n Unit. New Units. ')
+        stats, _, warnings = self.audit(draft, 'paper', method_name='New Unit')
+        self.assertEqual(stats['related_work_self_mentions'], 3)
+        self.assertIn('self-mention', warnings)
+
     def test_related_work_section_boundaries(self):
         draft = paper().replace('Intro.', 'We propose.').replace(
             '}Related ', r'}\subsection{Our approach to prior results}Our method. ')
@@ -1194,7 +1200,29 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         text += (rf'\url{{{hidden}}} \href{{x}}{{{hidden}}}. For reproducibility, {hidden}. '
                  rf'Code availability: {hidden}. Normal \texttt{{visible}}.')
         stats, _, _ = self.audit(text)
-        self.assertEqual((stats['texttt_count'], stats['textsc_count'], stats['code_identifier_count']), (1, 0, 0))
+        self.assertEqual((stats['texttt_count'], stats['textsc_count'], stats['code_identifier_count']), (1, 2, 2))
+
+    def test_availability_only_exempts_texttt_and_source_files(self):
+        for phrase in ('For reproducibility', 'Code availability'):
+            with self.subTest(phrase=phrase):
+                text = (phrase + r': \texttt{tool} train.py \textsc{Model} use_gate '
+                        r'\begin{equation}x=\resizebox{1cm}{!}{$y$}\end{equation}. '
+                        r'Next \texttt{normal} test.py.')
+                stats, errors, warnings = self.audit(text)
+                self.assertIn('shrink', errors)
+                self.assertEqual(stats['texttt_count'], 1)
+                self.assertEqual(stats['textsc_count'], 1)
+                self.assertEqual(stats['code_identifier_count'], 1)
+                self.assertIn('test.py', warnings)
+                self.assertNotIn('train.py', warnings)
+
+    def test_slash_separated_identifiers_and_paths(self):
+        text = (r'w_future/wo_future. w\_future/wo\_future '
+                r'a/b/c.py foo_bar/baz_qux.py /foo_bar/baz_qux ./foo_bar/baz_qux '
+                r'foo_bar/baz_qux/train_file https://host/foo_bar/baz_qux')
+        stats, _, warnings = self.audit(text)
+        self.assertEqual(stats['code_identifier_count'], 4)
+        self.assertIn('w_future', warnings)
 
     def test_code_identifiers_exemptions(self):
         text = (r'$x_y$ \(x_y\) \[x_y\] \begin{equation}x_y\end{equation} \ensuremath{x_y} '
@@ -1207,7 +1235,8 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
 
     def test_display_shrink_environment_wrappers(self):
         for size in ('small', 'footnotesize', 'scriptsize', 'tiny'):
-            for env in ('equation', 'align', 'gather', 'multline', 'align*'):
+            for env in ('equation', 'align', 'gather', 'multline', 'align*', 'alignat', 'alignat*',
+                        'IEEEeqnarray', 'IEEEeqnarray*', 'flalign', 'flalign*', 'eqnarray', 'displaymath'):
                 with self.subTest(size=size, env=env):
                     text = rf'{{\{size} \begin{{{env}}}x=1\end{{{env}}}}}'
                     stats, errors, _ = self.audit(text)
@@ -1222,7 +1251,20 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
                      r'\begin{equation}\resizebox{2cm}{!}{$x=1$}\end{equation}'):
             self.assertEqual(self.audit(text)[0]['display_math_shrink_violations'], 1, text)
 
+    def test_display_shrink_inside_expression_and_delimiters(self):
+        for start, end in ((r'\begin{equation}', r'\end{equation}'),
+                           (r'\begin{alignat*}{2}', r'\end{alignat*}'), (r'\[', r'\]'), ('$$', '$$')):
+            for expr in (r'x=\resizebox{1cm}{!}{$x$}', r'x={\scriptsize y}'):
+                with self.subTest(start=start, expr=expr):
+                    stats, errors, _ = self.audit(start + expr + end)
+                    self.assertEqual(stats['display_math_shrink_violations'], 1)
+                    self.assertIn('shrink', errors)
+
     def test_display_shrink_scoping(self):
+        for display in (r'\[\tiny x\]', r'$$\tiny x$$'):
+            stats, errors, _ = self.audit(display + r'\begin{equation}a=1\end{equation}')
+            self.assertEqual(stats['display_math_shrink_violations'], 1)
+            self.assertNotIn('shrink in equation', errors)
         text = (r'{\small A}\begin{table}\footnotesize B\end{table}'
                 r'\resizebox{2cm}{!}{\textbf{C}}\tiny D\normalsize'
                 r'\begin{equation}a=1\end{equation}')
@@ -1262,14 +1304,18 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
                 warnings = self.audit(draft, 'paper')[2]
                 self.assertIn('textbf/emph', warnings)
                 self.assertIn('non-parallel', warnings)
+                self.assertIn('We <active verb>', warnings)
                 self.assertNotIn('non-parallel', self.audit(draft)[2])
 
-    def test_introduction_separate_parallel_lists(self):
+    def test_introduction_separate_lists_check_all_non_we_items(self):
         items = (r'\begin{itemize}\item We test.\item We develop.\end{itemize}'
                  r'\begin{enumerate}\item The \emph{first}.\item The second.\end{enumerate}')
         warnings = self.audit(paper().replace('Intro.', items), 'paper')[2]
-        self.assertNotIn('non-parallel', warnings)
+        self.assertEqual(warnings.count('non-parallel'), 1)
+        self.assertIn('We <active verb>', warnings)
         self.assertNotIn('textbf/emph', warnings)
+        parallel = items.replace('The ', 'We present the ')
+        self.assertNotIn('non-parallel', self.audit(paper().replace('Intro.', parallel), 'paper')[2])
 
     def test_abstract_length_boundary(self):
         for n in (260, 261):
@@ -1320,6 +1366,47 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         self.assertEqual(warnings.count('not rank 1'), 2)
         self.assertEqual(warnings.count('not rank 2'), 2)
 
+    def test_table_math_delimiters_nested_formats_and_true_maximum(self):
+        for cell in (r'\(92.0\)', '$92.0$', r'\textbf{\(\mathbf{\mathrm{92.0}}\)}',
+                     r'$\underline{\mathrm{92.0}}$'):
+            self.assertEqual(str(validator._numeric_cell(cell)), '92.0', cell)
+        table = r"""\begin{tabular}{lc}
+        Model & Acc ↑ \\ \midrule
+        A & \textbf{91.0} \\ B & \(92.0\) \\ C & $90.0$ \\
+        \end{tabular}"""
+        self.assertIn(r'\textbf value 91.0 is not rank 1', self.audit(table)[2])
+
+    def test_table_protocol_rankings_independent_across_rules(self):
+        for rule in (r'\midrule', r'\hline', r'\cmidrule(lr){1-2}'):
+            with self.subTest(rule=rule):
+                table = (r'\begin{tabular}{lc}\hline Model & Acc ↑ \\ \midrule '
+                         r'A & \textbf{80} \\ B & \underline{79} \\ C & 78 \\ ' + rule +
+                         r' D & \textbf{92} \\ E & \underline{91} \\ F & 90 \\ \hline\end{tabular}')
+                self.assertNotIn('not rank', self.audit(table)[2])
+                wrong = table.replace(r'\textbf{80}', r'\textbf{77}')
+                self.assertIn(r'\textbf value 77 is not rank 1', self.audit(wrong)[2])
+
+    def test_table_unparseable_number_skips_only_affected_ranking(self):
+        for cell in (r'$92.0\pm 0.1$', '92.0*', r'\unknown{92.0}', r'\(9\) \(2\)', '$91$ $92$'):
+            with self.subTest(cell=cell):
+                table = (r'\begin{tabular}{lcc} Model & Acc ↑ & Loss ↓ \\ \midrule '
+                         r'A & \textbf{90.0} & \textbf{3.0} \\ B & 91.0 & 2.0 \\ C & 89.0 & 1.0 \\ '
+                         'D & ' + cell + r' & 4.0 \\ \midrule '
+                         r'E & \textbf{82.0} & 3.0 \\ F & 83.0 & 2.0 \\ G & 81.0 & 1.0 \end{tabular}')
+                warnings = self.audit(table)[2]
+                self.assertIn('ranking skipped', warnings)
+                self.assertNotIn('90.0 is not rank', warnings)
+                self.assertIn('3.0 is not rank 1', warnings)
+                self.assertIn('82.0 is not rank 1', warnings)
+
+    def test_table_precision_strict_integer_majority(self):
+        for cells, warn in ((['1', '2', '3.0000'], False), (['1', '2.00'], True),
+                            (['1', '2.00', '3.00'], True), (['1', '2.0000', '3.00000'], True),
+                            (['1.00', '2.00', '3.00'], False)):
+            with self.subTest(cells=cells):
+                table = r'\begin{tabular}{c}Score\\' + r'\\'.join(cells) + r'\end{tabular}'
+                self.assertEqual('decimal precision' in self.audit(table)[2], warn)
+
     def test_table_correct_ranks_signed_and_ties(self):
         table = r"""\begin{tabular*}{\linewidth}{lcc}
         Model & Error ↓ & Gain $\uparrow$ \\
@@ -1353,17 +1440,28 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         errors, _ = self.check(paper().replace('Results.', 'f+u and Old Unit.'), blueprint=plan)
         self.assertEqual(sum('Forbidden module alias' in e for e in errors), 2)
 
+    def test_registry_aliases_normalize_tex_spaces_and_line_breaks(self):
+        plan = self.put('plan.json', json.dumps({'module_registry': [
+            {'acronym': 'FU', 'forbidden_aliases': ['Old Unit']}]}))
+        for alias in ('Old~Unit', 'Old\nUnit', 'Old   Unit', 'Old~ \n Unit'):
+            with self.subTest(alias=alias):
+                errors, _ = self.check(paper().replace('Results.', alias), blueprint=plan)
+                self.assertTrue(any('Forbidden module alias: Old Unit' in e for e in errors))
+
     def test_pdf_tools_optional(self):
         with mock.patch.object(validator.shutil, 'which', return_value=None), \
                 mock.patch.object(validator.subprocess, 'run') as run:
-            stats, _, _ = self.audit('Text.', pdf=self.root / 'paper.pdf')
+            self.assertNotIn('PDF', self.audit('Text.')[2])
+            stats, _, warnings = self.audit('Text.', pdf=self.root / 'paper.pdf')
             run.assert_not_called()
+        self.assertIn('audit skipped: pdffonts not found', warnings)
+        self.assertIn('audit skipped: pdftotext not found', warnings)
         self.assertEqual(stats['cm_fonts_found'], [])
         self.assertEqual(stats['floats_after_references'], 0)
 
     def test_pdf_subset_fonts_and_references_start_page(self):
         fonts = ('name type emb\nABCDEF+CMR10 Type1 yes\nCMMI7 Type1 yes\nCMR10 Type1 yes\n'
-                 'CMSY8\nCMEX10\nCMBX10\nCMTI10\nCMSS10\nOtherCMR10')
+                 'CMSY8\nCMEX10\nCMBX10\nCMTI10\nCMSS10\nABCDEF+CMTT10\nOtherCMR10')
         pages = 'Table 1\nSee References.\fTABLE II\nR EFERENCES\n[1] See Fig. 4.\fFig. 2. Demo\nTable 4'
         warnings = []
         with mock.patch.object(validator.shutil, 'which', side_effect=lambda name: name), \
@@ -1371,9 +1469,19 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
                     mock.Mock(stdout=fonts), mock.Mock(stdout=pages)]) as run:
             stats = validator.audit_pdf(self.root / 'paper.pdf', warnings)
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(stats['cm_fonts_found'], sorted('CMR10 CMMI7 CMSY8 CMEX10 CMBX10 CMTI10'.split()))
+        self.assertEqual(stats['cm_fonts_found'], sorted('CMR10 CMMI7 CMSY8 CMEX10 CMBX10 CMTI10 CMSS10 CMTT10'.split()))
         self.assertEqual(stats['floats_after_references'], 3)
         self.assertEqual(len(warnings), 2)
+
+    def test_pdf_caption_variants_when_font_tool_missing(self):
+        pages = ('Figure 1: Before\fReferences\nFigure 2: Caption\nFIGURE 3: Test\nfigure 4: Test\n'
+                 'Table 1: Results\nTABLE IV\nFig. 7\nTable 8: More\nSee Figure 9: Mention\nFigure 10 shows')
+        warnings = []
+        with mock.patch.object(validator.shutil, 'which', side_effect=[None, 'pdftotext']), \
+                mock.patch.object(validator.subprocess, 'run', return_value=mock.Mock(stdout=pages)):
+            stats = validator.audit_pdf(self.root / 'paper.pdf', warnings)
+        self.assertEqual(stats['floats_after_references'], 7)
+        self.assertTrue(any('pdffonts not found' in w for w in warnings))
 
     def test_pdf_independent_tools_and_chinese_heading(self):
         warnings = []
@@ -1396,6 +1504,8 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
                       'floats_after_references'):
             self.assertEqual(data[field], 0)
         self.assertEqual(data['cm_fonts_found'], [])
+        for tool in ('pdffonts', 'pdftotext'):
+            self.assertTrue(any(tool + ' not found' in w for w in data['warnings']))
 
 
 if __name__ == "__main__":

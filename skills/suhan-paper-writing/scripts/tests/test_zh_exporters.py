@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Standard-library checks, independent of installed fonts, TeX and python-docx."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -62,6 +63,58 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             self.assertIn('--zh-md', result.stdout)
 
+    def assert_rejected(self, script, *args):
+        command = [sys.executable, '-B', '-S', str(SCRIPTS / script), '--zh-md', str(self.md),
+                   '--json', *map(str, args)]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('Traceback', result.stderr)
+        return json.loads(result.stdout)['error']
+
+    def test_pdf_rejects_english_directory_alias_before_writing(self):
+        english = self.root / 'main.tex'
+        english.write_text('original')
+        self.out.symlink_to(self.root, target_is_directory=True)
+        error = self.assert_rejected('build_venue_zh_pdf.py', '--en-dir', self.root, '--out-dir', self.out)
+        self.assertIn('--en-dir', error)
+        self.assertIn('--out-dir', error)
+        self.assertEqual(english.read_text(), 'original')
+
+    def test_pdf_rejects_linked_manuscripts_before_copying_assets(self):
+        english = self.root / 'main.tex'
+        english.write_text('original')
+        (self.root / 'main.bib').write_text('references')
+        for source, option in ((english, '--en-dir'), (self.md, '--zh-md')):
+            with self.subTest(source=source):
+                out = self.out / source.stem
+                out.mkdir(parents=True)
+                (out / 'main.tex').symlink_to(source)
+                before = source.read_bytes()
+                error = self.assert_rejected('build_venue_zh_pdf.py', '--out-dir', out, '--en-dir', self.root)
+                self.assertIn(option, error)
+                self.assertEqual(source.read_bytes(), before)
+                self.assertFalse((out / 'main.bib').exists())
+
+    def test_docx_rejects_source_and_existing_non_docx_before_import(self):
+        alias = self.root / 'alias.docx'
+        alias.symlink_to(self.md)
+        linked = self.root / 'linked.docx'
+        os.link(self.md, linked)
+        other = self.root / 'source.tex'
+        other.write_text('original')
+        for target in (self.md, alias, linked, other):
+            with self.subTest(target=target):
+                error = self.assert_rejected('export_zh_docx.py', '--out', target)
+                self.assertIn('--out', error)
+                self.assertIn('--zh-md' if target != other else '.docx', error)
+                self.assertEqual(self.md.read_text(encoding='utf-8'), SAMPLE)
+                self.assertEqual(other.read_text(), 'original')
+
+    def test_tex_numeric_arrays_are_not_citations(self):
+        text = '[0.81, 0.93] [1, 2] [12] [A, 2] [3B, A] [A; @2B] [a.b]'
+        self.assertEqual(pdf.md_to_tex(text), text)
+        self.assertEqual(pdf.md_to_tex('[@A:1; B_2-c]'), r'~\cite{A:1,B_2-c}')
+
     def test_tex_inline_protection_and_escapes(self):
         source = r'**A_B $x_i=\frac{a}{b}$** 50% 20\% A\_B & [K_1, cite-2]'
         self.assertEqual(pdf.md_to_tex(source),
@@ -74,6 +127,18 @@ class ExportTests(unittest.TestCase):
     def test_markdown_tables_skip_math_pipes(self):
         blocks = list(pdf.parse_blocks("A | B\n---|---\n" + r"$|x_i|$ | a\|b"))
         self.assertEqual(blocks, [('table', [['A', 'B'], ['$|x_i|$', 'a|b']])])
+
+    def test_markdown_table_preserves_tex_norms_and_escaped_pipes(self):
+        source = "A | B | C\n---|---|---\n" + r"$\|x\|_2$ | \(|x|\) | a\|b\|"
+        self.md.write_text(source, encoding='utf-8')
+        self.assertIn(r'$\|x\|_2$ & \(|x|\) & a|b| \\', self.build()[0])
+
+    def test_acl_emnlp_table_captions_below(self):
+        for venue in ('acl', 'emnlp'):
+            with self.subTest(venue=venue):
+                tex, data = self.build('--venue', venue)
+                self.assertEqual(data['venue'], venue)
+                self.assertLess(tex.index(r'\end{tabular*}'), tex.index(r'\captionof{table}{结果}'))
 
     def test_unclosed_display_and_ragged_rows(self):
         for source in ('$$\nx_i', '|A|B|\n|---|---|\n|a|b|c|'):
@@ -182,6 +247,10 @@ class ExportTests(unittest.TestCase):
                          '(αᵢ)/(√(x²))≤β')
         self.assertEqual(word.math_to_unicode(r'\hat{\mathbf{Y}}+\mathcal{L}+\mathbb{R}'), 'Ŷ+ℒ+ℝ')
         self.assertEqual(word.math_to_unicode(r'\sum_{i=1}^n x_i \tag{45}'), '∑ᵢ₌₁ⁿ xᵢ     (45)')
+
+    def test_word_indexed_and_plain_roots(self):
+        self.assertEqual(word.math_to_unicode(r'\sqrt[3]{x}+\sqrt[n]{y}+\sqrt{z}'), '3√(x)+n√(y)+√(z)')
+        self.assertEqual(word.plain_text(r'$\sqrt [n+1] {\sqrt{x^2}}$'), '(n+1)√(√(x²))')
 
     def test_word_plain_text_no_raw_delimiters(self):
         text = word.plain_text(r'**公式** $\pm 1 \times \gamma$ 和 \(\Delta\) \cite{ref_1} 50\% \unknown{x} $')

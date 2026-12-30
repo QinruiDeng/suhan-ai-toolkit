@@ -726,6 +726,12 @@ def audit_style(text, warnings):
             warnings.append(f'Repeated {category} phrasing ({len(matches)} occurrences): {matches[0]}')
 
 
+def _outside_availability(text):
+    for sentence in re.split(r'(?<=[.!?])\s+|[。！？]|\n\s*\n', text):
+        if not re.search(r'\b(?:reproducibility|code\s+availability)\b', sentence, re.I):
+            yield sentence
+
+
 def audit_source_files(text, warnings):
     body = re.split(r'\\begin\s*\{document\}', text, maxsplit=1)[-1]
     body = BACK_MATTER.split(body, maxsplit=1)[0]
@@ -734,9 +740,7 @@ def audit_source_files(text, warnings):
     body = re.sub(r'https?://\S+|~~~.*?~~~|```.*?```|\\begin\{(verbatim|lstlisting|minted)\}.*?\\end\{\1\}',
                   ' ', body, flags=re.S)
     body = body.replace(r'\_', '_')
-    for sentence in re.split(r'(?<=[.!?])\s+|[。！？]|\n\s*\n', body):
-        if re.search(r'\b(?:reproducibility|code\s+availability)\b', sentence, re.I):
-            continue
+    for sentence in _outside_availability(body):
         match = re.search(r'[\w./-]+\.(?:py|jsonl|yaml)(?!\w|\.\w)', sentence, re.I)
         if match:
             warnings.append(f'Bare internal source file in prose ({match[0]}). Describe the operation or data instead.')
@@ -750,14 +754,18 @@ def _visible_source(text):
     return URL.sub(' ', text)
 
 
+def _normalize_name(text):
+    return ' '.join(text.replace(r'\_', '_').replace('~', ' ').split())
+
+
 def _whole_word(name):
-    return r'(?<!\w)' + re.escape(name) + r'(?!\w)'
+    return r'(?<!\w)' + re.escape(_normalize_name(name)) + r'(?!\w)'
 
 
 def audit_related_work(body, method_name, warnings):
     body = remove_arguments(_visible_source(unwrap_href(body)), r'(?:sub)*section|paragraph')
     body = re.sub(r'^\s*#{1,6}\s+.*$', ' ', body, flags=re.M)
-    body = ' '.join(body.replace(r'\_', '_').split())
+    body = _normalize_name(body)
     pattern = (r'\b(?:our method|our approach|our framework|our proposed|we propose|'
                r'this paper introduces|in contrast,\s+we|unlike prior works?,\s+we)\b')
     count = len(re.findall(pattern, body, re.I))
@@ -796,17 +804,24 @@ def _shrunken_displays(text):
     # Font declarations are scoped by both TeX groups and environments.
     small = ('small', 'footnotesize', 'scriptsize', 'tiny')
     sizes = r'\\(?:' + '|'.join(small) + r')\b'
-    local = re.compile(r'(?:\s|\{)*(?:' + sizes + r'|\\resizebox\b)')
+    local = re.compile(sizes + r'|\\resizebox\b|\\begin\s*\{(?:' + '|'.join(small) + r')\}')
     tokens = re.compile(r'\\(begin|end)\s*\{([^}]+)\}|' + sizes +
-                        r'|\\(?:normalsize|large|Large|LARGE|huge|Huge|begingroup|endgroup)\b|\\.|[{}]')
+                        r'|\\(?:normalsize|large|Large|LARGE|huge|Huge|begingroup|endgroup)\b|\\.|[{}]|\$\$')
+    displays = {m.start(): m for m in DISPLAY_BLOCK.finditer(text)}
     boxes = list(_resizeboxes(text))
     stack = [False]
+    display_end = 0
     for token in tokens.finditer(text):
+        if token.start() < display_end:
+            continue
+        display = displays.get(token.start())
+        if display:
+            # Each display has its own scope, including \[...\] and $$...$$.
+            display_end = display.end()
+            if stack[-1] or local.search(display[0]) or any(a <= token.start() < b for _, _, a, b in boxes):
+                yield display['env'] or token[0]
+            continue
         if token[1] == 'begin':
-            if re.fullmatch(r'(?:equation|align|gather|multline)\*?', token[2]):
-                if (stack[-1] or local.match(text, token.end())
-                        or any(a <= token.start() < b for _, _, a, b in boxes)):
-                    yield token[2]
             stack.append(stack[-1] or token[2] in small)
         elif token[0] in ('{', r'\begingroup'):
             stack.append(stack[-1])
@@ -821,26 +836,27 @@ def _shrunken_displays(text):
 
 def audit_typography_and_code_leak(text, errors, warnings):
     visible = _visible_source(text)
-    visible = '\n\n'.join(s for s in re.split(r'(?<=[.!?。！？])\s+|\n\s*\n', visible)
-                          if not re.search(r'\b(?:reproducibility|code\s+availability)\b', s, re.I))
     shrink = list(_shrunken_displays(visible))
     for env in shrink:
         errors.append(f'Display math shrink in {env}. Use the normal font size without resizing.')
     stats = dict(display_math_shrink_violations=len(shrink))
     for command in ('texttt', 'textsc'):
-        count = len(re.findall(r'\\' + command + r'\s*\{', visible))
+        source = '\n'.join(_outside_availability(visible)) if command == 'texttt' else visible
+        count = len(re.findall(r'\\' + command + r'\s*\{', source))
         stats[command + '_count'] = count
         if count:
             warnings.append(f'Found {count} visible \\{command} command(s). Use the manuscript font.')
     plain = INLINE.sub(' ', DISPLAY_BLOCK.sub(' ', visible))
     plain = re.sub(r'\\begin\s*\{math\}.*?\\end\s*\{math\}', ' ', plain, flags=re.S)
     plain = remove_arguments(plain, r'ensuremath|path|nolinkurl').replace(r'\_', '_')
-    # An adjacent TeX command (e.g. identifier\end{tabular}) is not a Windows path.
+    # A pair of ablation identifiers separated by a slash is prose, not a path.
+    identifier = r'[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+'
+    pair = re.compile(rf'{identifier}/{identifier}[.,]?')
     plain = re.sub(r'[A-Za-z]:(?:\\[\w.-]+)+|[\w.-]*(?:/[\w.-]+)+|\b[\w.-]+\.[a-zA-Z]\w*\b',
-                   ' ', plain)
+                   lambda m: m[0] if pair.fullmatch(m[0]) else ' ', plain)
     plain = re.sub(r'\\[a-zA-Z]+', ' ', plain)
     plain = re.sub(r'@[\w:.-]+|\[(?:[\w:.-]+,\s*)*[\w:.-]+\]|\{#[\w:.-]+\}', ' ', plain)
-    names = re.findall(r'(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?![A-Za-z0-9_])', plain)
+    names = re.findall(rf'(?<![A-Za-z0-9_]){identifier}(?![A-Za-z0-9_])', plain)
     stats['code_identifier_count'] = len(names)
     if names:
         warnings.append(f'Found {len(names)} snake_case code identifier(s), including {names[0]}.')
@@ -883,8 +899,9 @@ def audit_introduction(body, warnings):
             if any(formatted for formatted, _ in items):
                 warnings.append('Introduction contribution list starts an item with textbf/emph.')
             starts = sum(starts_we for _, starts_we in items)
-            if 0 < starts < len(items):
-                warnings.append('Introduction contribution list has non-parallel We openings.')
+            if len(items) >= 2 and starts < len(items):
+                warnings.append('Introduction contribution list has non-parallel openings. '
+                                'Start every item with We <active verb>...')
         elif lists and not token[1]:
             formatted = re.compile(r'\\(?:textbf|emph)\s*\{').match(body, token.end())
             starts_we = re.compile(r'We\s').match(body, token.end())
@@ -893,7 +910,7 @@ def audit_introduction(body, warnings):
 
 TABULAR = re.compile(r'\\begin\s*\{(tabular(?:x|\*)?)\}(.*?)\\end\s*\{\1\}', re.S)
 TABLE_RULES = re.compile(r'\\(?:(?:top|mid|bottom)rule\b|hline\b|addlinespace\b|'
-                         r'(?:cmidrule|cline)(?:\([^)]*\))?\s*\{[^}]*\})(?:\s*\[[^\]]*\])?')
+                         r'(?:cmidrule|cline)(?:\[[^\]]*\])?(?:\([^)]*\))?\s*\{[^}]*\})(?:\s*\[[^\]]*\])?')
 
 
 def _tabular_data(match):
@@ -907,55 +924,89 @@ def _tabular_data(match):
     spec = brace_group(content, 0)
     if not spec:
         return '', []
-    body = TABLE_RULES.sub(' ', content[spec[1]:])
+    body = content[spec[1]:]
     rows = []
     for row in re.split(r'\\\\\*?(?:\s*\[[^\]]*\])?|\\tabularnewline\b', body):
+        # Keep a boundary between protocols, ignoring rules around the header.
+        if len(rows) > 1 and rows[-1] and re.search(r'\\(?:midrule|hline|cmidrule)\b', row):
+            rows.append([])
+        row = TABLE_RULES.sub(' ', row)
         if row.strip():
             rows.append([cell.strip() for cell in re.split(r'(?<!\\)&', row)])
     return spec[0], rows
 
 
 def _numeric_cell(cell):
-    plain = re.sub(r'\\(?:textbf|underline|mathbf|mathrm|text|num)\b|\\[,!%]|[{}$\s%]', '', cell)
-    plain = plain.replace('−', '-')
+    # Peel complete wrappers only. Adjacent numbers must never become one value.
+    plain = re.sub(r'\\[,!]', '', cell).strip().replace('−', '-')
+    while plain:
+        plain = re.sub(r'\\?%$', '', plain).rstrip()
+        if plain.startswith(r'\(') and plain.endswith(r'\)'):
+            plain = plain[2:-2].strip()
+        elif plain.startswith('$') and plain.endswith('$'):
+            plain = plain[1:-1].strip()
+        else:
+            wrapper = re.match(r'\\(?:textbf|underline|mathbf|mathrm|text|num)\b', plain)
+            group = brace_group(plain, wrapper.end() if wrapper else 0)
+            if not group or group[1] != len(plain):
+                break
+            plain = group[0].strip()
     if re.fullmatch(r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)', plain):
         return Decimal(plain)
     return None
+
+
+def _audit_column_ranks(values, column, up, warnings):
+    if len(values) < 3:
+        return
+    ordered = sorted({value for value, _ in values}, reverse=up)
+    for value, cell in values:
+        for rank, mark in enumerate(('textbf', 'underline'), 1):
+            if (re.search(r'\\' + mark + r'\s*\{', cell) and
+                    (len(ordered) < rank or ordered[rank - 1] != value)):
+                warnings.append(f'{column}: \\{mark} value {value} is not rank {rank}.')
 
 
 def audit_table_numerics(rows, warnings):
     if len(rows) < 3:
         return
     header = rows[0]
-    ambiguous = any(len(row) != len(header) or any(re.search(r'\\multi(?:row|column)\b', c) for c in row)
-                    for row in rows)
+    groups = [[]]
+    for row in rows[1:]:
+        if row:
+            groups[-1].append(row)
+        else:
+            groups.append([])
+    ambiguous = [any(len(row) != len(header) or any(re.search(r'\\multi(?:row|column)\b', c) for c in row)
+                     for row in [header, *group]) for group in groups]
     for index, label in enumerate(header):
         if re.search(r'\b(?:params?|parameters?)\b|参数', label, re.I):
             continue
-        values = []
-        for row in rows[1:]:
-            if len(row) != len(header):
-                continue
-            cell = row[index]
-            if re.search(r'±|\\pm\b', cell):
-                continue
-            number = _numeric_cell(cell)
-            if number is not None:
-                values.append((number, cell))
-        places = {-value.as_tuple().exponent for value, _ in values}
-        if len(places) > 1 and 0 not in places:
-            warnings.append(f'Table column {index + 1} ({label}) has inconsistent decimal precision.')
+        column = f'Table column {index + 1} ({label})'
         up = bool(re.search(r'↑|\\uparrow\b', label))
         down = bool(re.search(r'↓|\\downarrow\b', label))
-        if ambiguous or up == down or len(values) < 3:
-            continue
-        ordered = sorted({value for value, _ in values}, reverse=up)
-        for value, cell in values:
-            for rank, mark in enumerate(('textbf', 'underline'), 1):
-                if (re.search(r'\\' + mark + r'\s*\{', cell) and
-                        (len(ordered) < rank or ordered[rank - 1] != value)):
-                    warnings.append(f'Table column {index + 1} ({label}): \\{mark} value {value} '
-                                    f'is not rank {rank}.')
+        places = []
+        for group, unclear in zip(groups, ambiguous):
+            values = []
+            incomplete = False
+            for row in group:
+                if len(row) != len(header):
+                    continue
+                cell = row[index]
+                number = _numeric_cell(cell)
+                if number is not None:
+                    values.append((number, cell))
+                    places.append(-number.as_tuple().exponent)
+                elif re.search(r'\d', cell):
+                    incomplete = True
+            if unclear or up == down:
+                continue
+            if incomplete:
+                warnings.append(f'{column}: ranking skipped for a group with unparseable numeric cells.')
+            else:
+                _audit_column_ranks(values, column, up, warnings)
+        if len(set(places)) > 1 and places.count(0) * 2 <= len(places):
+            warnings.append(f'{column} has inconsistent decimal precision.')
 
 
 def audit_tables_and_numerics(text, warnings):
@@ -989,6 +1040,8 @@ def audit_pdf(path, warnings):
     for tool in ('pdffonts', 'pdftotext'):
         executable = shutil.which(tool)
         if not executable:
+            check = 'font' if tool == 'pdffonts' else 'float caption'
+            warnings.append(f'PDF {check} audit skipped: {tool} not found.')
             continue
         args = [executable, str(Path(path).resolve())]
         if tool == 'pdftotext':
@@ -1001,7 +1054,7 @@ def audit_pdf(path, warnings):
             continue
         if tool == 'pdffonts':
             fonts = {line.split()[0].split('+')[-1] for line in output.splitlines() if line.strip()}
-            stats['cm_fonts_found'] = sorted(f for f in fonts if re.match(r'CM(?:R|MI|SY|EX|BX|TI)', f))
+            stats['cm_fonts_found'] = sorted(f for f in fonts if re.match(r'^CM(?:R|MI|SY|EX|BX|TI|SS|TT)', f))
             if stats['cm_fonts_found']:
                 warnings.append('Computer Modern fonts in PDF: ' + ', '.join(stats['cm_fonts_found']))
         else:
@@ -1011,7 +1064,8 @@ def audit_pdf(path, warnings):
                     started = True
                 if started:
                     stats['floats_after_references'] += len(re.findall(
-                        r'^[ \t]*(?:TABLE[ \t]+|Table[ \t]+|Fig\.[ \t]*)(?:\d+|[IVXLCDM]+)\b', page, re.M))
+                        r'^[ \t]*(?:Figure[ \t]+\d+:|Table[ \t]+(?:\d+|[IVXLCDM]+)\b|'
+                        r'Fig\.[ \t]*(?:\d+|[IVXLCDM]+)\b)', page, re.I | re.M))
             if stats['floats_after_references']:
                 warnings.append('PDF contains float captions on or after the References page.')
     return stats
@@ -1457,7 +1511,7 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     if blueprint:
         plan = json.loads(blueprint.read_text(encoding='utf-8'))
         planned, core = blueprint_keys(plan)
-        visible = _visible_source(unwrap_href(main_text)).replace(r'\_', '_')
+        visible = _normalize_name(_visible_source(unwrap_href(main_text)))
         registry = plan.get('module_registry')
         for module in registry if isinstance(registry, list) else []:
             aliases = module.get('forbidden_aliases') if isinstance(module, dict) else None
