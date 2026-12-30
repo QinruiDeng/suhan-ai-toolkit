@@ -1,6 +1,6 @@
-# suhan-cvpr-fig（`v1.1`）
+# suhan-cvpr-fig（`v1.2`）
 
-**Suhan AI Team** 驱动的 CVPR / ICLR / NeurIPS / ICCV / ECCV 顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制与原生可编辑 PPTX 导出 Skill。内置 **`T6` Editorial Oral** 高密度开放白底模板（梯形编解码器、竖向高亮桥接胶囊、多彩 `5×5`/`4×4` 矩阵、2.5D 等距薄片、实心黑底 **`0`/`sg`** 徽章、底部三联虚线放大框）与多图 **`1.0×` 无损合并 CLI（`pptx_toolkit.py merge`）**。
+**Suhan AI Team** 驱动的 CVPR / ICLR / NeurIPS / ICCV / ECCV 顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制与原生可编辑 PPTX / 矢量 PDF 导出 Skill。支持 **Mode A 从零绘建** 与 **Mode B 用户自有 `.pptx` 原稿非破坏式精修**；内置 **`T6` Editorial Oral** 高密度开放白底模板、数学级箭杆回缩防穿透修复、多页渲染（`render --slide/--all-slides`）、无白边紧裁剪纯矢量 PDF 导出（`export-pdf --tight`）、参考色板提取（`extract-palette`）、多图 **`1.0×` 无损合并（`merge`）**及防缺字/防渐变/防圆帽箭头 OOXML 硬审计（55 项单测全过）。
 
 ## 核心工作流
 
@@ -45,7 +45,8 @@ read_file 实看成图 + inspect 白底/触边检测 → 不达标自动 edit �
 
 ```text
 suhan-cvpr-fig/
-├── SKILL.md                                   # 6 阶段端到端闭环规范
+├── SKILL.md                                   # Mode A/B 双轨端到端闭环规范 (v1.2)
+├── CHANGELOG.md                               # 版本变更记录 (v1.0 → v1.2)
 ├── .env.example                               # SpacetimeAI API 配置模板（不含真实密钥）
 ├── references/
 │   ├── lingyansci-style-grammar.md            # fig.lingyansci.com 8 维顶会视觉语法、T1–T6 版式与检索清单
@@ -57,7 +58,7 @@ suhan-cvpr-fig/
 │   └── api-spec.md                            # spacetimeai.cc 参数契约、计费保护与排错手册
 └── scripts/
     ├── generate_figure.py                     # check / generate / edit / inspect + 版本归档引擎
-    ├── pptx_toolkit.py                        # 原生 PPTX / T6 矢量原语 + crop / audit / render / merge CLI
+    ├── pptx_toolkit.py                        # 原生 PPTX / T6 矢量原语 + crop / audit / render(--slide/--all-slides) / export-pdf(--tight) / extract-palette / merge CLI
     ├── build_t6_demo_template.py              # 通用 T6 Editorial Oral 可编辑 PPTX 演示模板生成器
     └── tests/
         ├── test_generate_figure.py            # 28 项生图引擎单元测试

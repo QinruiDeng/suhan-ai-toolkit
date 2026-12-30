@@ -1,20 +1,15 @@
 ---
 name: suhan-cvpr-fig
 description: >-
-  Suhan AI Team 驱动的 CVPR/ICLR/NeurIPS 等人工智能顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制技能。
-  工作流由 Gemini 担任总指挥（Leader）深度研读用户提供的论文稿件与源码（PyTorch 模型/前向流/公式），
-  根据当前论文的研究领域与图类型主动到 https://fig.lingyansci.com 检索 1–3 张同领域顶会参考图并提炼构图与视觉锚点，
-  再基于 fig.lingyansci.com 顶会视觉语法设计结构化蓝图与英文提示词，指挥中转站（spacetimeai.cc）的
-  GPT Image 2.5（默认 gpt-image-2.5-sunburst，可选 flare）绘制与多轮局部精修，再由 Gemini 逐项视觉质检；
-  任一阻断缺陷不通过即自动触发 edit 精修或重画，直至达到顶会投稿水准；最后一轮 PNG 验收通过后，
-  自动调度 GPT-6.3-Astra（ask-sol）将其重构为 100% 原生可编辑 PowerPoint（.pptx）并经 OOXML 审计与渲染终检。
+  Suhan AI Team 驱动的 CVPR/ICLR/NeurIPS 等人工智能顶会论文主图（Framework Overview）与模块图（Module Diagram）闭环绘制技能（v1.2）。
+  支持双模式工作流：Mode A 从零生图（Gemini 读论文/源码 + fig.lingyansci.com 参考图定蓝图 → GPT Image 2.5 sunburst/flare 绘图与局部 edit 精修 → Gemini 7 维质检 → GPT-6.3-Astra 原生可编辑 .pptx 重构）与 Mode B 用户自有 .pptx 原稿非破坏式精修（extract-palette 锁定原色板 + 去顶栏重复大标题 + 去公式墙 + 箭头回缩防穿透 + 多图联动与 Method 1:1 双向同步 + export-pdf --tight 紧裁剪纯矢量 PDF 导出）。
   当用户需要绘制或修改 CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/AAAI 论文主图、方法框架图、网络结构图、模块细节图、
-  方法对比示意图、可编辑论文架构图 PPTX，或提及 suhan-cvpr-fig / lingyansci 风格论文图 / GPT Image 2.5 画论文图时触发。
+  方法对比示意图、基于自有 PPT 精修架构图、导出可编辑论文架构图 PPTX 与紧裁剪矢量 PDF，或提及 suhan-cvpr-fig / lingyansci 风格论文图 / GPT Image 2.5 画论文图时触发。
 ---
 
-# suhan-cvpr-fig（Suhan AI Team · 顶会论文主图与模块图闭环绘制 Skill）
+# suhan-cvpr-fig（v1.2 · Suhan AI Team 顶会论文主图与模块图闭环绘制 Skill）
 
-本 Skill 实现 **「Gemini 读论文与代码 + 灵研图库参考定蓝图 → GPT Image 2.5 精准绘图/局部修图 → Gemini 7 维视觉质检闭环 → GPT-6.3-Astra 原生可编辑 PPTX 重构与审验」** 的顶会科研配图全链路流水线，视觉美学严格对标 `https://fig.lingyansci.com`（3,528 篇顶会论文配图实证语法）。
+版本：1.2，2026-12-30（前代 v1.1 快照无损归档于 `tmp/`，变更见 [CHANGELOG.md](CHANGELOG.md)）。本 Skill 实现 **「Mode A 从零绘建（Gemini 读论文/代码 + 灵研图库定蓝图 → GPT Image 2.5 生图/局部精修 → Gemini 7 维质检 → GPT-6.3-Astra 原生可编辑 PPTX 重构）」** 与 **「Mode B 用户自有 `.pptx` 原稿非破坏式精修」** 双轨流水线，并通过 `pptx_toolkit.py` 一键输出无箭杆穿透、无白边、嵌入式 `Times New Roman` 的纯矢量 PDF 直供 LaTeX。
 
 > **三方协同角色边界（严格执行）**：
 > - **Gemini（Leader / 审稿总指挥）**：唯一架构与审图权威——负责读懂论文和源码、在 `fig.lingyansci.com` 检索同领域参考图、定义真实模块与数据流、编译高精度英文绘图/修图 Prompt、亲自读图做 7 维质检并决策 `edit` 局部精修或 `generate` 重画，并在最终阶段验收可编辑 PPTX 预览图。
@@ -26,10 +21,14 @@ description: >-
 ## 1. 铁律（开工前必守）
 
 1. **论文与代码 100% 忠实（零幻觉模块）**：图中出现的每一个模块名、符号、损失函数、输入输出、张量维度与连接关系，必须来自用户当前提供的论文（`.tex`/`.pdf`/`.md`）或代码（`forward()` / `model.py` / config）。**严禁**凭空编造原文没有的分支、模块或伪学术名词。
-2. **LingyanSci 顶会美学 + 强制 `Times New Roman` 学术字体**：纯白画布 `#FFFFFF`、低饱和粉彩语义分区、扁平 2D 或轻 2.5D 等距体块、正交/平滑清晰箭头、行内算子徽章（`⊕`/`⊙`/`⊗`/`©`）、具象数据缩略图（拒绝全篇纯白框套字）；**全图文字强制统一采用 `Times New Roman`（面板标题与模块主名使用 `Times New Roman` 加粗版，正文注释使用常规版，数学变量使用斜体版）**，无论是 GPT Image 2.5 生图 Prompt 还是 Phase 4 可编辑 PPTX 均严格强制执行（`pptx_toolkit.py audit` 默认硬拦截非 `Times New Roman` 字体）。完整规范见 [LingyanSci 顶会视觉语法](references/lingyansci-style-grammar.md)。
-3. **先读图再下结论，绝不盲交**：每次 `generate_figure.py` 产出 PNG 后，Gemini **必须**用 `read_file` 实际查看生成原图并逐条对照 [CVPR 7 维视觉质检标准](references/cvpr-audit-rubric.md) 打分。只跑完脚本不看图视为未完成。
-4. **能局部 `edit` 不轻易重画**：当整体构图、布局和主要流程已正确，仅存在局部拼写错误、个别箭头错位、局部配色或细节瑕疵时，**优先使用 `edit` 子命令**（传入上一轮原图 + 局部定点修正指令），充分利用 `gpt-image-2.5-sunburst` 的高保真一致性保住已画好的部分；仅当整体拓扑错乱、布局坍塌或画幅选错时才改用 `generate` 重画。
-5. **版本化与 `tmp/` 归档**：所有迭代图片、Prompt 与元数据自动按 `v1.0001` 递增落盘，旧版草稿自动移入 `<out_dir>/tmp/fig-iterations/`，绝不覆盖丢失历史版本。
+2. **LingyanSci 顶会美学 + 强制 `Times New Roman` + 无顶栏重复大标题 + 去公式墙**：纯白画布 `#FFFFFF`、低饱和粉彩语义分区、扁平 2D 或轻 2.5D 等距体块、正交/平滑清晰箭头（`cap="flat"` + 精确线杆回缩，0 处穿透箭尖）、行内算子徽章（原生矢量圆圈 `⊕`/`⊙`，严禁 macOS 缺字）、具象数据缩略图；**画布顶端严禁加整图大标题横幅**（图名由 LaTeX `\caption{}` 承担）；**模块卡片严禁塞入「公式墙」**（单框 `<= 1` 行短式 `<= 25` 字符，以 `(Eq. k)` 锚定推导）；**全图文字强制统一显式 `Times New Roman`**（`pptx_toolkit.py audit` 默认硬拦截非 `Times New Roman`、`a:gradFill`、圆帽箭头与 macOS 缺字）。完整规范见 [LingyanSci 顶会视觉语法](references/lingyansci-style-grammar.md)。
+3. **用户参考 PPT 复用三铁律 & Mode B 非破坏式原稿精修**：
+   - **Mode B（用户提供 `.pptx` 原稿）**：先将原稿无损备份至 `<项目目录>/tmp/`，调用 `pptx_toolkit.py extract-palette <ref.pptx> --json` 锁定原色板，直接原位精修（去顶栏大标题、同步公式号、修箭头回缩、紧裁剪导出矢量 PDF），严禁擅自推倒重画或覆写用户配色骨架；
+   - **三铁律（色板锁定 / 质感保真 / 四图四骨架降重合）**：复用用户参考 PPT 风格时，锁定低饱和粉彩 Hex 色系，保留 2.5D 体块/彩色矩阵/迷你波形工艺质感，通过差异化宏观拓扑（而非砍掉质感退化为纯白框）降低多图重合度。
+4. **先读图再下结论，绝不盲交**：每次产出 PNG 或 PPTX 渲染预览后，Gemini **必须**用 `read_file` 实际查看并逐条对照 [CVPR 7 维视觉质检标准](references/cvpr-audit-rubric.md)（含 200% 箭头交汇区抽检零线头穿尖、零顶栏大标题、零公式墙）打分。只跑完脚本不看图视为未完成。
+5. **多图套件与 Method 双向同步 + 自包含构建脚本**：规划「1 总览图 + N 模块解剖图」时共享同一色卡、字号梯度与符号表；每次改图或改 Method 公式后必须执行「图内 `(Eq. k)`/符号 ↔ 英文正文 ↔ 中文正文」1:1 双向核对；并发构建多张 PPTX 时每个 `build_<fig>_pptx.py` 仅导入公共 `pptx_toolkit.py`，严禁跨图脚本互相 `import`。
+6. **能局部 `edit` 不轻易重画 + `sunburst` HTTP 524 降级**：局部瑕疵优先 `edit`；若 Phase 2 高密度母版图调用 `sunburst` 触发 Cloudflare 120s `HTTP 524` 超时，立即改用 `--model flare --quality high` 完成构图定型再交 Phase 4 纯矢量重构，不盲等重试。
+7. **版本化与 `tmp/` 归档**：所有迭代图片、Prompt、旧 PPTX 与元数据自动按 `v1.0001` 递增落盘，旧版草稿无损移入 `<out_dir>/tmp/fig-iterations/`，绝不永久删除。
 
 ---
 
@@ -141,16 +140,19 @@ description: >-
 当最后一轮 PNG 定稿后（除非用户明确说明仅需 PNG 跳过 PPTX），按 [原生可编辑 PPTX 重构规范](references/editable-pptx-export.md) 执行：
 
 1. **派发 GPT-6.3-Astra（`--effort high`）**：通过 `bash ~/.local/bin/ask-sol --effort high --spec <pptx_task.md> --caller suhan-cvpr-fig <work_dir>`（在任务单 `# Context` 中传入终版 PNG 与 Prompt 的绝对路径）调度 Astra，调用 `scripts/pptx_toolkit.py` 裁剪少量真实摄影/3D 缩略图，并用 `python-pptx` 原生形状、折线箭头、真上下标构建 `<out_dir>/<slug>_v1.xxxx.pptx`（顺手修正位图中任何极微小的字形或符号残瑕）。
-2. **零依赖 OOXML 防伪造与字体硬审计**：
+2. **零依赖 OOXML 防伪造、字体与几何防坑硬审计**：
    ```bash
    python3 <SKILL_ROOT>/scripts/pptx_toolkit.py audit <out_dir>/<slug>_v1.xxxx.pptx --expected-aspect <aspect> --json
    ```
-   确认 `ok: true`（单张嵌入图片面积占比 `< 45%`，原生形状与可编辑文本段达标，**且全页文本强制显式为 `Times New Roman` 常规/加粗/斜体，拦截 `Arial`/主题继承字体**，严禁整张 PNG 贴片糊弄）。
-3. **渲染真实 PPTX 预览并由 Gemini 视觉终检**：
+   确认 `ok: true`（单张嵌入图片面积占比 `< 45%`，原生形状与可编辑文本段达标，全页显式 `Times New Roman`，**`grad_fill_count == 0`**、**`round_cap_arrow_count == 0`**、**`forbidden_missing_glyphs == 0`**，并复核无顶部重复大标题警告）。
+3. **多页渲染预览、无损紧裁剪矢量 PDF 导出与 Gemini 视觉终检**：
    ```bash
-   python3 <SKILL_ROOT>/scripts/pptx_toolkit.py render <out_dir>/<slug>_v1.xxxx.pptx --out <out_dir>/<slug>_v1.xxxx_pptx_preview.png --json
+   # 单页或多页逐页渲染预览
+   python3 <SKILL_ROOT>/scripts/pptx_toolkit.py render <out_dir>/<slug>_v1.xxxx.pptx --out <out_dir>/<slug>_v1.xxxx_pptx_preview.png [--slide 1 | --all-slides] --json
+   # 紧裁剪无白边、无箭杆穿透的纯矢量 PDF（直供 LaTeX \includegraphics）
+   python3 <SKILL_ROOT>/scripts/pptx_toolkit.py export-pdf <out_dir>/<slug>_v1.xxxx.pptx --out <out_dir>/<slug>.pdf --tight --pad-pt 4 --json
    ```
-   Gemini 用 `read_file` 打开 `<slug>_v1.xxxx_pptx_preview.png` 核查排版、对齐、箭头与文字零溢出；若有缺陷则定向通知 Astra 微调（最多 2 轮）。
+   Gemini 用 `read_file` 打开预览图核查排版、对齐、箭头交汇区（0 穿透箭尖）、文字零溢出与公式克制度；若有缺陷则定向通知 Astra 微调（最多 2 轮）。
 
 ---
 
@@ -176,4 +178,5 @@ description: >-
 - 原生可编辑 PPTX 重构规范：[references/editable-pptx-export.md](references/editable-pptx-export.md)
 - SpacetimeAI 接口与排错手册：[references/api-spec.md](references/api-spec.md)
 - 生图/编辑/版本归档引擎：[scripts/generate_figure.py](scripts/generate_figure.py)
-- 原生可编辑 PPTX 工具箱与审计/渲染 CLI：[scripts/pptx_toolkit.py](scripts/pptx_toolkit.py)
+- 原生可编辑 PPTX 工具箱与审计/多页渲染/矢量 PDF 导出/色板提取 CLI：[scripts/pptx_toolkit.py](scripts/pptx_toolkit.py)
+- 变更日志：[CHANGELOG.md](CHANGELOG.md)

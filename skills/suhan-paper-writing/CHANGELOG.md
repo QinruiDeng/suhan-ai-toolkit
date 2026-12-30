@@ -1,3 +1,22 @@
+# v3.4 — 2026-12-30
+
+基于 DualBridge 与 CREST-Net 两场端到端 IEEE/顶会实战复盘及导师审阅返工清单，完成写作规范、双栏工业级排版、表格红队防线、三态中文审阅包与自动化校验全链路升级；旧版 v3.3 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.3-backup/`。
+
+- **叙事与章节级规范升级（PW-01 / PW-07 / PW-08 / PW-09 / PW-10）**：
+  - **Related Work 默认 100% 客观中性综述**：删除旧版鼓励段尾自夸对比条文，要求仅聚类前人路线并在每组末尾点出客观 open gap，禁止出现本文方法名、`our method`、`we propose` 等自推表述（`validate_paper_structure.py --method-name` 自动审计）。
+  - **Introduction 贡献列表并行规范**：严禁在 `\item` 段首添加 `\textbf{...}`/`\emph{...}` 粗体小标题，强制统一以 `We <active verb> ...` 平行起句（中文统一「我们……」）。
+  - **Method 极简二句导语、多图联动与命名锁定**：`§III` 至 `§III-A` 导语上限 1 短段 2 句（55–80 词）；`writing_blueprint.json` 支持 `module_registry` 锁定唯一模块全称/缩写及禁用别名（脚本硬报错拦截）；新增「1 总览图 + K 模块解剖图」`figure_symbol_registry` 与图/英/中三向一致性联动协议。
+  - **标题与摘要克制红线**：标题默认 `MethodName: Concise Technical Subtitle`（10–16 词）；摘要严格控制 180–250 词（`<= 260`）、仅展 2–3 组顶层核心指标及相对 SOTA 增幅、禁用 `\textbf`、禁用机械 `First/Second/Third`、零代码标识符。
+- **全局排印纯净、纯 `booktabs` 表格与防“自拆台”六条红队铁律（PW-02 / PW-03 / PW-04 / PW-06）**：
+  - 正文/标题/表格/图注禁用 `\texttt`、`\textsc`（方法名用常规大小写）、`snake_case` 代码标识符（如 `w_future`/`wo_future`）与连续自然段段首 `\noindent\textbf{...}` 堆砌；严禁对独立公式局部缩字号（`\small`/`\footnotesize`/`\scriptsize`/`\resizebox` 报 ERROR）；IEEE/Times 模板强制 `newtxtext` + `newtxmath` 并经 `pdffonts`（`--pdf`）核查零 Computer Modern 字体泄漏。
+  - 固化实验表格六条红队铁律（Table I 按发表年份升序分领域汇总 + Table II 展开、禁复现/预印本双列、主表 `>= 6` 基线、压力/鲁棒表禁混入中间消融子模块防反超自毁、消融表零 `--` 拆左右双面板、删冗余 `1st Count` 与尾部小表）、4–5 行渐进叠加/留一法主消融结构（`-Ctrl` 下沉正文或附录）、统一原生字号与纯 `booktabs`（禁竖线 `|` 与 `\resizebox` 失真）、小数位统一与最优 `\textbf`/次优 `\underline` 排名自动核验。
+  - 固化双栏顶会浮动体统筹：方法图每页至多 1 张页顶 `[t]`、实验区 `\setcounter{bottomnumber}{0}` 全页顶推进、同页关联表图合并为原子化「表上图下」`table*[t]` 容器（`\captionof{figure}` 零夹字）、References 页零漂移浮动体（`--pdf` 自动核查）与末页双栏等高平衡。
+- **三态中文审阅包与干净解压复编门控（PW-05 / XF-01 / XF-02 / OPS-01）**：
+  - 在必交 `main_zh.md` 基础上新增通用脚本 `scripts/build_venue_zh_pdf.py`（`XeLaTeX + xeCJK` 同会刊双栏中文 PDF，含 macOS TinyTeX 清华 TUNA 镜像与 `Songti SC`/`Heiti SC` 实测字体配置）与 `scripts/export_zh_docx.py`（无裸 LaTeX 符号的可批注 Word `.docx`），并将 `*_zh*`、`*_中文版*`、`*.docx` 纳入 `source.zip` 自动排除。
+  - 确立 `source.zip` 交付前必须在干净临时目录解压并独立跑通完整 `pdflatex -> bibtex -> pdflatex × 2` 的硬门控；明确 Overleaf 线上微调 vs 本地闭环编译分工，并在红队手册加入二手审阅文档与原视频/批注 PDF 交叉核准铁律。
+- **Schema 与测试全面加固**：
+  - `templates/micro-exemplar-schema.json`、`scripts/exemplar_scout.py`、`scripts/validate_paper_structure.py` 同步升至 `schema_version: "3.4"`（向下兼容 `3.0–3.4`）；纯标准库 `unittest` 由 119 项扩至 **166 项**全部通过。
+
 # v3.3 — 2026-12-28
 
 依据用户对文献调研深度与中文交付物的两项硬要求，完成引文深度硬门控与核心四件套升级；旧版 v3.2 完整快照（含 SHA-256 校验）已无损归档至项目 `tmp/suhan-paper-writing-v3.2-backup/`。

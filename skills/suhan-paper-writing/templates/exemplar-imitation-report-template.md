@@ -1,4 +1,4 @@
-# v3.3 逐板块原文与初稿并排对照 · `exemplar_section_comparison.md`
+# v3.4 逐板块原文与初稿并排对照 · `exemplar_section_comparison.md`
 
 **核心四件套**　同版 `main.tex`、本机 `pdflatex` 实编的 `main.pdf`、本机私有六板块三篇原文并排对照件 `exemplar_section_comparison.md` 和逐节逐段等义的完整中文译稿 `main_zh.md`。本件与 `exemplars/exemplar_sections.json` 严禁上传或外发。投稿 `source.zip` 仅含英文源稿及依赖，自动排除上述两份私有文件和 `main_zh.md`。
 

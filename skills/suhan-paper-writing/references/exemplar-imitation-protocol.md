@@ -1,4 +1,4 @@
-# 三篇同向标杆的学习与零抄袭仿写协议 · v3.3
+# 三篇同向标杆的学习与零抄袭仿写协议 · v3.4
 
 在本机对照三篇已通过盲测排除的真实原文，逐段逐句仿写句法骨架、论证节奏和衔接方式。实质内容、术语与数据 100% 取自本项目独立源码、调研、推导和实测证据。全程禁读盲测目标正文，严禁移植样文原句、内容、数据、术语或问句修辞。
 
@@ -53,7 +53,7 @@ run_exemplar_scout() {
 
 ## ③ 过滤后提取 exemplar_sections.json 并生成 exemplar_dna.json
 
-盲测先用 `--exclude` 排除目标及同源版本，再取全文、分节和导出，禁止先提取再清洗。核对 `scripts/exemplar_scout.py` 的三份输出：`exemplar_candidates.json`、`exemplar_dna_skeleton.json`（`schema_version: "3.3"`）与 `exemplar_sections.json`。最后一份在本机 `exemplars/` 下保存 [E1]、[E2]、[E3] 的六板块分段原文，供写作对照与 10-gram 查重。按唯一 id 对齐三份输出和原件，逐节复原跨栏、断页与合节的段序，核实无遗漏、错配或盲测泄漏后再使用。
+盲测先用 `--exclude` 排除目标及同源版本，再取全文、分节和导出，禁止先提取再清洗。核对 `scripts/exemplar_scout.py` 的三份输出：`exemplar_candidates.json`、`exemplar_dna_skeleton.json`（`schema_version: "3.4"`）与 `exemplar_sections.json`。最后一份在本机 `exemplars/` 下保存 [E1]、[E2]、[E3] 的六板块分段原文，供写作对照与 10-gram 查重。按唯一 id 对齐三份输出和原件，逐节复原跨栏、断页与合节的段序，核实无遗漏、错配或盲测泄漏后再使用。
 
 `scripts/exemplar_scout.py` 输出的 `exemplar_dna_skeleton.json` 为**工作底稿**：对缺失的 `year`、`url` 保留 `null`（绝不虚构默认年份或假链接），对本地 `.md`/`.txt` 用户输入如实标为 `markdown`/`text` 并在 `stderr` 告警。进入步骤④前，须经人工或检索补全 3 篇完整书目信息并产出严格通过 [JSON Schema](../templates/micro-exemplar-schema.json) 校验的正式 `exemplar_dna.json`。
 
@@ -61,7 +61,7 @@ run_exemplar_scout() {
 
 **统一计数**　以正式正文为准，复原跨栏与跨页的连续段落，英文实词不计标题、页眉、脚注、公式、浮动体（含题注）、附录和参考文献。列表中每个完整论述项按一段。合并章节按主导功能逐段唯一归节。若确无相应功能，词数、段数和四项密度为零，三个列表为空。无法读取与确实缺节须分开，前者退回选文。
 
-**篇幅记录**　新建 DNA 时 `schema_version` 默认写 `"3.3"`。每篇在 `exemplars[]` 对象内写 `total_word_count`（六节实词之和，非负整数）和 `main_body_pages`（按原版 PDF 核定的正文页数，非负数，可含小数）。保留正文截止页和末页占比依据，剔除另计部分。仅有 TeX 时用对应模板编译核页。上述两项与节内 `word_count` 在 Schema 中可选以兼容 v3.0，v3.3 出报告前须据原文补齐，缺测不得填零或留作“未提供”。
+**篇幅记录**　新建 DNA 时 `schema_version` 默认写 `"3.4"`。每篇在 `exemplars[]` 对象内写 `total_word_count`（六节实词之和，非负整数）和 `main_body_pages`（按原版 PDF 核定的正文页数，非负数，可含小数）。保留正文截止页和末页占比依据，剔除另计部分。仅有 TeX 时用对应模板编译核页。上述两项与节内 `word_count` 在 Schema 中可选以兼容 v3.0，v3.4 出报告前须据原文补齐，缺测不得填零或留作“未提供”。
 
 | `section_dna` 键 | 逐篇观察并抽象的关系 | 写作时用本项目证据重建 |
 |---|---|---|
@@ -91,7 +91,7 @@ run_exemplar_scout() {
 
 **科学真实性与硬件边界 > 母模板硬门控 > 三篇小模板共识 > 单篇小模板特色。**
 
-1. 写入 `schema_version`、`master_template_version`（均支持 `"3.0"`、`"3.1"`、`"3.2"` 或 `"3.3"`，新版默认写 `"3.3"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path` 和 `sections`。核对路径可读，目标与 DNA 一致。
+1. 写入 `schema_version`、`master_template_version`（均支持 `"3.0"`、`"3.1"`、`"3.2"`、`"3.3"` 或 `"3.4"`，新版默认写 `"3.4"`）、`target_venue`、`repo_fact_sheet_path`、`exemplar_dna_path`、`research_evidence_path`、可选 `module_registry` 和 `sections`。核对路径可读，目标与 DNA 一致。
 2. 在 `sections` 的六个同名板块内先做 `evidence_bindings[]` 与 `citation_keys[]`，再把强制动作排入 `rhetorical_plan[]`，据本研究需要写 `math_and_figure_slots[]`。结论另填 `closing_limitation_spec`。用段号交叉定位，审计说明放入已有计划或绑定项，不增设顶级键。
 3. 按节并读 [E1]、[E2]、[E3] 全文，标出段号 P、句序 S。逐段对比起句、论据落点、转折与段尾过渡，逐句拆出主从结构、信息次序、长短句节奏和连接方式。以蓝图段号为索引，在本机对照表逐篇列出拟参照的精确段句与取舍。单篇特色仅在有明确论证用途且符合更高优先级时采用。两篇都省略限制也必须保留结论末句。三篇都报告实机测试而本项目只有仿真时，仅写仿真边界。
 4. 逐段标明待证命题、证据定位和结论强度。逐节执行母模板门控，有冲突退回对应证据源，不能用样文填补。
