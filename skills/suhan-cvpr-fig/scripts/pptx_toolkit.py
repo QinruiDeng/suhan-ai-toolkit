@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import Counter
+import colorsys
 from html import escape
 from copy import deepcopy
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import posixpath
 import re
@@ -22,6 +25,7 @@ import zipfile
 
 EMU = 914400
 DEFAULT_FONT = "Times New Roman"
+MISSING_GLYPHS = frozenset("∈⊕⊙∇⌊⌋✓ℝ∅⊥")
 T6_PALETTE = {
     "ink": "#1F242B",
     "white": "#FFFFFF",
@@ -68,6 +72,10 @@ def _line(shape, color, width, dash):
     from pptx.oxml.xmlchemy import OxmlElement
     from pptx.util import Pt
     shape.shadow.inherit = False
+    # Impress otherwise rasterizes theme shadows despite the empty effectLst.
+    effect = shape._element.find("p:style/a:effectRef", NS)
+    if effect is not None:
+        effect.set("idx", "0")
     line = shape.line
     if color is None:
         line.fill.background()
@@ -153,7 +161,7 @@ def add_rich_text(shape_or_slide, runs, *, x=None, y=None, w=None, h=None,
 
 
 def add_arrow(slide, points, color_hex="#333333", width_pt=1.5, dash=None,
-              head_end=True, head_start=False):
+              head_end=True, head_start=False, arrow_w="med", arrow_len="med"):
     from pptx.enum.shapes import MSO_CONNECTOR
     from pptx.oxml.xmlchemy import OxmlElement
     points = list(points)
@@ -164,12 +172,16 @@ def add_arrow(slide, points, color_hex="#333333", width_pt=1.5, dash=None,
         segment = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT,
                                              *map(_inches, (*start, *end)))
         _line(segment, color_hex, width_pt, dash)
+        line = segment._element.spPr.get_or_add_ln()
+        line.set("cap", "flat")
         for tag, enabled in (("headEnd", i == 0 and head_start),
                              ("tailEnd", i == len(points) - 2 and head_end)):
             if enabled:
                 node = OxmlElement("a:" + tag)
                 node.set("type", "triangle")
-                segment._element.spPr.get_or_add_ln().append(node)
+                node.set("w", arrow_w)
+                node.set("len", arrow_len)
+                line.append(node)
         segments.append(segment)
     return segments
 
@@ -270,8 +282,11 @@ def add_vertical_pill(slide, x, y, w, h, text, fill_hex="#ECEFF4", border_hex="#
     if body_pr is not None:
         body_pr.set("rot", "-5400000")
         body_pr.set("vert", "horz")
-    return add_rich_text(pill, [dict(text=text, size_pt=size_pt, bold=bold, color_hex=color_hex)],
-                         margin_in=0.02, line_spacing=1.0)
+    add_rich_text(pill, [dict(text=text, size_pt=size_pt, bold=bold, color_hex=color_hex)],
+                  margin_in=0.02, line_spacing=1.0)
+    # Impress wraps against the narrow unrotated width before rotating the text.
+    pill.text_frame.word_wrap = False
+    return pill
 
 
 def add_zero_init_badge(slide, cx, cy, size=0.19, fill_hex="#1F242B", text_color="#FFFFFF"):
@@ -588,8 +603,46 @@ def _items(tree, sx=1, sy=1, ox=0, oy=0):
             yield kind, shape, (x, y, w, h)
 
 
+def extract_palette(pptx_path):
+    """Count explicit slide colors once, using the closest drawing context."""
+    counts = {key: Counter() for key in ("fills", "strokes", "texts")}
+    result = dict(ok=False, mode="extract-palette", pptx_path=str(pptx_path))
+
+    def collect(node, category="fills"):
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag in ("ln", "lnRef"):
+            category = "strokes"
+        elif tag in ("txBody", "rPr", "defRPr", "endParaRPr", "fontRef"):
+            category = "texts"
+        elif node.tag == "{%s}srgbClr" % NS["a"]:
+            value = node.get("val", "")
+            if re.fullmatch("[0-9a-fA-F]{6}", value):
+                counts[category]["#" + value.upper()] += 1
+        for child in node:
+            collect(child, category)
+
+    def pastel(color):
+        rgb = (channel / 255 for channel in bytes.fromhex(color[1:]))
+        _, saturation, value = colorsys.rgb_to_hsv(*rgb)
+        return value >= 0.75 and 0.02 <= saturation <= 0.40
+
+    try:
+        with zipfile.ZipFile(pptx_path) as package:
+            _, _, slides = _presentation(package)
+            for part in slides:
+                collect(_slide(package, part))
+        result.update({key: dict(counter.most_common()) for key, counter in counts.items()})
+        result.update(ok=True, slide_count=len(slides), recommended={
+            "pastels": [c for c in result["fills"] if pastel(c)][:8],
+            "texts": list(result["texts"])[:5], "strokes": list(result["strokes"])[:5]})
+    except (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, RuntimeError) as exc:
+        result["error"] = str(exc)
+    return result
+
+
 def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
-          min_shapes=8, min_text_runs=12, allowed_fonts=(DEFAULT_FONT,)):
+          min_shapes=8, min_text_runs=12, allowed_fonts=(DEFAULT_FONT,),
+          allow_grad_fill=False, allow_missing_glyphs=False):
     if isinstance(allowed_fonts, str):
         allowed_fonts = tuple(f.strip() for f in allowed_fonts.split(",") if f.strip())
     allowed_set = set(allowed_fonts) if allowed_fonts else set()
@@ -597,10 +650,12 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
     result = dict(ok=False, mode="audit", pptx_path=str(pptx_path), slide_count=0,
                   width_in=None, height_in=None, aspect_ratio=None, sp_count=0,
                   cxn_count=0, pic_count=0, text_run_count=0, max_pic_area_ratio=0,
-                  fonts_found=[], errors=[], warnings=[])
+                  fonts_found=[], grad_fill_count=0, round_cap_arrow_count=0,
+                  forbidden_missing_glyphs=[], errors=[], warnings=[])
     errors = result["errors"]
     fonts_found = set()
     bad_fonts = set()
+    missing = set()
     try:
         with zipfile.ZipFile(pptx_path) as package:
             width, height, slides = _presentation(package)
@@ -613,7 +668,22 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
                 raise ValueError("max_image_area_ratio must be in [0,1]")
             for page, part in enumerate(slides, 1):
                 tree = _slide(package, part).find("p:cSld/p:spTree", NS)
-                for kind, shape, (_, _, w, h) in _items(tree):
+                gradients = len(tree.findall(".//a:gradFill", NS))
+                result["grad_fill_count"] += gradients
+                if gradients and not allow_grad_fill:
+                    errors.append(f"Slide {page}: {gradients} a:gradFill found, use a:solidFill")
+                page_missing = set()
+                for kind, shape, (_, y, w, h) in _items(tree):
+                    if kind == "cxnSp":
+                        line = shape.find("p:spPr/a:ln", NS)
+                        if any(_attr(line, tag, "type", "none") != "none"
+                               for tag in ("a:headEnd", "a:tailEnd")):
+                            cap = line.get("cap")
+                            if cap == "rnd":
+                                result["round_cap_arrow_count"] += 1
+                                errors.append(f'Slide {page}: arrow cap="rnd", use cap="flat"')
+                            elif cap != "flat":
+                                result["warnings"].append(f'Slide {page}: arrow needs cap="flat"')
                     if kind == "pic":
                         result["pic_count"] += 1
                         if min(w, h) <= 0:
@@ -626,6 +696,9 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
                                           f"exceeds {max_image_area_ratio}")
                     else:
                         result["sp_count" if kind == "sp" else "cxn_count"] += 1
+                        title = (kind == "sp" and 0 <= y < 0.12 * height and w > width / 2
+                                 and (_attr(shape, "p:nvSpPr/p:cNvSpPr", "txBox") in ("1", "true")
+                                      or shape.find("p:spPr/a:prstGeom", NS) is None))
                         for run in shape.findall("p:txBody/a:p/a:r", NS):
                             text = run.findtext("a:t", "", NS)
                             if not text.strip():
@@ -633,8 +706,19 @@ def audit(pptx_path, expected_aspect=None, max_image_area_ratio=0.45,
                             result["text_run_count"] += 1
                             face = _attr(run.find("a:rPr", NS), "a:latin", "typeface", "").strip()
                             fonts_found.add(face or "<inherited>")
+                            if not face or face.startswith("+") or face.casefold() == DEFAULT_FONT.casefold():
+                                page_missing.update(MISSING_GLYPHS.intersection(text))
+                            if title and int(_attr(run, "a:rPr", "sz", 0)) >= 1600:
+                                result["warnings"].append(
+                                    f"Slide {page}: check top title for duplicate LaTeX \\caption{{}}")
+                                title = False
                             if enforce_fonts and (not face or face.startswith("+") or face not in allowed_set):
                                 bad_fonts.add((page, face or "<inherited>"))
+                missing.update(page_missing)
+                if page_missing and not allow_missing_glyphs:
+                    errors.append(f"Slide {page}: {DEFAULT_FONT} missing glyphs "
+                                  f"{''.join(sorted(page_missing))}, use add_vector_op_circle or vector paths")
+            result["forbidden_missing_glyphs"] = sorted(missing)
             result["fonts_found"] = sorted(fonts_found)
             for page, face in sorted(bad_fonts):
                 errors.append(
@@ -723,6 +807,19 @@ def _picture_svg(package, rels, shape, w, h):
             f'preserveAspectRatio="none" href="data:image/{mime};base64,{data}"/></svg>')
 
 
+def _connector_points(props, w, h):
+    x = w if _attr(props, "a:xfrm", "flipH") in ("1", "true") else 0
+    y = h if _attr(props, "a:xfrm", "flipV") in ("1", "true") else 0
+    return [(x, y), (w - x, h - y)]
+
+
+def _arrow_ends(line):
+    # Trim the end first so a short double-headed shaft never reverses.
+    for i, name in ((1, "tailEnd"), (0, "headEnd")):
+        if _attr(line, "a:" + name, "type") == "triangle":
+            yield i
+
+
 def _shape_svg(package, rels, index, item, scale):
     kind, shape, bounds = item
     x, y, w, h = (v * scale for v in bounds)
@@ -738,17 +835,26 @@ def _shape_svg(package, rels, index, item, scale):
     content = []
     rotation = int(_attr(props, "a:xfrm", "rot", 0)) / 60000
     if kind == "cxnSp":
-        flip_h = _attr(props, "a:xfrm", "flipH") in ("1", "true")
-        flip_v = _attr(props, "a:xfrm", "flipV") in ("1", "true")
-        x1, y1 = w if flip_h else 0, h if flip_v else 0
-        for tag, side in (("headEnd", "start"), ("tailEnd", "end")):
-            if _attr(line, "a:" + tag, "type") == "triangle":
-                name = f"arrow{index}{side}"
-                content.append(f'<defs><marker id="{name}" markerWidth="3" markerHeight="3" '
-                               f'refX="3" refY="1.5" orient="auto-start-reverse">'
-                               f'<path d="M0,0 L3,1.5 L0,3 Z" fill="{color}"/></marker></defs>')
-                stroke += f' marker-{side}="url(#{name})"'
-        content.append(f'<polyline points="{x1},{y1} {w-x1},{h-y1}" fill="none" {stroke}/>')
+        points = _connector_points(props, w, h)
+        stroke += ' stroke-linecap="butt"'
+        for i in _arrow_ends(line):
+            px, py = points[i]
+            dx, dy = points[1-i][0] - px, points[1-i][1] - py
+            length = math.hypot(dx, dy)
+            if not length or not weight:
+                continue
+            trim = min((3.8 - 1.0) * weight, 0.72 * length)
+            points[i] = px + dx / length * trim, py + dy / length * trim
+            rx = max(0.35, min(3.65, 3.8 - trim / max(weight, 1e-6)))
+            side = ("start", "end")[i]
+            name = f"arrow{index}{side}"
+            content.append(f'<defs><marker id="{name}" markerWidth="3.800" markerHeight="2.800" '
+                           f'refX="{rx:.3f}" refY="1.400" orient="auto-start-reverse" '
+                           f'markerUnits="strokeWidth"><path d="M0,0 L3.800,1.400 L0,2.800 '
+                           f'L0.65,1.400 Z" fill="{color}"/></marker></defs>')
+            stroke += f' marker-{side}="url(#{name})"'
+        coords = " ".join(f"{px},{py}" for px, py in points)
+        content.append(f'<polyline points="{coords}" fill="none" {stroke}/>')
     else:
         if kind == "pic":
             content.append(_picture_svg(package, rels, shape, w, h))
@@ -789,18 +895,61 @@ def _shape_svg(package, rels, index, item, scale):
             + "".join(content) + "</g>")
 
 
-def _html(package, part, width, height, scale):
+def _tight_bounds(tree, pad_pt):
+    """Union of transformed shape boxes, strokes and arrowhead vertices in EMUs."""
+    left = top = math.inf
+    right = bottom = -math.inf
+    for kind, shape, (x, y, w, h) in _items(tree):
+        props = shape.find("p:spPr", NS)
+        line = props.find("a:ln", NS)
+        sw = int(line.get("w", 12700)) if line is not None and line.find("a:noFill", NS) is None else 0
+        angle = math.radians(int(_attr(props, "a:xfrm", "rot", 0)) / 60000)
+        cos, sin = math.cos(angle), math.sin(angle)
+        if kind == "cxnSp":
+            ends = _connector_points(props, w, h)
+            points = list(ends)
+            length = math.hypot(w, h)
+            if length:
+                arrows = set(_arrow_ends(line))
+                for i, (px, py) in enumerate(ends):
+                    ux = (ends[1-i][0] - px) / length
+                    uy = (ends[1-i][1] - py) / length
+                    depth, half = (3.8 * sw, 1.4 * sw) if i in arrows else (0, sw / 2)
+                    points.extend((px + ux * depth - uy * d, py + uy * depth + ux * d)
+                                  for d in (-half, half))
+        else:
+            points = [(px, py) for px in (-sw/2, w + sw/2) for py in (-sw/2, h + sw/2)]
+        for px, py in points:
+            dx, dy = px - w/2, py - h/2
+            u, v = x + w/2 + dx*cos - dy*sin, y + h/2 + dx*sin + dy*cos
+            left, right = min(left, u), max(right, u)
+            top, bottom = min(top, v), max(bottom, v)
+    if not math.isfinite(left):
+        raise ValueError("Cannot tight-crop an empty slide")
+    pad = pad_pt * 12700
+    return left - pad, top - pad, right - left + 2*pad, bottom - top + 2*pad
+
+
+def _html(package, part, width, height, scale, view_box=None):
     slide = _slide(package, part)
     tree = slide.find("p:cSld/p:spTree", NS)
     bg = _color(slide.find("p:cSld/p:bg/p:bgPr", NS), "#FFFFFF")
     rels = _rels(package, part) if tree.find(".//p:pic", NS) is not None else {}
     svg = "".join(_shape_svg(package, rels, i, item, scale)
                   for i, item in enumerate(_items(tree)))
+    box = ""
+    style = ""
+    if view_box is not None:
+        box = ' viewBox="' + " ".join(map(str, view_box)) + '"'
+        style = (f'<style>@page {{ size: {width / 96:.6f}in {height / 96:.6f}in; margin: 0; }}'
+                 'html,body { margin:0; padding:0; overflow:hidden; -webkit-print-color-adjust:exact; '
+                 'print-color-adjust:exact } body > svg { display:block; position:absolute; left:0; top:0 }'
+                 '</style>')
     return ('<!doctype html><meta charset="utf-8">'
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
             'img-src data:; style-src \'unsafe-inline\'">'
-            f'<body style="margin:0;background:{bg};overflow:hidden">'
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">'
+            f'{style}<body style="margin:0;background:{bg};overflow:hidden">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"{box}>'
             f'{svg}</svg></body>')
 
 
@@ -813,76 +962,214 @@ def _command(args):
         raise RuntimeError(f"{Path(args[0]).name} failed ({proc.returncode}): {reason}")
 
 
-def _office_render(office, converter, deck, tmp, width, height):
-    _command([office, "--headless", "-env:UserInstallation=" + (tmp / "office").as_uri(),
-              "--convert-to", "pdf", "--outdir", tmp, deck])
-    pdf = tmp / (deck.stem + ".pdf")
-    _command([converter, "-f", "1", "-l", "1", "-png", "-singlefile",
-              "-scale-to-x", width, "-scale-to-y", height, pdf, tmp / "office-preview"])
-    return tmp / "office-preview.png"
+def _office():
+    mac = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+    return shutil.which("soffice") or shutil.which("libreoffice") or (str(mac) if mac.is_file() else None)
 
 
-def _chrome_render(deck, tmp, width, height):
+def _office_pdf(office, deck, tmp, slide=None, bounds=None):
+    # Isolated headless Impress builds may only see their bundled fonts.
+    profile = tmp / "office"
+    for font in Path("/System/Library/Fonts/Supplemental").glob("Times New Roman*.ttf"):
+        fonts = profile / "user" / "fonts"
+        fonts.mkdir(parents=True, exist_ok=True)
+        link = fonts / font.name
+        if not link.exists():
+            link.symlink_to(font)
+    target = "pdf"
+    if slide is not None:
+        target += ":impress_pdf_Export:" + json.dumps(
+            {"PageRange": {"type": "string", "value": str(slide)}})
+    if bounds is not None:
+        # Move only top-level shapes, preserving group-local coordinates and the source deck.
+        from pptx import Presentation
+        copy = Presentation(deck)
+        x, y, w, h = map(round, bounds)
+        size = copy._element.sldSz
+        size.set("cx", str(w))
+        size.set("cy", str(h))
+        for shape in copy.slides[slide - 1].shapes:
+            shape.left -= x
+            shape.top -= y
+        deck = tmp / "cropped.pptx"
+        copy.save(deck)
+    _command([office, "--headless", "-env:UserInstallation=" + profile.as_uri(),
+              "--convert-to", target, "--outdir", tmp, deck])
+    return tmp / (deck.stem + ".pdf")
+
+
+def _pdf_preview(converter, pdf, tmp, width, height, slide):
+    prefix = tmp / f"office-preview-{slide}"
+    _command([converter, "-f", str(slide), "-l", str(slide), "-png", "-singlefile",
+              "-scale-to-x", width, "-scale-to-y", height, pdf, prefix])
+    return prefix.with_suffix(".png")
+
+
+def _chrome(tmp, page, *flags):
     chrome = next((p for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                                shutil.which("google-chrome"), shutil.which("chromium"))
                    if p and Path(p).is_file()), None)
     if not chrome:
         raise RuntimeError("Google Chrome not found")
-    page = tmp / "slide.html"
-    with zipfile.ZipFile(deck) as package:
-        cx, _, slides = _presentation(package)
-        page.write_text(_html(package, slides[0], width, height, width / cx), encoding="utf-8")
-    shot = tmp / "chrome-preview.png"
     _command([chrome, "--headless", "--disable-gpu", "--no-first-run",
               "--use-mock-keychain", "--no-pings", "--disable-extensions",
               "--no-default-browser-check", "--disable-background-networking",
               "--disable-sync", "--force-device-scale-factor=1", "--hide-scrollbars",
-              "--user-data-dir=" + str(tmp / "profile"), f"--window-size={width},{height}",
-              "--screenshot=" + str(shot), page.as_uri()])
+              "--user-data-dir=" + str(tmp / "profile"), *flags, page.as_uri()])
+
+
+def _chrome_preview(tmp, page, width, height):
+    shot = page.with_suffix(".png")
+    _chrome(tmp, page, f"--window-size={width},{height}", "--screenshot=" + str(shot))
     return shot
 
 
-def render(pptx_path, out, width=1920):
+def _png_bytes(shot, width, height):
+    data = shot.read_bytes()
+    if (not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 33
+            or struct.unpack(">II", data[16:24]) != (width, height)):
+        raise ValueError("Invalid preview PNG or unexpected dimensions")
+    return data
+
+
+def _pages(slides, slide, all_slides):
+    if all_slides:
+        return range(1, len(slides) + 1)
+    if not 1 <= slide <= len(slides):
+        raise ValueError(f"slide must be in 1..{len(slides)}")
+    return [slide]
+
+
+def render(pptx_path, out, width=1920, slide=1, all_slides=False):
     result = dict(ok=False, mode="render", pptx_path=str(pptx_path), preview_path=str(out),
-                  renderer=None, width=None, height=None, error=None)
+                  preview_paths=[], renderer=None, width=None, height=None, error=None)
     try:
-        deck, out = Path(pptx_path).resolve(), Path(out).resolve()
-        if deck == out or width < 1:
+        deck, out = Path(pptx_path).resolve(), Path(out)
+        if deck == out.resolve() or width < 1:
             raise ValueError("Use a distinct preview path and a positive width")
+        office, converter = _office(), shutil.which("pdftoppm")
+        with zipfile.ZipFile(deck) as package, tempfile.TemporaryDirectory(prefix="pptx-preview-") as folder:
+            cx, cy, slides = _presentation(package)
+            height = max(1, round(width * cy / cx))
+            tmp = Path(folder).resolve()
+            pdf = None
+            for n in _pages(slides, slide, all_slides):
+                part = slides[n - 1]
+                _slide(package, part)
+                path = out
+                if all_slides:
+                    path = (out.with_name(f"{out.stem}_slide{n}.png") if out.suffix.lower() == ".png"
+                            else out / f"slide_{n}.png")
+                failures = []
+                for engine in ("libreoffice", "chrome"):
+                    if engine == "libreoffice" and not (office and converter):
+                        continue
+                    result["renderer"] = engine
+                    try:
+                        if engine == "libreoffice":
+                            pdf = pdf or _office_pdf(office, deck, tmp)
+                            shot = _pdf_preview(converter, pdf, tmp, width, height, n)
+                        else:
+                            page = tmp / f"slide-{n}.html"
+                            page.write_text(_html(package, part, width, height, width / cx), encoding="utf-8")
+                            shot = _chrome_preview(tmp, page, width, height)
+                        data = _png_bytes(shot, width, height)
+                        break
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                        failures.append(f"{engine}: {exc}")
+                else:
+                    raise RuntimeError(f"Slide {n}: " + " | ".join(failures))
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                result["preview_paths"].append(str(path))
+                result.update(preview_path=result["preview_paths"][0], width=width, height=height)
+        result["ok"] = True
+    except Exception as exc:
+        result["error"] = str(exc)
+    return result
+
+
+def _pdf_bytes(path):
+    data = path.read_bytes()
+    if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
+        raise ValueError("Invalid PDF output")
+    return data
+
+
+def _export_page(package, deck, part, n, bounds, tight, path, svg, png):
+    scale = 96 / EMU
+    view = tuple(v * scale for v in bounds)
+    width, height = view[2:]
+    if min(width, height) <= 0:
+        raise ValueError("Empty export area")
+    html = _html(package, part, width, height, scale, view)
+    pw, ph = max(1, round(width * 1.5)), max(1, round(height * 1.5))
+    with tempfile.TemporaryDirectory(prefix="pptx-pdf-") as folder:
+        tmp = Path(folder).resolve()
+        page = tmp / "slide.html"
+        page.write_text(html, encoding="utf-8")
+        pdf = tmp / "slide.pdf"
+        try:
+            _chrome(tmp, page, "--no-pdf-header-footer", "--print-to-pdf=" + str(pdf))
+            data = _pdf_bytes(pdf)
+            engine = "chrome"
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            office = _office()
+            if not office:
+                raise RuntimeError(f"Slide {n}: {exc} | LibreOffice not found") from exc
+            pdf = _office_pdf(office, deck, tmp, n, bounds if tight else None)
+            data = _pdf_bytes(pdf)
+            engine = "libreoffice"
+        if png:
+            if engine == "chrome":
+                # Scale the outer viewport only. The viewBox keeps text and nested images aligned.
+                page.write_text(html.replace(f'width="{width}" height="{height}"',
+                                             f'width="{pw}" height="{ph}"', 1), encoding="utf-8")
+                shot = _chrome_preview(tmp, page, pw, ph)
+            else:
+                shot = _pdf_preview("pdftoppm", pdf, tmp, pw, ph, 1)
+            preview = _png_bytes(shot, pw, ph)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        if svg:
+            path.with_suffix(".svg").write_text(html[html.index("<svg"):html.rindex("</svg>") + 6],
+                                                encoding="utf-8")
+        if png:
+            path.with_suffix(".png").write_bytes(preview)
+    return engine
+
+
+def export_pdf(pptx_path, out, out_dir=None, slide=1, all_slides=False,
+               tight=False, pad_pt=4.0, svg=False, png=False):
+    result = dict(ok=False, mode="export-pdf", pptx_path=str(pptx_path),
+                  pdf_path=None, pdf_paths=[], svg_paths=[], png_paths=[], renderer=None, error=None)
+    try:
+        deck, out = Path(pptx_path).resolve(), Path(out)
+        if out.suffix.lower() != ".pdf" or not math.isfinite(pad_pt) or pad_pt < 0:
+            raise ValueError("Use a .pdf output and a finite non-negative pad-pt")
+        if out_dir:
+            out = Path(out_dir) / out.name
         with zipfile.ZipFile(deck) as package:
             cx, cy, slides = _presentation(package)
-            _slide(package, slides[0])
-        height = max(1, round(width * cy / cx))
-        office = shutil.which("soffice") or shutil.which("libreoffice")
-        mac_office = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
-        if not office and mac_office.is_file():
-            office = str(mac_office)
-        converter = shutil.which("pdftoppm")
-        with tempfile.TemporaryDirectory(prefix="pptx-preview-") as folder:
-            tmp = Path(folder).resolve()
-            failures = []
-            for engine in ("libreoffice", "chrome"):
-                if engine == "libreoffice" and not (office and converter):
-                    continue
-                result["renderer"] = engine
-                try:
-                    if engine == "libreoffice":
-                        shot = _office_render(office, converter, deck, tmp, width, height)
-                    else:
-                        shot = _chrome_render(deck, tmp, width, height)
-                    data = shot.read_bytes()
-                    if (not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 33
-                            or struct.unpack(">II", data[16:24]) != (width, height)):
-                        raise ValueError("Invalid preview PNG or unexpected dimensions")
-                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-                    failures.append(f"{engine}: {exc}")
-                    continue
-                out.parent.mkdir(parents=True, exist_ok=True)
-                out.write_bytes(data)
-                result.update(ok=True, width=width, height=height)
-                break
-            if not result["ok"]:
-                result["error"] = " | ".join(failures)
+            for n in _pages(slides, slide, all_slides):
+                part = slides[n - 1]
+                path = out
+                if all_slides:
+                    path = out.with_name(f"fig{n}.pdf" if out_dir else f"{out.stem}_slide{n}.pdf")
+                if path.resolve() == deck:
+                    raise ValueError("Use a distinct PDF path")
+                bounds = (0, 0, cx, cy)
+                if tight:
+                    tree = _slide(package, part).find("p:cSld/p:spTree", NS)
+                    bounds = _tight_bounds(tree, pad_pt)
+                result["renderer"] = _export_page(package, deck, part, n, bounds, tight, path, svg, png)
+                result["pdf_paths"].append(str(path))
+                result["pdf_path"] = result["pdf_paths"][0]
+                if svg:
+                    result["svg_paths"].append(str(path.with_suffix(".svg")))
+                if png:
+                    result["png_paths"].append(str(path.with_suffix(".png")))
+        result["ok"] = True
     except Exception as exc:
         result["error"] = str(exc)
     return result
@@ -904,16 +1191,30 @@ def main(argv=None):
     check.add_argument("--min-text-runs", type=int, default=12)
     check.add_argument("--allowed-fonts", default=DEFAULT_FONT,
                        help="Comma-separated allowed Latin fonts (default 'Times New Roman'; '*' to disable)")
-    preview = commands.add_parser("render", help="Render the first saved slide to PNG")
-    preview.add_argument("pptx_path")
-    preview.add_argument("--out", required=True)
+    check.add_argument("--allow-grad-fill", action="store_true")
+    check.add_argument("--allow-missing-glyphs", action="store_true")
+    palette = commands.add_parser("extract-palette", help="Count slide sRGB colors by role")
+    palette.add_argument("pptx_path")
+    preview = commands.add_parser("render", help="Render selected slides to PNG")
     preview.add_argument("--width", type=int, default=1920)
+    export = commands.add_parser("export-pdf", help="Print one vector PDF per selected slide")
+    export.add_argument("--out-dir")
+    export.add_argument("--tight", action="store_true")
+    export.add_argument("--pad-pt", type=float, default=4.0)
+    export.add_argument("--svg", action="store_true")
+    export.add_argument("--png", action="store_true")
+    for cmd in (preview, export):
+        cmd.add_argument("pptx_path")
+        cmd.add_argument("--out", required=True)
+        selection = cmd.add_mutually_exclusive_group()
+        selection.add_argument("--slide", type=int, default=1, help="1-based slide number (default 1)")
+        selection.add_argument("--all-slides", action="store_true")
     join = commands.add_parser("merge", help="Losslessly merge 1-slide pure-vector PPTXs")
     join.add_argument("sources", nargs="+")
     join.add_argument("--out", required=True)
     join.add_argument("--width-in", type=float)
     join.add_argument("--height-in", type=float)
-    for cmd in (clip, check, preview, join):
+    for cmd in (clip, check, preview, join, palette, export):
         cmd.add_argument("--json", action="store_true")
     options = vars(parser.parse_args(argv))
     mode = options.pop("mode")
@@ -925,6 +1226,10 @@ def main(argv=None):
             result = dict(ok=False, mode=mode, error=str(exc))
     elif mode == "audit":
         result = audit(**options)
+    elif mode == "extract-palette":
+        result = extract_palette(**options)
+    elif mode == "export-pdf":
+        result = export_pdf(**options)
     elif mode == "merge":
         out = options.pop("out")
         result = merge_slides(options.pop("sources"), out, **options)
