@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Read-only, advisory checks for a Markdown/LaTeX vision paper.
 
-No compilation, edits, web access, numeric validation, or semantic evaluation.
+Optional PDF inspection uses local Poppler tools. No compilation or edits.
 Exit 1: structural errors; 0: no errors (warnings may remain); 2: bad input.
 """
 from __future__ import annotations
 import argparse
 import json
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import unicodedata
 
 SECTIONS = {
@@ -740,10 +743,278 @@ def audit_source_files(text, warnings):
             break
 
 
+def _visible_source(text):
+    text = remove_arguments(text, r'url|href|doi|label|includegraphics|input|include|author|thanks')
+    text = re.sub(REFERENCE, ' ', re.sub(CITATION, ' ', text))
+    text = MARKDOWN_LINK.sub(r'\1', MARKDOWN_REF_DEF.sub('', text))
+    return URL.sub(' ', text)
+
+
+def _whole_word(name):
+    return r'(?<!\w)' + re.escape(name) + r'(?!\w)'
+
+
+def audit_related_work(body, method_name, warnings):
+    body = remove_arguments(_visible_source(unwrap_href(body)), r'(?:sub)*section|paragraph')
+    body = re.sub(r'^\s*#{1,6}\s+.*$', ' ', body, flags=re.M)
+    body = ' '.join(body.replace(r'\_', '_').split())
+    pattern = (r'\b(?:our method|our approach|our framework|our proposed|we propose|'
+               r'this paper introduces|in contrast,\s+we|unlike prior works?,\s+we)\b')
+    count = len(re.findall(pattern, body, re.I))
+    if method_name and method_name.strip():
+        count += len(re.findall(_whole_word(method_name.strip()), body, re.I))
+    if count:
+        warnings.append(f'Related Work contains {count} self-mention(s). Keep the survey neutral.')
+    return count
+
+
+def audit_abstract(body, warnings):
+    visible = _visible_source(body)
+    words = re.findall(r"\b[A-Za-z]+(?:[-'][A-Za-z]+)*\b", prose(INLINE.sub(' ', visible)))
+    if len(words) > 260:
+        warnings.append(f'Abstract has {len(words)} English words (> 260).')
+    if re.search(r'\\textbf\s*\{', visible):
+        warnings.append(r'Abstract uses \textbf. Remove bold emphasis.')
+    numbers = re.findall(r'(?<![\w.])(?:\d+(?:\.\d+)?|\.\d+)(?:\\?%)?(?!\w|\.\d)', visible)
+    if len(numbers) >= 8:
+        warnings.append(f'Abstract contains {len(numbers)} numeric tokens. Retain only key results.')
+    if re.search(r'\bFirst,.*?\bSecond,.*?\bThird,', visible, re.I | re.S):
+        warnings.append('Abstract uses a mechanical First, Second, Third sequence.')
+
+
+def _resizeboxes(text):
+    """Yield width, height and the exact extent of the third argument."""
+    for match in re.finditer(r'\\resizebox\*?(?=\s*\{)', text):
+        width = brace_group(text, match.end())
+        height = width and brace_group(text, width[1])
+        content = height and brace_group(text, height[1])
+        if content:
+            yield width[0].strip(), height[0].strip(), content[1] - len(content[0]) - 1, content[1] - 1
+
+
+def _shrunken_displays(text):
+    # Font declarations are scoped by both TeX groups and environments.
+    small = ('small', 'footnotesize', 'scriptsize', 'tiny')
+    sizes = r'\\(?:' + '|'.join(small) + r')\b'
+    local = re.compile(r'(?:\s|\{)*(?:' + sizes + r'|\\resizebox\b)')
+    tokens = re.compile(r'\\(begin|end)\s*\{([^}]+)\}|' + sizes +
+                        r'|\\(?:normalsize|large|Large|LARGE|huge|Huge|begingroup|endgroup)\b|\\.|[{}]')
+    boxes = list(_resizeboxes(text))
+    stack = [False]
+    for token in tokens.finditer(text):
+        if token[1] == 'begin':
+            if re.fullmatch(r'(?:equation|align|gather|multline)\*?', token[2]):
+                if (stack[-1] or local.match(text, token.end())
+                        or any(a <= token.start() < b for _, _, a, b in boxes)):
+                    yield token[2]
+            stack.append(stack[-1] or token[2] in small)
+        elif token[0] in ('{', r'\begingroup'):
+            stack.append(stack[-1])
+        elif token[1] == 'end' or token[0] in ('}', r'\endgroup'):
+            if len(stack) > 1:
+                stack.pop()
+        elif re.fullmatch(sizes, token[0]):
+            stack[-1] = True
+        elif len(token[0]) > 2:
+            stack[-1] = False
+
+
+def audit_typography_and_code_leak(text, errors, warnings):
+    visible = _visible_source(text)
+    visible = '\n\n'.join(s for s in re.split(r'(?<=[.!?。！？])\s+|\n\s*\n', visible)
+                          if not re.search(r'\b(?:reproducibility|code\s+availability)\b', s, re.I))
+    shrink = list(_shrunken_displays(visible))
+    for env in shrink:
+        errors.append(f'Display math shrink in {env}. Use the normal font size without resizing.')
+    stats = dict(display_math_shrink_violations=len(shrink))
+    for command in ('texttt', 'textsc'):
+        count = len(re.findall(r'\\' + command + r'\s*\{', visible))
+        stats[command + '_count'] = count
+        if count:
+            warnings.append(f'Found {count} visible \\{command} command(s). Use the manuscript font.')
+    plain = INLINE.sub(' ', DISPLAY_BLOCK.sub(' ', visible))
+    plain = re.sub(r'\\begin\s*\{math\}.*?\\end\s*\{math\}', ' ', plain, flags=re.S)
+    plain = remove_arguments(plain, r'ensuremath|path|nolinkurl').replace(r'\_', '_')
+    # An adjacent TeX command (e.g. identifier\end{tabular}) is not a Windows path.
+    plain = re.sub(r'[A-Za-z]:(?:\\[\w.-]+)+|[\w.-]*(?:/[\w.-]+)+|\b[\w.-]+\.[a-zA-Z]\w*\b',
+                   ' ', plain)
+    plain = re.sub(r'\\[a-zA-Z]+', ' ', plain)
+    plain = re.sub(r'@[\w:.-]+|\[(?:[\w:.-]+,\s*)*[\w:.-]+\]|\{#[\w:.-]+\}', ' ', plain)
+    names = re.findall(r'(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?![A-Za-z0-9_])', plain)
+    stats['code_identifier_count'] = len(names)
+    if names:
+        warnings.append(f'Found {len(names)} snake_case code identifier(s), including {names[0]}.')
+    return stats
+
+
+def audit_noindent_textbf(text, scope, warnings):
+    text = remove_arguments(remove_blocks(text), r'title|caption|url|href|footnote')
+    text = TABULAR.sub(' ', text)
+    depth = count = 0
+    previous = adjacent = False
+    for part in re.split(r'(\\(?:begin|end)\s*\{(?:itemize|enumerate)\}|\\(?:sub)*section\*?\s*\{[^}]*\})'
+                         r'|\n\s*\n|\\par\b', text):
+        if not part or not part.strip():
+            continue
+        part = part.strip()
+        if re.fullmatch(r'\\(?:begin|end)\s*\{(?:itemize|enumerate)\}', part):
+            depth = max(0, depth + (1 if part.startswith(r'\begin') else -1))
+            previous = False
+        elif not depth:
+            matches = re.findall(r'^[ \t]*\\noindent\s*\\textbf\s*\{', part, re.M)
+            count += len(matches)
+            adjacent |= bool(matches and previous) or len(matches) >= 2
+            previous = bool(matches)
+    if scope == 'paper' and (adjacent or count > 3):
+        warnings.append(r'Repeated \noindent\textbf paragraph headings' + f' ({count} occurrences).')
+    return count
+
+
 def audit_introduction(body, warnings):
     if not (re.search(r'\\begin\s*\{(?:itemize|enumerate)\}', body) or
             re.search(r'\b(?:contributions?|we (?:propose|introduce|develop|formulate|present))\b', prose(body), re.I)):
         warnings.append('Introduction lacks a clear contribution statement or list')
+    lists = []
+    for token in re.finditer(r'\\(begin|end)\s*\{(?:itemize|enumerate)\}|\\item\b\s*', body):
+        if token[1] == 'begin':
+            lists.append([])
+        elif token[1] == 'end' and lists:
+            items = lists.pop()
+            if any(formatted for formatted, _ in items):
+                warnings.append('Introduction contribution list starts an item with textbf/emph.')
+            starts = sum(starts_we for _, starts_we in items)
+            if 0 < starts < len(items):
+                warnings.append('Introduction contribution list has non-parallel We openings.')
+        elif lists and not token[1]:
+            formatted = re.compile(r'\\(?:textbf|emph)\s*\{').match(body, token.end())
+            starts_we = re.compile(r'We\s').match(body, token.end())
+            lists[-1].append((bool(formatted), bool(starts_we)))
+
+
+TABULAR = re.compile(r'\\begin\s*\{(tabular(?:x|\*)?)\}(.*?)\\end\s*\{\1\}', re.S)
+TABLE_RULES = re.compile(r'\\(?:(?:top|mid|bottom)rule\b|hline\b|addlinespace\b|'
+                         r'(?:cmidrule|cline)(?:\([^)]*\))?\s*\{[^}]*\})(?:\s*\[[^\]]*\])?')
+
+
+def _tabular_data(match):
+    content = match[2].lstrip()
+    if match[1] != 'tabular':
+        width = brace_group(content, 0)
+        if not width:
+            return '', []
+        content = content[width[1]:].lstrip()
+    content = re.sub(r'^\[[^\]]*\]\s*', '', content)
+    spec = brace_group(content, 0)
+    if not spec:
+        return '', []
+    body = TABLE_RULES.sub(' ', content[spec[1]:])
+    rows = []
+    for row in re.split(r'\\\\\*?(?:\s*\[[^\]]*\])?|\\tabularnewline\b', body):
+        if row.strip():
+            rows.append([cell.strip() for cell in re.split(r'(?<!\\)&', row)])
+    return spec[0], rows
+
+
+def _numeric_cell(cell):
+    plain = re.sub(r'\\(?:textbf|underline|mathbf|mathrm|text|num)\b|\\[,!%]|[{}$\s%]', '', cell)
+    plain = plain.replace('−', '-')
+    if re.fullmatch(r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)', plain):
+        return Decimal(plain)
+    return None
+
+
+def audit_table_numerics(rows, warnings):
+    if len(rows) < 3:
+        return
+    header = rows[0]
+    ambiguous = any(len(row) != len(header) or any(re.search(r'\\multi(?:row|column)\b', c) for c in row)
+                    for row in rows)
+    for index, label in enumerate(header):
+        if re.search(r'\b(?:params?|parameters?)\b|参数', label, re.I):
+            continue
+        values = []
+        for row in rows[1:]:
+            if len(row) != len(header):
+                continue
+            cell = row[index]
+            if re.search(r'±|\\pm\b', cell):
+                continue
+            number = _numeric_cell(cell)
+            if number is not None:
+                values.append((number, cell))
+        places = {-value.as_tuple().exponent for value, _ in values}
+        if len(places) > 1 and 0 not in places:
+            warnings.append(f'Table column {index + 1} ({label}) has inconsistent decimal precision.')
+        up = bool(re.search(r'↑|\\uparrow\b', label))
+        down = bool(re.search(r'↓|\\downarrow\b', label))
+        if ambiguous or up == down or len(values) < 3:
+            continue
+        ordered = sorted({value for value, _ in values}, reverse=up)
+        for value, cell in values:
+            for rank, mark in enumerate(('textbf', 'underline'), 1):
+                if (re.search(r'\\' + mark + r'\s*\{', cell) and
+                        (len(ordered) < rank or ordered[rank - 1] != value)):
+                    warnings.append(f'Table column {index + 1} ({label}): \\{mark} value {value} '
+                                    f'is not rank {rank}.')
+
+
+def audit_tables_and_numerics(text, warnings):
+    resized = vertical = 0
+    for width, height, start, end in _resizeboxes(text):
+        content = text[start:end]
+        if not re.search(r'\\begin\s*\{(?:table\*?|tabular(?:x|\*)?)\}', content):
+            continue
+        resized += 1
+        wide = False
+        for table in TABULAR.finditer(content):
+            spec, rows = _tabular_data(table)
+            wide |= (any(len(row) > 5 for row in rows) or
+                     len(re.findall(r'[lcrpmbXS]', _top_level(spec))) > 5)
+        hint = (r' Use native \footnotesize with tabular*.' if height == '!' and
+                (width == r'\textwidth' or (wide and width == r'\columnwidth')) else '')
+        warnings.append(r'Table uses \resizebox.' + hint)
+    for table in TABULAR.finditer(text):
+        spec, rows = _tabular_data(table)
+        vertical += spec.count('|')
+        audit_table_numerics(rows, warnings)
+    if vertical:
+        warnings.append(f'Found {vertical} vertical table rule(s). Use booktabs without vertical rules.')
+    return dict(table_resizebox_count=resized, table_vertical_rule_count=vertical)
+
+
+def audit_pdf(path, warnings):
+    stats = dict(cm_fonts_found=[], floats_after_references=0)
+    if path is None:
+        return stats
+    for tool in ('pdffonts', 'pdftotext'):
+        executable = shutil.which(tool)
+        if not executable:
+            continue
+        args = [executable, str(Path(path).resolve())]
+        if tool == 'pdftotext':
+            args.append('-')
+        try:
+            output = subprocess.run(args, capture_output=True, text=True, encoding='utf-8',
+                                    errors='replace', check=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            warnings.append(f'PDF audit failed with {tool}: {exc}')
+            continue
+        if tool == 'pdffonts':
+            fonts = {line.split()[0].split('+')[-1] for line in output.splitlines() if line.strip()}
+            stats['cm_fonts_found'] = sorted(f for f in fonts if re.match(r'CM(?:R|MI|SY|EX|BX|TI)', f))
+            if stats['cm_fonts_found']:
+                warnings.append('Computer Modern fonts in PDF: ' + ', '.join(stats['cm_fonts_found']))
+        else:
+            started = False
+            for page in output.split('\f'):
+                if re.search(r'^[ \t]*(?:r[ \t]*eferences|参考文献)[ \t]*$', page, re.I | re.M):
+                    started = True
+                if started:
+                    stats['floats_after_references'] += len(re.findall(
+                        r'^[ \t]*(?:TABLE[ \t]+|Table[ \t]+|Fig\.[ \t]*)(?:\d+|[IVXLCDM]+)\b', page, re.M))
+            if stats['floats_after_references']:
+                warnings.append('PDF contains float captions on or after the References page.')
+    return stats
 
 
 def audit_experiments(body, warnings):
@@ -1066,7 +1337,7 @@ def validate(path: Path, scope: str = 'paper', bib: Path | None = None,
 
 
 def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sections=None,
-              min_citations=DEFAULT_MIN_CITATIONS, zh_translation=None):
+              min_citations=DEFAULT_MIN_CITATIONS, zh_translation=None, method_name=None, pdf=None):
     if not isinstance(min_citations, int) or isinstance(min_citations, bool) or min_citations < 0:
         raise ValueError('--min-citations must be a non-negative integer')
     raw = path.read_text(encoding='utf-8')
@@ -1081,6 +1352,15 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     total = count_prose_words(text, tex=tex)
     counts = {}
     main_text = _main_text(raw, tex)
+    typography = audit_typography_and_code_leak(main_text, errors, warnings)
+    tables = audit_tables_and_numerics(main_text, warnings)
+    microheadings = audit_noindent_textbf(main_text, scope, warnings)
+    pdf_stats = audit_pdf(pdf, warnings)
+    mentions = 0
+    if scope == 'paper':
+        visible_parts = partition_section_bodies(main_text)
+        mentions = audit_related_work('\n'.join(visible_parts['related work']), method_name, warnings)
+        audit_abstract('\n'.join(visible_parts['abstract']), warnings)
     citations = audit_citations(main_text, tex, scope, total, bib, min_citations, errors, warnings)
     zh_chars = None
     if zh_translation is not None:
@@ -1105,7 +1385,7 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
             if not bodies:
                 errors.append(f'missing required section: {name}')
             elif name == 'introduction':
-                audit_introduction(bodies[0], warnings)
+                audit_introduction('\n'.join(visible_parts[name]), warnings)
             elif name == 'methodology':
                 audit_method(bodies[0], warnings)
             elif name == 'experiments':
@@ -1175,7 +1455,16 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
     elif tex:
         warnings.append('BibTeX keys not checked: pass --bib references.bib')
     if blueprint:
-        planned, core = blueprint_keys(json.loads(blueprint.read_text(encoding='utf-8')))
+        plan = json.loads(blueprint.read_text(encoding='utf-8'))
+        planned, core = blueprint_keys(plan)
+        visible = _visible_source(unwrap_href(main_text)).replace(r'\_', '_')
+        registry = plan.get('module_registry')
+        for module in registry if isinstance(registry, list) else []:
+            aliases = module.get('forbidden_aliases') if isinstance(module, dict) else None
+            if isinstance(aliases, list):
+                for alias in aliases:
+                    if isinstance(alias, str) and alias.strip() and re.search(_whole_word(alias.strip()), visible, re.I):
+                        errors.append(f'Forbidden module alias: {alias}. Use {module.get("acronym", "the registered name")}.')
         for key in sorted(planned - set(labels)):
             errors.append(f'missing blueprint figure/table label: {key}')
         for key in sorted(core - cited):
@@ -1184,7 +1473,9 @@ def _validate(path, scope, bib, venue, blueprint, imitation_report, exemplar_sec
                                   imitation_report_checked=imitation_report is not None,
                                   question_mark_count=questions, display_equation_violations=displays,
                                   zh_translation_checked=zh_translation is not None, zh_char_count=zh_chars,
-                                  max_exemplar_overlap_words=overlap, **citations, **inline)
+                                  related_work_self_mentions=mentions, noindent_textbf_count=microheadings,
+                                  max_exemplar_overlap_words=overlap, **citations, **inline,
+                                  **typography, **tables, **pdf_stats)
 
 
 def main() -> int:
@@ -1199,19 +1490,21 @@ def main() -> int:
     ap.add_argument('--min-citations', type=int, default=DEFAULT_MIN_CITATIONS,
                     help='minimum unique cited references (default: 30, 0 disables the depth gate)')
     ap.add_argument('--zh-translation', type=Path, help='Chinese Markdown translation to audit')
+    ap.add_argument('--method-name', help='method name to flag in Related Work')
+    ap.add_argument('--pdf', type=Path, help='final PDF for optional font and float checks')
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args()
-    for p in (args.draft, args.bib, args.blueprint):
+    for p in (args.draft, args.bib, args.blueprint, args.pdf):
         if p is not None and not p.is_file():
             ap.error(f'file not found: {p}')
     try:
         errors, warnings, stats = _validate(args.draft, args.scope, args.bib, args.venue,
                                             args.blueprint, args.imitation_report, args.exemplar_sections,
-                                            args.min_citations, args.zh_translation)
+                                            args.min_citations, args.zh_translation, args.method_name, args.pdf)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
     if args.json:
-        print(json.dumps(dict(schema_version='3.3', draft=str(args.draft), scope=args.scope, venue=args.venue,
+        print(json.dumps(dict(schema_version='3.4', draft=str(args.draft), scope=args.scope, venue=args.venue,
                               errors=errors, warnings=warnings, error_count=len(errors),
                               warning_count=len(warnings), **stats), ensure_ascii=False))
     else:
@@ -1220,7 +1513,7 @@ def main() -> int:
             for item in items:
                 print(f'{level}: {item}')
         print(f'Summary: {len(errors)} error(s), {len(warnings)} warning(s). Word count: {stats["word_count"]}')
-        print('Source checks only. Scientific validity and rendered layout need separate inspection.')
+        print('Scientific validity and rendered layout need separate inspection.')
     return int(bool(errors))
 
 
