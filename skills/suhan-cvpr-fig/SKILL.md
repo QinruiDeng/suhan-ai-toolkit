@@ -144,7 +144,7 @@ description: >-
    ```bash
    python3 <SKILL_ROOT>/scripts/pptx_toolkit.py audit <out_dir>/<slug>_v1.xxxx.pptx --expected-aspect <aspect> --json
    ```
-   确认 `ok: true`（单张嵌入图片面积占比 `< 45%`，原生形状与可编辑文本段达标，全页显式 `Times New Roman`，**`grad_fill_count == 0`**、**`round_cap_arrow_count == 0`**、**`forbidden_missing_glyphs == 0`**，并复核无顶部重复大标题警告）。
+   确认 `ok: true`（单张嵌入图片面积占比 `< 45%`，原生形状与可编辑文本段达标，全页显式 `Times New Roman`，**`grad_fill_count == 0`**、**`round_cap_arrow_count == 0`**、**`forbidden_missing_glyphs == []`**，并复核无顶部重复大标题警告）。
 3. **多页渲染预览、无损紧裁剪矢量 PDF 导出与 Gemini 视觉终检**：
    ```bash
    # 单页或多页逐页渲染预览

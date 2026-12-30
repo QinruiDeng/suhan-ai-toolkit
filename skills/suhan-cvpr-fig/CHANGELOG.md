@@ -9,7 +9,7 @@
   - 重构 `_shape_svg()` 箭头渲染，采用沿线段单位向量的数学精准回缩算法（`trim = min(2.8 * sw, 0.72 * seg_len)` + `stroke-linecap="butt"` + 锐利燕尾三角 `<marker>`），彻底根治线杆穿透箭尖与虚线毛刺。
 - **扩展多页渲染、紧裁剪纯矢量 PDF 导出与参考色板提取（DualBridge CF-05 / CREST CF-01 & CF-03）**：
   - `pptx_toolkit.py render` 新增 `--slide <1-based>` 与 `--all-slides`；
-  - 新增 `pptx_toolkit.py export-pdf <deck.pptx> --out/--out-dir [--slide|--all-slides] [--tight] [--pad-pt 4] [--svg] [--png] [--json]`，直出无多余白边、零栅格位图、嵌入 `Times New Roman` 的纯矢量 PDF 供 LaTeX `\includegraphics` 嵌入；
+  - 新增 `pptx_toolkit.py export-pdf <deck.pptx> (--out <fig.pdf> | --out-dir <dir> --all-slides) [--slide N] [--tight] [--pad-pt 4] [--svg] [--png] [--json]`，直出无多余白边、零栅格位图、嵌入 `Times New Roman` 的纯矢量 PDF 供 LaTeX `\includegraphics` 嵌入；
   - 新增 `pptx_toolkit.py extract-palette <ref.pptx> --json`，自动提取用户参考 PPT 的填充/描边/字色 Hex 色板。
 - **升级 `audit()` 防坑硬门控与顶会美学规范（CF-01 / CF-03 / CF-04 / CF-05）**：
   - `audit()` 新增 `grad_fill_count == 0`（禁 `a:gradFill`）、`round_cap_arrow_count == 0`（禁 `cap="rnd"`）、`forbidden_missing_glyphs == 0`（拦截 macOS `Times New Roman` 缺字集 `∈⊕⊙∇⌊⌋✓ℝ∅⊥`）与画布顶部重复大标题横幅预警；
