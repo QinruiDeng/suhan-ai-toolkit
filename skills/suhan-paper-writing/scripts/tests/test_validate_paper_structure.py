@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -1053,7 +1054,7 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         self.assertIn(f"Word count: {total}", output)
         report = self.put("report.md", REPORT)
         data = json.loads(subprocess.check_output(cmd + ["--json", "--imitation-report", str(report)]))
-        self.assertEqual(data["schema_version"], "3.3")
+        self.assertEqual(data["schema_version"], "3.4")
         self.assertFalse(data["zh_translation_checked"])
         self.assertIsNone(data["zh_char_count"])
         self.assertEqual(data["min_citations"], 0)
@@ -1155,6 +1156,246 @@ Don't lose fine-grained \emph{words} or 中文. 123 a2 \% stays % hidden
         _, warns_sync = self.check(en_eq_tab, min_citations=0, zh_translation=zh_no_eq_tab)
         self.assertTrue(any("fewer than half the display equations" in w for w in warns_sync))
         self.assertTrue(any("fewer Markdown table blocks" in w for w in warns_sync))
+
+
+    def test_related_work_all_phrases(self):
+        draft = paper().replace('}Related ', '}Our method, our approach, our framework, our proposed. '
+                                'We propose. This paper introduces. In contrast, we. '
+                                'Unlike prior work, we. Unlike prior works, we. ')
+        stats, _, warnings = self.audit(draft, 'paper')
+        self.assertEqual(stats['related_work_self_mentions'], 9)
+        self.assertIn('self-mention', warnings)
+
+    def test_related_work_method_literal_words(self):
+        draft = paper().replace('}Related ', r'}A+B-net, xa+b-Net, A+B-NETs, \cite{a+b-net}. ')
+        stats, _, _ = self.audit(draft, 'paper', method_name='A+B-Net')
+        self.assertEqual(stats['related_work_self_mentions'], 1)
+        self.assertEqual(self.audit(draft, method_name='A+B-Net')[0]['related_work_self_mentions'], 0)
+
+    def test_related_work_section_boundaries(self):
+        draft = paper().replace('Intro.', 'We propose.').replace(
+            '}Related ', r'}\subsection{Our approach to prior results}Our method. ')
+        draft = draft.replace('Results.', 'In contrast, we.')
+        self.assertEqual(self.audit(draft, 'paper')[0]['related_work_self_mentions'], 1)
+
+    def test_typography_visible_regions(self):
+        text = (r'\title{\textsc{Title}}\begin{document}\section{\texttt{Name}}'
+                r'\caption{\textsc{Metric}}\begin{tabular}{cc}\texttt{head}&w\_future\end{tabular}'
+                r'wo_future use_gate with_aux no_mask hard_pilot\end{document}')
+        stats, errors, warnings = self.audit(text)
+        self.assertFalse(errors)
+        self.assertEqual((stats['texttt_count'], stats['textsc_count'], stats['code_identifier_count']), (2, 2, 6))
+        for marker in ('texttt', 'textsc', 'snake_case'):
+            self.assertIn(marker, warnings)
+
+    def test_typography_hidden_and_availability(self):
+        hidden = r'\texttt{w_future} \textsc{Test}'
+        text = '\n'.join(rf'\begin{{{env}}}{hidden}\end{{{env}}}' for env in ('verbatim', 'lstlisting', 'minted'))
+        text += (rf'\url{{{hidden}}} \href{{x}}{{{hidden}}}. For reproducibility, {hidden}. '
+                 rf'Code availability: {hidden}. Normal \texttt{{visible}}.')
+        stats, _, _ = self.audit(text)
+        self.assertEqual((stats['texttt_count'], stats['textsc_count'], stats['code_identifier_count']), (1, 0, 0))
+
+    def test_code_identifiers_exemptions(self):
+        text = (r'$x_y$ \(x_y\) \[x_y\] \begin{equation}x_y\end{equation} \ensuremath{x_y} '
+                r'\label{model_id}\ref{model_id}\citep[see]{ref_key} scripts/train_model.py '
+                r'train\_model.yaml run_config.jsonl ./exp_dir/test_case /data/train_ids '
+                r'\includegraphics{fig_name} https://data/val_set \path{model_dir}')
+        self.assertEqual(self.audit(text)[0]['code_identifier_count'], 0)
+        md = '[@key_name] [cite_key] [paper](file_name) @ref_key \x60code_name\x60 data_set'
+        self.assertEqual(self.audit(md, suffix='.md')[0]['code_identifier_count'], 1)
+
+    def test_display_shrink_environment_wrappers(self):
+        for size in ('small', 'footnotesize', 'scriptsize', 'tiny'):
+            for env in ('equation', 'align', 'gather', 'multline', 'align*'):
+                with self.subTest(size=size, env=env):
+                    text = rf'{{\{size} \begin{{{env}}}x=1\end{{{env}}}}}'
+                    stats, errors, _ = self.audit(text)
+                    self.assertEqual(stats['display_math_shrink_violations'], 1)
+                    self.assertIn('shrink', errors)
+
+    def test_display_shrink_local_and_resize(self):
+        eq = r'\begin{equation}x=1\end{equation}'
+        for text in (r'\resizebox{.8\linewidth}{!}{' + eq + '}',
+                     r'\begin{small}' + eq + r'\end{small}',
+                     r'\begin{equation}\label{eq:x}{\tiny x=1}\end{equation}',
+                     r'\begin{equation}\resizebox{2cm}{!}{$x=1$}\end{equation}'):
+            self.assertEqual(self.audit(text)[0]['display_math_shrink_violations'], 1, text)
+
+    def test_display_shrink_scoping(self):
+        text = (r'{\small A}\begin{table}\footnotesize B\end{table}'
+                r'\resizebox{2cm}{!}{\textbf{C}}\tiny D\normalsize'
+                r'\begin{equation}a=1\end{equation}')
+        stats, errors, _ = self.audit(text)
+        self.assertFalse(errors)
+        self.assertEqual(stats['display_math_shrink_violations'], 0)
+
+    def test_microheading_adjacency_and_scope(self):
+        heading = r'\noindent \textbf{Lead.} Text.'
+        for sep in ('\n\n', r'\par '):
+            draft = paper().replace('Results.', heading + sep + heading)
+            stats, _, warnings = self.audit(draft, 'paper')
+            self.assertEqual(stats['noindent_textbf_count'], 2)
+            self.assertIn('noindent', warnings)
+            self.assertNotIn('noindent', self.audit(draft)[2])
+
+    def test_microheading_threshold_and_nested_lists(self):
+        heading = r'\noindent\textbf{Lead.} Text.'
+        listing = (r'\begin{itemize}\item ' + heading + r'\begin{enumerate}\item ' + heading +
+                   r'\end{enumerate}\item ' + heading + r'\end{itemize}')
+        for n in (0, 3, 4):
+            text = listing + (heading + '\n\nRegular text.\n\n') * n
+            stats, _, warnings = self.audit(paper().replace('Results.', text), 'paper')
+            self.assertEqual(stats['noindent_textbf_count'], n)
+            self.assertEqual('noindent' in warnings, n == 4)
+
+    def test_microheading_excludes_non_paragraphs(self):
+        text = (r'\title{\noindent\textbf{Title}}\caption{\noindent\textbf{Caption}}'
+                r'\begin{tabular}{l}\noindent\textbf{Header}\end{tabular}')
+        self.assertEqual(self.audit(text)[0]['noindent_textbf_count'], 0)
+
+    def test_introduction_emphasis_and_parallelism(self):
+        for env in ('itemize', 'enumerate'):
+            for mark in ('emph', 'textbf'):
+                items = rf'\begin{{{env}}}\item \{mark}{{One}} text.\item We test.\end{{{env}}}'
+                draft = paper().replace('Intro.', items)
+                warnings = self.audit(draft, 'paper')[2]
+                self.assertIn('textbf/emph', warnings)
+                self.assertIn('non-parallel', warnings)
+                self.assertNotIn('non-parallel', self.audit(draft)[2])
+
+    def test_introduction_separate_parallel_lists(self):
+        items = (r'\begin{itemize}\item We test.\item We develop.\end{itemize}'
+                 r'\begin{enumerate}\item The \emph{first}.\item The second.\end{enumerate}')
+        warnings = self.audit(paper().replace('Intro.', items), 'paper')[2]
+        self.assertNotIn('non-parallel', warnings)
+        self.assertNotIn('textbf/emph', warnings)
+
+    def test_abstract_length_boundary(self):
+        for n in (260, 261):
+            draft = paper().replace('Summary.', 'word ' * n + r'中文 $x_i$ \cite{paper}.')
+            self.assertEqual('English words' in self.audit(draft, 'paper')[2], n > 260)
+            self.assertNotIn('English words', self.audit(draft)[2])
+
+    def test_abstract_numeric_token_boundary(self):
+        for n in (7, 8):
+            numbers = [r'12.3\%', '0.452'] * 4
+            draft = paper().replace('Summary.', 'v2 2D x123 ' + ' '.join(numbers[:n]))
+            self.assertEqual('numeric tokens' in self.audit(draft, 'paper')[2], n == 8)
+
+    def test_abstract_bold_sequence(self):
+        draft = paper().replace('Summary.', 'First, A.\nSecond, B. Third, ' + r'\textbf{C}.')
+        warnings = self.audit(draft, 'paper')[2]
+        self.assertIn('Abstract uses \\textbf', warnings)
+        self.assertIn('mechanical', warnings)
+        self.assertNotIn('mechanical', self.audit(draft.replace('Second,', 'Next,'), 'paper')[2])
+
+    def test_resizebox_table_hints(self):
+        for width, columns, hint in (('columnwidth', 5, False), ('columnwidth', 6, True), ('textwidth', 2, True)):
+            text = (r'\resizebox{\linewidth}{!}{\includegraphics{a}}'
+                    rf'\resizebox{{\{width}}}{{!}}{{\begin{{tabular}}{{' + 'c' * columns +
+                    '}' + ' & '.join('X' * columns) + r'\end{tabular}}')
+            stats, _, warnings = self.audit(text)
+            self.assertEqual(stats['table_resizebox_count'], 1)
+            self.assertIn('resizebox', warnings)
+            self.assertEqual('footnotesize' in warnings and 'tabular*' in warnings, hint)
+
+    def test_table_vertical_rules_all_specs(self):
+        for env in ('tabular', 'tabular*', 'tabularx'):
+            width = '' if env == 'tabular' else r'{\textwidth}'
+            text = rf'\begin{{{env}}}{width}[t]{{|p{{2cm}}||c|}}A&B|C\end{{{env}}}'
+            stats, _, warnings = self.audit(text)
+            self.assertEqual(stats['table_vertical_rule_count'], 4)
+            self.assertIn('booktabs', warnings)
+
+    def test_table_precision_and_wrong_ranks(self):
+        table = r"""\begin{tabular}{lcc}
+        \toprule Model & Loss $\downarrow$ & Accuracy ↑ \\
+        \midrule A & \textbf{0.2000} & 90.01\% \\
+        B & \underline{0.10000} & $\underline{92.00}$ \\
+        C & 0.3000 & \textbf{91.00}\% \\
+        \bottomrule\end{tabular}"""
+        warnings = self.audit(table)[2]
+        self.assertEqual(warnings.count('decimal precision'), 1)
+        self.assertEqual(warnings.count('not rank 1'), 2)
+        self.assertEqual(warnings.count('not rank 2'), 2)
+
+    def test_table_correct_ranks_signed_and_ties(self):
+        table = r"""\begin{tabular*}{\linewidth}{lcc}
+        Model & Error ↓ & Gain $\uparrow$ \\
+        A & \textbf{-1.00} & \underline{+1.20} \\
+        B & \underline{-0.20} & \textbf{+1.21} \\
+        C & 0.50 & \textbf{+1.21} \end{tabular*}"""
+        warnings = self.audit(table)[2]
+        self.assertNotIn('rank', warnings)
+        self.assertNotIn('decimal precision', warnings)
+
+    def test_table_precision_exemptions(self):
+        table = r"""\begin{tabularx}{\linewidth}{lccc}
+        ID & Params (M) & Error & Size\\
+        A & 0.1 & 0.10 ± 0.01 & 1 \\
+        B & 0.22 & $0.300\pm 0.1$ & 20 \\
+        C & 0.333 & 0.2 & 300\end{tabularx}"""
+        self.assertNotIn('decimal precision', self.audit(table)[2])
+
+    def test_table_ambiguous_direction_and_short_column(self):
+        for head in ('Score', 'Score ↑↓', r'\multicolumn{1}{c}{Score ↑}', 'Score ↑'):
+            extra = '' if head == 'Score ↑' else r'\\C&3'
+            table = r'\begin{tabular}{lc}Model&' + head + r'\\A&\textbf{1}\\B&2' + extra + r'\end{tabular}'
+            self.assertNotIn('not rank', self.audit(table)[2])
+
+    def test_registry_aliases_main_text_only(self):
+        registry = [{'full_name': 'Feature Unit', 'acronym': 'FU', 'forbidden_aliases': ['F+U', 'Old Unit']},
+                    {'full_name': 'Module', 'acronym': 'M'}]
+        plan = self.put('plan.json', json.dumps({'module_registry': registry}))
+        clean = paper().replace('Results.', r'XF+U Old Units \cite{F+U}\label{Old Unit}\appendix Old Unit.')
+        self.assertFalse(any('alias' in e for e in self.check(clean, blueprint=plan)[0]))
+        errors, _ = self.check(paper().replace('Results.', 'f+u and Old Unit.'), blueprint=plan)
+        self.assertEqual(sum('Forbidden module alias' in e for e in errors), 2)
+
+    def test_pdf_tools_optional(self):
+        with mock.patch.object(validator.shutil, 'which', return_value=None), \
+                mock.patch.object(validator.subprocess, 'run') as run:
+            stats, _, _ = self.audit('Text.', pdf=self.root / 'paper.pdf')
+            run.assert_not_called()
+        self.assertEqual(stats['cm_fonts_found'], [])
+        self.assertEqual(stats['floats_after_references'], 0)
+
+    def test_pdf_subset_fonts_and_references_start_page(self):
+        fonts = ('name type emb\nABCDEF+CMR10 Type1 yes\nCMMI7 Type1 yes\nCMR10 Type1 yes\n'
+                 'CMSY8\nCMEX10\nCMBX10\nCMTI10\nCMSS10\nOtherCMR10')
+        pages = 'Table 1\nSee References.\fTABLE II\nR EFERENCES\n[1] See Fig. 4.\fFig. 2. Demo\nTable 4'
+        warnings = []
+        with mock.patch.object(validator.shutil, 'which', side_effect=lambda name: name), \
+                mock.patch.object(validator.subprocess, 'run', side_effect=[
+                    mock.Mock(stdout=fonts), mock.Mock(stdout=pages)]) as run:
+            stats = validator.audit_pdf(self.root / 'paper.pdf', warnings)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(stats['cm_fonts_found'], sorted('CMR10 CMMI7 CMSY8 CMEX10 CMBX10 CMTI10'.split()))
+        self.assertEqual(stats['floats_after_references'], 3)
+        self.assertEqual(len(warnings), 2)
+
+    def test_pdf_independent_tools_and_chinese_heading(self):
+        warnings = []
+        with mock.patch.object(validator.shutil, 'which', side_effect=lambda name: name), \
+                mock.patch.object(validator.subprocess, 'run', side_effect=[
+                    OSError('tool unavailable'), mock.Mock(stdout='参考文献\nFig. 1. Caption')]):
+            stats = validator.audit_pdf(self.root / 'paper.pdf', warnings)
+        self.assertEqual(stats['floats_after_references'], 1)
+        self.assertTrue(any('pdffonts' in w for w in warnings))
+
+    def test_v34_json_cli(self):
+        draft = self.put('draft.tex', paper().replace('}Related ', '}Model-Z '))
+        pdf = self.put('draft.pdf', '')
+        command = [sys.executable, '-B', str(SCRIPTS / 'validate_paper_structure.py'), str(draft),
+                   '--method-name', 'model-z', '--pdf', str(pdf), '--json', '--min-citations', '0']
+        data = json.loads(subprocess.check_output(command, env={'PATH': ''}))
+        self.assertEqual(data['related_work_self_mentions'], 1)
+        for field in ('texttt_count', 'textsc_count', 'code_identifier_count', 'display_math_shrink_violations',
+                      'noindent_textbf_count', 'table_resizebox_count', 'table_vertical_rule_count',
+                      'floats_after_references'):
+            self.assertEqual(data[field], 0)
+        self.assertEqual(data['cm_fonts_found'], [])
 
 
 if __name__ == "__main__":
