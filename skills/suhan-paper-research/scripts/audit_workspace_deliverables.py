@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Zero-dependency deliverable auditor for suhan-paper-research (v1.0004).
+"""Zero-dependency deliverable auditor for suhan-paper-research (v1.4).
 
 Checks three invariants across a formal research project directory:
 1. Local Markdown links: zero broken relative file links across all active .md files.

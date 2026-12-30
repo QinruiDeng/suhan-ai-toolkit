@@ -3,7 +3,7 @@ name: suhan-paper-research
 description: 普适性（领域无关）科研论文深度调研、跨方向融合选题、双路并发红队审查与顶会全开源落地筛查技能。涵盖 9 步防幻觉调研流程、1–5 大类 × 细分小方向动态聚类、单篇 5 项硬性证据卡、顶会/预印本硬隔离、源码逐仓静态一票否决核验、本地复现日志离线定量诊断、硬件可行性与先证伪后重训立项闸门、v1.xxxx 版本化导出、零断链自动化审计与项目 tmp/ 归档。内置 VLN 21 篇偏数学化前沿精读预设库，并可通过标准接口联动 suhan-ai-team（--fleet 并发）与 suhan-paper-writing。每当用户要求调研任意科研大方向论文、将新方向融入既有研究主线、红队审查选题痛点与开源方案、评估硬件可行性或为开题/投稿 CCF-B 以上论文做文献综述时触发。
 ---
 
-# Suhan Paper Research（v1.0004）— 普适性科研文献调研、红队审查与开源落地方案技能
+# Suhan Paper Research（v1.4）— 普适性科研文献调研、红队审查与开源落地方案技能
 
 吸收市面上 8 款代表性科研 Skill / Deep Research 框架（详参 [references/benchmark_skills_analysis.md](references/benchmark_skills_analysis.md)）与多轮 CCF-A/B 科研选题红队实战方法论（详参 [references/redteam_audit_protocol.md](references/redteam_audit_protocol.md)），适用于**任意科研方向**（具身智能/VLN/VLA、世界模型、3DGS、多模态推理、强化学习、检测分割等）。
 

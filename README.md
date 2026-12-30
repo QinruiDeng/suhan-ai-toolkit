@@ -16,7 +16,7 @@ suhan-ai-toolkit/
 │       └── USER_GUIDE.md         # 使用手册
 └── skills/
     ├── suhan-paper-writing/      # 通用 SOTA 顶会/顶刊论文写作技能 (v3.4：中性 Related Work + 字体/booktabs/表格红队 + 三态中文审阅包 + 183 单测)
-    ├── suhan-paper-research/     # 普适科研文献深度调研、红队审查与全开源落地技能 (v1.0004)
+    ├── suhan-paper-research/     # 普适科研文献深度调研、红队审查与全开源落地技能 (v1.4)
     ├── suhan-ppt-skill/          # 科研论文汇报 PPTX 技能（用户自有模板优先 + 三套 UESTC 备选模板）
     └── suhan-cvpr-fig/           # CVPR/ICLR/NeurIPS 论文主图与模块图闭环绘制 + 原生可编辑 PPTX 与纯矢量 PDF 导出技能 (v1.2)
 ```
@@ -27,7 +27,7 @@ suhan-ai-toolkit/
 |---|---|---|---|
 | **Suhan AI Team** | Plugin (`v2.5.0`) | [plugins/suhan-ai-team](plugins/suhan-ai-team) | Gemini 总指挥同时并发调度单个或多个 GPT-6.3-Astra（默认 `high`），支持 `--fleet` 并发舰队、`--worktree` Git 强隔离与 `--merge` 安全合并、双边省 Token 加速引擎、项目 `tmp/` 归档与标准 Skill 接口 |
 | **Suhan Paper Writing** | Skill (`v3.4`) | [skills/suhan-paper-writing](skills/suhan-paper-writing) | 通用 SOTA 顶会/顶刊论文写作技能（CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE）：核心交付 **`main.tex` + 本机实编 `main.pdf` + 六板块三篇原文并排对比文件 `exemplar_section_comparison.md` + 三态中文审阅包（`main_zh.md` + 同模板双栏 `XeLaTeX/xeCJK` 中文 PDF `build_venue_zh_pdf.py` + `.docx` `export_zh_docx.py`）**（另附论文外 `REFERENCE-AUDIT.md`）；固化 **Related Work 100% 客观中性综述**、**平行 `We <verb>` 贡献**、**Method 极简二句导语与 `module_registry`**、**全局 LaTeX 字体纯净（禁 `\texttt`/`\textsc`/公式缩字号/`pdffonts` 零 CM）**、**纯 `booktabs` 统一字号与防“自拆台”六条实验表格红队铁律**、**原子化「表上图下」双栏浮动体与 `source.zip` 干净解压复编门控**；`validate_paper_structure.py`（183 项纯标准库单测）全链路护航 |
-| **Suhan Paper Research** | Skill (`v1.0004`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研与双路并发红队审查（四源检索 `paper_scout.py` + 顶会/预印本硬隔离 + 源码逐仓一票否决筛查 + 本地复现日志离线定量诊断 + 硬件可行性与先证伪后重训闸门 + 零断链交付审计 `audit_workspace_deliverables.py` + 前代自动归档 `tmp/`，内置 VLN 21 篇预设库） |
+| **Suhan Paper Research** | Skill (`v1.4`) | [skills/suhan-paper-research](skills/suhan-paper-research) | 9 步防幻觉文献调研与双路并发红队审查（四源检索 `paper_scout.py` + 顶会/预印本硬隔离 + 源码逐仓一票否决筛查 + 本地复现日志离线定量诊断 + 硬件可行性与先证伪后重训闸门 + 零断链交付审计 `audit_workspace_deliverables.py` + 前代自动归档 `tmp/`，内置 VLN 21 篇预设库） |
 | **Suhan PPT Skill** | Skill (`v1.2`) | [skills/suhan-ppt-skill](skills/suhan-ppt-skill) | 科研汇报 100% 原生可编辑 PPTX 技能：**用户自有模板优先**直接非破坏式修改（不设默认极简成电蓝），内置 UESTC 三套备选风格、论文溯源术语、纯黑 CVPR 三线表、指标备注、Google Scholar `Times New Roman` 参考文献、**联动 `suhan-cvpr-fig` 嵌入顶会级原生可编辑主图/模块图**、零依赖 OOXML 硬审计与前代迭代自动归档至项目 `tmp/` |
 | **Suhan CVPR Fig** | Skill (`v1.2`) | [skills/suhan-cvpr-fig](skills/suhan-cvpr-fig) | CVPR/ICLR/NeurIPS 顶会论文主图与模块图双轨闭环技能：支持 **Mode A 从零生图（`fig.lingyansci.com` 参考 + GPT Image 2.5 `sunburst`/`flare` + Gemini 7 维质检 + Astra 原生 `.pptx` 重构）** 与 **Mode B 用户自有 `.pptx` 原稿非破坏式精修**；内置 **`T6` Editorial Oral 模板**、**无顶栏大标题 & 去公式墙美学门控**、**箭杆数学回缩防穿透修复**、多页渲染（`render --slide/--all-slides`）、**紧裁剪纯矢量 PDF 导出（`export-pdf --tight`）**、参考色板提取（`extract-palette`）、无损 `merge` 及防渐变/防缺字/防圆帽箭头 OOXML 硬审计（63 项单测） |
 
