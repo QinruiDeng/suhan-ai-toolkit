@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/review-verdict.schema.json",
-  "title": "suhan-paper-experiment v1.0 · Multi-Round Reviewer Committee Verdict Schema (exp_hub/review_verdict_v1.xxxx.json)",
-  "description": "Structured 4-specialist + AC Meta-Synthesizer verdict schema with weighted 100-point rubric, 7 Hard Veto codes, verifiable evidence citations, and 6 deterministic state-machine decisions. Also defines $defs.compatibility_report for exp_hub/compatibility_report_v1.xxxx.json.",
+  "title": "suhan-paper-experiment v1.1 · Dual-Phase Reviewer Committee Verdict Schema (exp_hub/review_verdict_v1.xxxx.json)",
+  "description": "Structured dual-phase reviewer committee verdict schema (v1.1, 100% backward-compatible with v1.0). Supports pre_experiment launch critique (APPROVE_LAUNCH | REVISE_COMBINATION | SWITCH_TO_BACKUP without post-run trial_ids) and post_experiment data-driven top-venue review (4 specialists + AC Meta-Synthesizer, weighted 100-point rubric, 7 Hard Veto codes, verifiable evidence citations, top_venue_readiness, and 6 deterministic state-machine decisions). Also defines $defs.compatibility_report for exp_hub/compatibility_report_v1.xxxx.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,22 +11,15 @@
     "timestamp_utc",
     "round",
     "candidate_id",
-    "stage",
-    "ledger_head_seq",
-    "ledger_head_sha256",
-    "eval_manifest_sha256",
-    "specialist_reviews",
-    "ac_synthesis",
-    "dimension_scores",
-    "aggregate_score",
-    "hard_vetoes_triggered",
-    "decision",
-    "quantitative_checks",
-    "blocking_issues",
-    "next_action_spec"
+    "decision"
   ],
   "properties": {
-    "schema_version": { "const": "1.0" },
+    "schema_version": { "enum": ["1.0", "1.1"] },
+    "review_phase": {
+      "enum": ["pre_experiment", "post_experiment"],
+      "default": "post_experiment",
+      "description": "pre_experiment critiques the backbone+module plan before launching training; post_experiment (default, matching v1.0) audits real ledger data."
+    },
     "version": {
       "type": "string",
       "pattern": "^v[1-9]\\d*\\.\\d{4}$"
@@ -40,31 +33,86 @@
     "global_round": { "type": "integer", "minimum": 1 },
     "candidate_id": { "$ref": "#/$defs/non_empty_string" },
     "stage": {
-      "enum": [
-        "S0_baseline",
-        "S1_sanity",
-        "S2_falsify",
-        "S3_compat",
-        "S4_full_multiseed",
-        "S5_ablation_stress"
+      "oneOf": [
+        { "$ref": "#/$defs/stage_enum" },
+        { "type": "null" }
       ]
     },
-    "ledger_head_seq": { "type": "integer", "minimum": 1 },
-    "ledger_head_sha256": { "$ref": "#/$defs/sha256" },
-    "eval_manifest_sha256": { "$ref": "#/$defs/sha256" },
+    "ledger_head_seq": { "type": ["integer", "null"], "minimum": 0 },
+    "ledger_head_sha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "eval_manifest_sha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "plain_language_summary": {
+      "$ref": "#/$defs/non_empty_string",
+      "description": "Plain-language executive summary of the reviewer judgment, core evidence, and next action."
+    },
+    "why_effective_summary": {
+      "$ref": "#/$defs/non_empty_string",
+      "description": "High-level mechanistic summary explaining why the chosen backbone(s) and innovation modules should work together."
+    },
+    "why_effective_and_solves_painpoints": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/painpoint_effectiveness_rationale" },
+      "description": "Per-painpoint mechanistic explanation of why each module addresses its target painpoint and the planned or observed empirical check."
+    },
+    "compatibility_risks": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/non_empty_string" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["description"],
+            "properties": {
+              "risk_id": { "$ref": "#/$defs/non_empty_string" },
+              "description": { "$ref": "#/$defs/non_empty_string" },
+              "severity": { "enum": ["HIGH", "MEDIUM", "LOW"] },
+              "mitigation": { "$ref": "#/$defs/non_empty_string" },
+              "backup_fallback": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        ]
+      }
+    },
+    "top_venue_attack_rebuttals": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/non_empty_string" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["attack", "rebuttal"],
+            "properties": {
+              "attack": { "$ref": "#/$defs/non_empty_string" },
+              "rebuttal": { "$ref": "#/$defs/non_empty_string" },
+              "verifying_ablation": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        ]
+      }
+    },
+    "top_venue_readiness": {
+      "$ref": "#/$defs/top_venue_readiness"
+    },
     "specialist_reviews": {
       "type": "array",
-      "minItems": 4,
-      "maxItems": 4,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "reviewer_id",
-          "dimension_scores",
           "recommended_decision",
-          "vetoes_raised",
-          "strengths",
           "findings"
         ],
         "properties": {
@@ -89,7 +137,7 @@
           },
           "findings": {
             "type": "array",
-            "items": { "$ref": "#/$defs/finding" }
+            "items": { "$ref": "#/$defs/pre_experiment_finding" }
           }
         }
       }
@@ -151,36 +199,14 @@
     },
     "decision": { "$ref": "#/$defs/decision_enum" },
     "quantitative_checks": {
-      "type": "object",
-      "additionalProperties": true,
-      "required": [
-        "seeds_completed",
-        "min_seeds_required",
-        "git_clean_verified",
-        "eval_manifest_verified",
-        "six_table_rules_ok"
-      ],
-      "properties": {
-        "primary_metric_delta": { "type": ["number", "null"] },
-        "ci95": {
-          "oneOf": [
-            { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
-            { "type": "null" }
-          ]
-        },
-        "p_value": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-        "test_used": { "type": ["string", "null"] },
-        "seeds_completed": { "type": "integer", "minimum": 0 },
-        "min_seeds_required": { "type": "integer", "minimum": 1 },
-        "git_clean_verified": { "type": "boolean" },
-        "eval_manifest_verified": { "type": "boolean" },
-        "compat_passed": { "type": "boolean" },
-        "six_table_rules_ok": { "type": "boolean" }
-      }
+      "oneOf": [
+        { "$ref": "#/$defs/quantitative_checks" },
+        { "type": "null" }
+      ]
     },
     "blocking_issues": {
       "type": "array",
-      "items": { "$ref": "#/$defs/finding" }
+      "items": { "$ref": "#/$defs/pre_experiment_finding" }
     },
     "next_action_spec": {
       "type": "object",
@@ -190,16 +216,7 @@
         "action": { "$ref": "#/$defs/decision_enum" },
         "target_stage": {
           "oneOf": [
-            {
-              "enum": [
-                "S0_baseline",
-                "S1_sanity",
-                "S2_falsify",
-                "S3_compat",
-                "S4_full_multiseed",
-                "S5_ablation_stress"
-              ]
-            },
+            { "$ref": "#/$defs/stage_enum" },
             { "type": "null" }
           ]
         },
@@ -209,6 +226,92 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": { "review_phase": { "const": "pre_experiment" } },
+        "required": ["review_phase"]
+      },
+      "then": {
+        "required": [
+          "plain_language_summary",
+          "why_effective_and_solves_painpoints"
+        ],
+        "properties": {
+          "decision": { "$ref": "#/$defs/pre_experiment_decision_enum" },
+          "why_effective_and_solves_painpoints": { "minItems": 1 },
+          "specialist_reviews": {
+            "items": {
+              "properties": {
+                "recommended_decision": { "$ref": "#/$defs/pre_experiment_decision_enum" }
+              }
+            }
+          },
+          "next_action_spec": {
+            "properties": {
+              "action": { "$ref": "#/$defs/pre_experiment_decision_enum" }
+            }
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "stage",
+          "ledger_head_seq",
+          "ledger_head_sha256",
+          "eval_manifest_sha256",
+          "specialist_reviews",
+          "ac_synthesis",
+          "dimension_scores",
+          "aggregate_score",
+          "hard_vetoes_triggered",
+          "quantitative_checks",
+          "blocking_issues",
+          "next_action_spec"
+        ],
+        "properties": {
+          "stage": { "$ref": "#/$defs/post_experiment_stage_enum" },
+          "ledger_head_seq": { "type": "integer", "minimum": 1 },
+          "ledger_head_sha256": { "$ref": "#/$defs/sha256" },
+          "eval_manifest_sha256": { "$ref": "#/$defs/sha256" },
+          "decision": { "$ref": "#/$defs/post_experiment_decision_enum" },
+          "quantitative_checks": { "type": "object" },
+          "specialist_reviews": {
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "required": [
+                "reviewer_id",
+                "dimension_scores",
+                "recommended_decision",
+                "vetoes_raised",
+                "strengths",
+                "findings"
+              ],
+              "properties": {
+                "recommended_decision": { "$ref": "#/$defs/post_experiment_decision_enum" },
+                "findings": {
+                  "items": { "$ref": "#/$defs/finding" }
+                }
+              }
+            }
+          },
+          "blocking_issues": {
+            "items": { "$ref": "#/$defs/finding" }
+          },
+          "next_action_spec": {
+            "properties": {
+              "action": { "$ref": "#/$defs/post_experiment_decision_enum" },
+              "target_stage": {
+                "oneOf": [
+                  { "$ref": "#/$defs/post_experiment_stage_enum" },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": { "decision": { "const": "PASS" } },
@@ -231,6 +334,11 @@
           "ac_synthesis": {
             "properties": {
               "unresolved_major_count": { "const": 0 }
+            }
+          },
+          "top_venue_readiness": {
+            "properties": {
+              "ready_for_top_venue": { "const": true }
             }
           }
         }
@@ -258,7 +366,37 @@
         "VETO_INCOMPLETE_EVIDENCE"
       ]
     },
-    "decision_enum": {
+    "stage_enum": {
+      "enum": [
+        "pre_experiment",
+        "S0_baseline",
+        "S1_sanity",
+        "S2_full_ablation",
+        "S2_falsify",
+        "S3_compat",
+        "S4_full_multiseed",
+        "S5_ablation_stress"
+      ]
+    },
+    "post_experiment_stage_enum": {
+      "enum": [
+        "S0_baseline",
+        "S1_sanity",
+        "S2_full_ablation",
+        "S2_falsify",
+        "S3_compat",
+        "S4_full_multiseed",
+        "S5_ablation_stress"
+      ]
+    },
+    "pre_experiment_decision_enum": {
+      "enum": [
+        "APPROVE_LAUNCH",
+        "REVISE_COMBINATION",
+        "SWITCH_TO_BACKUP"
+      ]
+    },
+    "post_experiment_decision_enum": {
       "enum": [
         "PASS",
         "TUNE_HYPERPARAMS",
@@ -267,6 +405,82 @@
         "PIVOT_CANDIDATE",
         "ABORT_ESCALATE"
       ]
+    },
+    "decision_enum": {
+      "enum": [
+        "PASS",
+        "TUNE_HYPERPARAMS",
+        "DIAGNOSE_COMPATIBILITY",
+        "REDESIGN_MODULE",
+        "PIVOT_CANDIDATE",
+        "ABORT_ESCALATE",
+        "APPROVE_LAUNCH",
+        "REVISE_COMBINATION",
+        "SWITCH_TO_BACKUP"
+      ]
+    },
+    "painpoint_effectiveness_rationale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["painpoint_id", "module_name", "mechanism_why_effective"],
+      "properties": {
+        "painpoint_id": { "$ref": "#/$defs/non_empty_string" },
+        "module_name": { "$ref": "#/$defs/non_empty_string" },
+        "mechanism_why_effective": { "$ref": "#/$defs/non_empty_string" },
+        "empirical_check": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "top_venue_readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ready_for_top_venue",
+        "target_venue",
+        "accept_bar_assessment",
+        "remaining_gaps"
+      ],
+      "properties": {
+        "ready_for_top_venue": { "type": "boolean" },
+        "target_venue": { "$ref": "#/$defs/non_empty_string" },
+        "accept_bar_assessment": { "$ref": "#/$defs/non_empty_string" },
+        "remaining_gaps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        }
+      }
+    },
+    "quantitative_checks": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "seeds_completed",
+        "min_seeds_required",
+        "git_clean_verified",
+        "eval_manifest_verified",
+        "six_table_rules_ok"
+      ],
+      "properties": {
+        "primary_metric_delta": { "type": ["number", "null"] },
+        "ci95": {
+          "oneOf": [
+            { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+            { "type": "null" }
+          ]
+        },
+        "p_value": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "test_used": { "type": ["string", "null"] },
+        "seeds_completed": { "type": "integer", "minimum": 0 },
+        "min_seeds_required": { "type": "integer", "minimum": 1 },
+        "git_clean_verified": { "type": "boolean" },
+        "eval_manifest_verified": { "type": "boolean" },
+        "compat_passed": { "type": "boolean" },
+        "six_table_rules_ok": { "type": "boolean" }
+      }
     },
     "dimension_scores": {
       "type": "object",
@@ -286,8 +500,8 @@
         "venue_competitiveness_writing_readiness": { "type": "number", "minimum": 1.0, "maximum": 10.0 }
       }
     },
-    "finding": {
-      "description": "Every critique MUST bind to verifiable trial_ids, log_refs, or code_refs.",
+    "pre_experiment_finding": {
+      "description": "Pre-experiment critique item; does not require post-run trial_ids/log_refs/code_refs before training begins.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -295,9 +509,6 @@
         "severity",
         "claim_affected",
         "description",
-        "trial_ids",
-        "log_refs",
-        "code_refs",
         "required_action"
       ],
       "properties": {
@@ -332,13 +543,26 @@
           "type": "array",
           "items": { "$ref": "#/$defs/non_empty_string" }
         },
+        "paper_refs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
         "required_action": { "$ref": "#/$defs/non_empty_string" },
         "resolved": { "type": "boolean", "default": false }
-      },
-      "anyOf": [
-        { "properties": { "trial_ids": { "minItems": 1 } } },
-        { "properties": { "log_refs": { "minItems": 1 } } },
-        { "properties": { "code_refs": { "minItems": 1 } } }
+      }
+    },
+    "finding": {
+      "description": "Post-experiment critique: MUST bind to verifiable trial_ids, log_refs, or code_refs.",
+      "allOf": [
+        { "$ref": "#/$defs/pre_experiment_finding" },
+        {
+          "required": ["trial_ids", "log_refs", "code_refs"],
+          "anyOf": [
+            { "properties": { "trial_ids": { "minItems": 1 } } },
+            { "properties": { "log_refs": { "minItems": 1 } } },
+            { "properties": { "code_refs": { "minItems": 1 } } }
+          ]
+        }
       ]
     },
     "compatibility_report": {
@@ -356,7 +580,8 @@
         "blocking_incompatibilities"
       ],
       "properties": {
-        "schema_version": { "const": "1.0" },
+        "schema_version": { "enum": ["1.0", "1.1"] },
+        "experiment_mode": { "enum": ["full_train_first", "proxy_then_full"] },
         "version": { "type": "string", "pattern": "^v[1-9]\\d*\\.\\d{4}$" },
         "timestamp_utc": { "type": "string", "format": "date-time" },
         "ok": { "type": "boolean" },
@@ -396,7 +621,8 @@
             "optimization_stability": { "$ref": "#/$defs/compat_check_result" },
             "painpoint_net_rescue": { "$ref": "#/$defs/compat_check_result" },
             "vram_latency_pareto": { "$ref": "#/$defs/compat_check_result" },
-            "minimal_falsification_gate": { "$ref": "#/$defs/compat_check_result" }
+            "minimal_falsification_gate": { "$ref": "#/$defs/compat_check_result" },
+            "full_training_ablation_gate": { "$ref": "#/$defs/compat_check_result" }
           }
         },
         "overall_compatible": { "type": "boolean" },

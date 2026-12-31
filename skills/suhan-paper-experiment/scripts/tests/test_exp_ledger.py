@@ -518,6 +518,195 @@ class ExpLedgerTests(unittest.TestCase):
         self.assertEqual(out["files"][0]["path"], "eval_pkg/score.py")
         self.assertTrue(out_manifest.is_file())
 
+    def test_v11_init_charter_full_train_first_and_rich_fields(self):
+        self.init_hub(
+            schema_version="1.1",
+            experiment_mode="full_train_first",
+            backbones=[
+                {"backbone_id": "BB-1", "role": "primary", "name": "NavBackbone-7B", "full_train_est_hours": 12.0, "est_vram_gb": 18.5},
+                {"backbone_id": "BB-2", "role": "cross_backbone", "name": "NavBackbone-4B", "full_train_est_hours": 6.0},
+            ],
+            painpoint_targets=[
+                {
+                    "painpoint_id": "PP-1",
+                    "description": "Long-horizon drift",
+                    "one_sentence_summary": "长程导航容易跑偏且终点不刹车。",
+                    "primary_method": {"name": "GeoGate", "acronym": "GG", "plain_intuition": "引入局部几何门控校准"},
+                    "backup_methods": [
+                        {"name": "MemBridge", "acronym": "MB"},
+                        "RuleStopFallback",
+                    ],
+                    "metric_name": "sr",
+                    "target_min_gain": 0.03,
+                }
+            ],
+            combination_plan={
+                "assembled_name": "NavBridge-Full",
+                "backbone_ids": ["BB-1", "BB-2"],
+                "module_ids": ["GeoGate"],
+                "full_training_ablation_steps": [
+                    {"step_id": "A0", "label": "Pure Backbone", "stage": "S0_baseline", "full_training": True},
+                    {"step_id": "A1", "label": "+ GeoGate", "stage": "S2_full_ablation", "full_training": True},
+                ],
+                "backup_combinations": [{"name": "Backup-MemBridge"}],
+            },
+            pre_experiment_review={
+                "review_phase": "pre_experiment",
+                "why_effective_summary": "GeoGate 直接针对局部停机与偏移痛点。",
+                "per_painpoint_rationale": [{"painpoint_id": "PP-1", "mechanism_why_effective": "通过空间门控消除漂移"}],
+                "compatibility_risks": [{"description": "梯度幅值差异", "mitigation": "Pre-Norm 对齐"}],
+                "top_venue_attack_rebuttals": [{"attack": "是否仅靠加参数", "rebuttal": "做全量等参对照"}],
+                "verdict": "APPROVE_LAUNCH",
+                "plain_language_summary": "方案逻辑自洽，批准启动完整全量训练。",
+            },
+        )
+        saved = json.loads((self.hub / "experiment_charter.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["experiment_mode"], "full_train_first")
+        self.assertEqual(len(saved["backbones"]), 2)
+        state = json.loads((self.hub / "goal_state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["experiment_mode"], "full_train_first")
+
+    def test_v11_init_charter_rejects_invalid_v11_fields(self):
+        cpath = self.ws / "bad_v11.json"
+
+        bad_mode = make_charter(self.ws, experiment_mode="magic_mode")
+        cpath.write_text(json.dumps(bad_mode), encoding="utf-8")
+        rc1, out1 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc1, 2)
+        self.assertIn("experiment_mode", out1["error"])
+
+        dup_bb = make_charter(
+            self.ws,
+            backbones=[
+                {"backbone_id": "BB-1", "role": "primary", "name": "A"},
+                {"backbone_id": "BB-1", "role": "secondary", "name": "B"},
+            ],
+        )
+        cpath.write_text(json.dumps(dup_bb), encoding="utf-8")
+        rc2, out2 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc2, 2)
+        self.assertIn("Duplicate backbone_id", out2["error"])
+
+        bad_pr = make_charter(self.ws, pre_experiment_review={"review_phase": "pre_experiment", "verdict": "PASS"})
+        cpath.write_text(json.dumps(bad_pr), encoding="utf-8")
+        rc3, out3 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc3, 2)
+        self.assertIn("pre_experiment_review.verdict", out3["error"])
+
+    def test_v11_s2_full_ablation_and_full_training_true_record_and_verify(self):
+        self.init_hub(experiment_mode="full_train_first")
+        l1 = self.write_log("s1.log", "smoke ok\n")
+        l2 = self.write_log("s2_full.log", "full ablation ok\n")
+        rc1, _ = self.record_entry(
+            make_entry(l1, trial_id="T-S1", stage="S1_sanity", trial_role="candidate", split="train", full_training=False)
+        )
+        self.assertEqual(rc1, 0)
+        rc2, r2 = self.record_entry(
+            make_entry(
+                l2,
+                trial_id="T-S2F",
+                parent_trial_id="T-S1",
+                stage="S2_full_ablation",
+                trial_role="ablation",
+                active_modules=["GeoGate"],
+                full_training=True,
+            )
+        )
+        self.assertEqual(rc2, 0, r2)
+        vrc, vout = self.run_cli("verify", "--hub", str(self.hub))
+        self.assertEqual(vrc, 0, vout)
+        self.assertTrue(vout["ok"])
+
+    def test_v11_full_training_false_rejected_on_core_stages_in_record_and_verify(self):
+        self.init_hub(experiment_mode="full_train_first")
+        for st in ("S2_full_ablation", "S3_compat", "S4_full_multiseed", "S5_ablation_stress"):
+            lp = self.write_log(f"bad_{st}.log")
+            rc, out = self.record_entry(
+                make_entry(lp, trial_id=f"T-{st}", stage=st, trial_role="candidate", full_training=False)
+            )
+            self.assertEqual(rc, 1, out)
+            self.assertIn("FULL_TRAINING_REQUIRED", out["error"])
+
+        # Direct tampered/bypassed JSONL entry with full_training=False must also be caught by verify
+        lp_ok = self.write_log("bypass.log")
+        raw = make_entry(lp_ok, trial_id="T-BAD-VER", stage="S2_full_ablation", trial_role="ablation", full_training=False)
+        raw["schema_version"] = "1.0"
+        raw["seq"] = 1
+        raw["prev_entry_sha256"] = ledger.GENESIS_HASH
+        raw["timestamp_utc"] = "2026-12-31T00:00:00Z"
+        raw["log_sha256"] = ledger.sha256_file(self.hub / "logs" / "bypass.log")
+        raw["hyperparams_hash"] = ledger.sha256_bytes(ledger.canonical_json_bytes(raw["hyperparams"]))
+        raw["config_signature"] = ledger.compute_config_signature(raw, raw["hyperparams_hash"])
+        raw["entry_sha256"] = ledger.compute_entry_sha256(raw)
+        (self.hub / "experiment_ledger.jsonl").write_text(
+            ledger.canonical_json_bytes(raw).decode("utf-8") + "\n", encoding="utf-8"
+        )
+        vrc, vout = self.run_cli("verify", "--hub", str(self.hub))
+        self.assertEqual(vrc, 1)
+        self.assertTrue(any(v["code"] == "FULL_TRAINING_REQUIRED" for v in vout["violations"]), vout)
+
+    def test_v11_proxy_then_full_mode_allows_s2_falsify_non_full_but_rejects_s2_full_ablation_non_full(self):
+        self.init_hub(experiment_mode="proxy_then_full")
+        l1 = self.write_log("falsify.log")
+        rc_ok, out_ok = self.record_entry(
+            make_entry(l1, trial_id="T-FALS", stage="S2_falsify", trial_role="candidate", full_training=False)
+        )
+        self.assertEqual(rc_ok, 0, out_ok)
+
+        l2 = self.write_log("s2_bad.log")
+        rc_bad, out_bad = self.record_entry(
+            make_entry(l2, trial_id="T-S2BAD", stage="S2_full_ablation", trial_role="ablation", full_training=False)
+        )
+        self.assertEqual(rc_bad, 1, out_bad)
+        self.assertIn("FULL_TRAINING_REQUIRED", out_bad["error"])
+
+    def test_v11_goal_checkpoint_plain_chinese_and_zero_jargon_leak(self):
+        gb = make_charter(self.ws)["goal_budget"]
+        gb["require_human_approval_before_test_unlock"] = True
+        self.init_hub(
+            experiment_mode="full_train_first",
+            backbones=[
+                {"backbone_id": "BB-1", "role": "primary", "name": "NavBackbone-7B"},
+                {"backbone_id": "BB-2", "role": "cross_backbone", "name": "NavBackbone-4B"},
+            ],
+            combination_plan={"assembled_name": "NavBridge-Full", "backbone_ids": ["BB-1"], "module_ids": ["GeoGate"]},
+            goal_budget=gb,
+        )
+        rc, out = self.run_cli(
+            "state",
+            "--hub",
+            str(self.hub),
+            "--update",
+            '{"stage":"S4_full_multiseed","status":"RUNNING","last_verdict":"TUNE_HYPERPARAMS"}',
+            "--write-checkpoint",
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["status"], "PAUSED_FOR_TEST_UNLOCK")
+        cp_text = Path(out["checkpoint_path"]).read_text(encoding="utf-8")
+        self.assertLess(len(cp_text.splitlines()), 150)
+        for required_zh in ("实验进度简报", "当前进度", "正在验证的基座与创新组合", "已消耗预算", "最新审稿结论", "下一步动作", "NavBackbone-7B", "NavBridge-Full"):
+            self.assertIn(required_zh, cp_text)
+        for banned_jargon in (
+            "PAUSED_FOR_TEST_UNLOCK",
+            "BUDGET_EXHAUSTED_SAFE_STOP",
+            "eval_manifest_sha256",
+            "VETO_",
+            "tried_signatures",
+            "S2_falsify",
+            "S4_full_multiseed",
+        ):
+            self.assertNotIn(banned_jargon, cp_text, f"internal jargon '{banned_jargon}' leaked into goal_checkpoint.md")
+
+    def test_v11_legacy_v10_omitted_full_training_remains_valid(self):
+        self.init_hub()
+        lp = self.write_log("legacy_s3.log")
+        entry = make_entry(lp, trial_id="T-LEG", stage="S3_compat", trial_role="candidate")
+        self.assertNotIn("full_training", entry)
+        rc, out = self.record_entry(entry)
+        self.assertEqual(rc, 0, out)
+        vrc, vout = self.run_cli("verify", "--hub", str(self.hub))
+        self.assertEqual(vrc, 0, vout)
+
 
 if __name__ == "__main__":
     unittest.main()

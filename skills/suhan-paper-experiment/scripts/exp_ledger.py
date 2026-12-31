@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Append-only tamper-evident experiment ledger & /goal state machine (v1.0).
+"""Append-only tamper-evident experiment ledger & /goal state machine (v1.1).
 
 Pure Python 3.9+ stdlib only. Zero third-party dependencies.
 Exit codes: 0 = pass/success, 1 = gate/audit/integrity failure, 2 = invalid input/schema.
@@ -21,14 +21,26 @@ import tempfile
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1")
+VALID_EXPERIMENT_MODES = ("full_train_first", "proxy_then_full")
+DEFAULT_EXPERIMENT_MODE = "full_train_first"
+VALID_BACKBONE_ROLES = ("primary", "secondary", "cross_backbone")
+VALID_PRE_REVIEW_VERDICTS = ("APPROVE_LAUNCH", "REVISE_COMBINATION", "SWITCH_TO_BACKUP")
 VALID_STAGES = (
     "S0_baseline",
     "S1_sanity",
+    "S2_full_ablation",
     "S2_falsify",
     "S3_compat",
     "S4_full_multiseed",
     "S5_ablation_stress",
 )
+FULL_TRAINING_REQUIRED_STAGES = frozenset((
+    "S2_full_ablation",
+    "S3_compat",
+    "S4_full_multiseed",
+    "S5_ablation_stress",
+))
 CLEAN_GIT_REQUIRED_STAGES = frozenset(("S4_full_multiseed", "S5_ablation_stress"))
 VALID_TRIAL_ROLES = (
     "baseline",
@@ -246,8 +258,10 @@ def validate_charter(charter: Any) -> dict[str, Any]:
     if missing:
         raise InputError(f"Charter missing required keys: {', '.join(missing)}")
 
-    if charter["schema_version"] != SCHEMA_VERSION:
-        raise InputError(f"Unsupported charter schema_version: {charter['schema_version']!r} (expected {SCHEMA_VERSION!r})")
+    if charter["schema_version"] not in VALID_SCHEMA_VERSIONS:
+        raise InputError(
+            f"Unsupported charter schema_version: {charter['schema_version']!r} (expected one of {VALID_SCHEMA_VERSIONS})"
+        )
 
     for str_key in ("charter_id", "created_at", "project_name", "repo_root", "hardware_profile_ref"):
         if not isinstance(charter[str_key], str) or not charter[str_key].strip():
@@ -257,8 +271,113 @@ def validate_charter(charter: Any) -> dict[str, Any]:
         raise InputError("Charter field 'upstream_research' must be an object")
     if not isinstance(charter["backbone"], dict) or not str(charter["backbone"].get("name", "")).strip():
         raise InputError("Charter field 'backbone' must be an object with a non-empty 'name'")
+
+    exp_mode = charter.get("experiment_mode", DEFAULT_EXPERIMENT_MODE)
+    if not isinstance(exp_mode, str) or exp_mode not in VALID_EXPERIMENT_MODES:
+        raise InputError(
+            f"Charter field 'experiment_mode' invalid: {exp_mode!r} (expected one of {VALID_EXPERIMENT_MODES})"
+        )
+
+    if charter.get("backbones") is not None:
+        if not isinstance(charter["backbones"], list):
+            raise InputError("Charter field 'backbones' must be a list")
+        seen_bb_ids: set[str] = set()
+        for idx, bb in enumerate(charter["backbones"]):
+            if not isinstance(bb, dict):
+                raise InputError(f"backbones[{idx}] must be an object")
+            bb_id = bb.get("backbone_id")
+            if not isinstance(bb_id, str) or not bb_id.strip():
+                raise InputError(f"backbones[{idx}].backbone_id must be a non-empty string")
+            if bb_id in seen_bb_ids:
+                raise InputError(f"Duplicate backbone_id in backbones: {bb_id}")
+            seen_bb_ids.add(bb_id)
+            if not isinstance(bb.get("name"), str) or not bb["name"].strip():
+                raise InputError(f"backbones[{idx}].name must be a non-empty string")
+            role = bb.get("role", "primary")
+            if role not in VALID_BACKBONE_ROLES:
+                raise InputError(
+                    f"backbones[{idx}].role invalid: {role!r} (expected one of {VALID_BACKBONE_ROLES})"
+                )
+            for num_k in ("full_train_est_hours", "est_vram_gb"):
+                if bb.get(num_k) is not None and (not is_finite_number(bb[num_k]) or float(bb[num_k]) < 0):
+                    raise InputError(f"backbones[{idx}].{num_k} must be a non-negative finite number")
+            for map_k in ("reported_metrics", "repro_tolerance_abs"):
+                if bb.get(map_k) is not None:
+                    if not isinstance(bb[map_k], dict) or not all(is_finite_number(v) for v in bb[map_k].values()):
+                        raise InputError(f"backbones[{idx}].{map_k} must be a dict of finite numbers")
+
     if not isinstance(charter["painpoint_targets"], list):
         raise InputError("Charter field 'painpoint_targets' must be a list")
+    for idx, pp in enumerate(charter["painpoint_targets"]):
+        if not isinstance(pp, dict):
+            raise InputError(f"painpoint_targets[{idx}] must be an object")
+        if pp.get("one_sentence_summary") is not None:
+            if not isinstance(pp["one_sentence_summary"], str) or not pp["one_sentence_summary"].strip():
+                raise InputError(f"painpoint_targets[{idx}].one_sentence_summary must be a non-empty string")
+        pm = pp.get("primary_method")
+        if pm is not None:
+            if isinstance(pm, str):
+                if not pm.strip():
+                    raise InputError(f"painpoint_targets[{idx}].primary_method must be a non-empty string")
+            elif isinstance(pm, dict):
+                if not isinstance(pm.get("name"), str) or not pm["name"].strip():
+                    raise InputError(f"painpoint_targets[{idx}].primary_method.name must be a non-empty string")
+            else:
+                raise InputError(f"painpoint_targets[{idx}].primary_method must be a string or object")
+        bms = pp.get("backup_methods")
+        if bms is not None:
+            if not isinstance(bms, list):
+                raise InputError(f"painpoint_targets[{idx}].backup_methods must be a list")
+            for b_idx, bm in enumerate(bms):
+                if isinstance(bm, str):
+                    if not bm.strip():
+                        raise InputError(
+                            f"painpoint_targets[{idx}].backup_methods[{b_idx}] must be a non-empty string"
+                        )
+                elif isinstance(bm, dict):
+                    if not isinstance(bm.get("name"), str) or not bm["name"].strip():
+                        raise InputError(
+                            f"painpoint_targets[{idx}].backup_methods[{b_idx}].name must be a non-empty string"
+                        )
+                else:
+                    raise InputError(
+                        f"painpoint_targets[{idx}].backup_methods[{b_idx}] must be a string or object"
+                    )
+
+    if charter.get("combination_plan") is not None:
+        cp = charter["combination_plan"]
+        if not isinstance(cp, dict):
+            raise InputError("Charter field 'combination_plan' must be an object")
+        if cp.get("assembled_name") is not None and (
+            not isinstance(cp["assembled_name"], str) or not cp["assembled_name"].strip()
+        ):
+            raise InputError("combination_plan.assembled_name must be a non-empty string")
+        for list_k in ("backbone_ids", "module_ids"):
+            if cp.get(list_k) is not None and (
+                not isinstance(cp[list_k], list) or not all(isinstance(x, str) and x.strip() for x in cp[list_k])
+            ):
+                raise InputError(f"combination_plan.{list_k} must be a list of non-empty strings")
+        for list_k in ("full_training_ablation_steps", "backup_combinations"):
+            if cp.get(list_k) is not None and not isinstance(cp[list_k], list):
+                raise InputError(f"combination_plan.{list_k} must be a list")
+
+    if charter.get("pre_experiment_review") is not None:
+        pr = charter["pre_experiment_review"]
+        if not isinstance(pr, dict):
+            raise InputError("Charter field 'pre_experiment_review' must be an object")
+        if pr.get("review_phase") is not None and pr["review_phase"] != "pre_experiment":
+            raise InputError("pre_experiment_review.review_phase must be 'pre_experiment'")
+        if pr.get("verdict") is not None and pr["verdict"] not in VALID_PRE_REVIEW_VERDICTS:
+            raise InputError(
+                f"pre_experiment_review.verdict invalid: {pr['verdict']!r} (expected one of {VALID_PRE_REVIEW_VERDICTS})"
+            )
+        for str_k in ("why_effective_summary", "plain_language_summary"):
+            if pr.get(str_k) is not None and (not isinstance(pr[str_k], str) or not pr[str_k].strip()):
+                raise InputError(f"pre_experiment_review.{str_k} must be a non-empty string")
+        for list_k in ("per_painpoint_rationale", "compatibility_risks", "top_venue_attack_rebuttals"):
+            if pr.get(list_k) is not None and not isinstance(pr[list_k], list):
+                raise InputError(f"pre_experiment_review.{list_k} must be a list")
+
     if not isinstance(charter["candidate_queue"], list):
         raise InputError("Charter field 'candidate_queue' must be a list")
 
@@ -344,6 +463,7 @@ def validate_charter(charter: Any) -> dict[str, Any]:
         raise InputError("goal_budget.stop_rules must be an object")
 
     result = dict(charter)
+    result["experiment_mode"] = exp_mode
     result["goal_budget"] = normalized_gb
     return result
 
@@ -385,7 +505,7 @@ def compute_entry_sha256(entry: dict[str, Any]) -> str:
 
 
 def compute_config_signature(entry: dict[str, Any], hyperparams_hash: str) -> str:
-    sig_payload = {
+    sig_payload: dict[str, Any] = {
         "active_modules": sorted(str(m) for m in entry["active_modules"]),
         "candidate_id": entry["candidate_id"],
         "git_sha": entry["git"]["sha"],
@@ -395,7 +515,29 @@ def compute_config_signature(entry: dict[str, Any], hyperparams_hash: str) -> st
         "stage": entry["stage"],
         "trial_role": entry["trial_role"],
     }
+    if "full_training" in entry and entry["full_training"] is not None:
+        sig_payload["full_training"] = entry["full_training"]
     return sha256_bytes(canonical_json_bytes(sig_payload))
+
+
+def _check_full_training_policy(entry: dict[str, Any], charter: dict[str, Any] | None) -> str | None:
+    """Enforce FULL_TRAINING_REQUIRED on core stages under full_train_first (or S2_full_ablation)."""
+    if entry.get("full_training") is not False:
+        return None
+    stage = entry.get("stage")
+    if stage not in FULL_TRAINING_REQUIRED_STAGES:
+        return None
+    mode = (
+        charter.get("experiment_mode", DEFAULT_EXPERIMENT_MODE)
+        if isinstance(charter, dict)
+        else DEFAULT_EXPERIMENT_MODE
+    )
+    if mode == "full_train_first" or stage == "S2_full_ablation":
+        return (
+            f"FULL_TRAINING_REQUIRED: full_training=false is forbidden on stage {stage} "
+            f"(experiment_mode={mode!r}; run complete full training or switch mode to 'proxy_then_full' for S2_falsify)"
+        )
+    return None
 
 
 def _probe_live_git(repo_root: Path) -> dict[str, Any]:
@@ -481,48 +623,180 @@ def evaluate_goal_state(state: dict[str, Any], charter: dict[str, Any]) -> tuple
     return updated, alerts + escalation_reasons
 
 
+_STATUS_ZH = {
+    "INIT": "初始化就绪（尚未启动正式训练）",
+    "RUNNING": "实验正常推进中",
+    "PAUSED_FOR_TEST_UNLOCK": "已暂停：等待人工确认后再解锁最终测试集",
+    "HANDOFF_READY": "实验已达顶会标准，可导出论文写作交接包",
+    "ESCALATED_TO_USER": "已安全暂停，需要你拍板确认",
+    "BUDGET_EXHAUSTED_SAFE_STOP": "预算已达安全上限，已自动停机",
+}
+_STAGE_ZH = {
+    "S0_baseline": "阶段 0：基座模型复现与痛点基线摸底",
+    "S1_sanity": "阶段 1：短时工程冒烟自检（查显存与代码无报错）",
+    "S2_full_ablation": "阶段 2：完整全量训练与逐模块消融验证",
+    "S2_falsify": "阶段 2（省卡筛选模式）：轻量对照筛选",
+    "S3_compat": "阶段 3：基座与创新模块深度适配诊断",
+    "S4_full_multiseed": "阶段 4：多随机种子完整全量复核与最终测试",
+    "S5_ablation_stress": "阶段 5：顶会完整对比表、压力测试与收尾审计",
+}
+_MODE_ZH = {
+    "full_train_first": "完整全量训练优先（默认）",
+    "proxy_then_full": "先轻量筛选再全量验证（省卡模式）",
+}
+_VERDICT_ZH = {
+    "PASS": "通过（达到顶会发表水准，可冻结成果）",
+    "TUNE_HYPERPARAMS": "方向有效，建议微调超参数后再复测",
+    "DIAGNOSE_COMPATIBILITY": "发现模块与基座适配问题，需先排查兼容性",
+    "REDESIGN_MODULE": "当前模块设计需重构后再测",
+    "PIVOT_CANDIDATE": "当前方案未达预期，切换至下一备选方案",
+    "ABORT_ESCALATE": "存在阻断性问题，已暂停等待人工裁决",
+    "APPROVE_LAUNCH": "事前评判通过，批准按计划启动全量训练",
+    "REVISE_COMBINATION": "事前评判建议调整模块组合后再启动",
+    "SWITCH_TO_BACKUP": "事前评判建议直接启用备选方案",
+}
+_CAND_STATUS_ZH = {
+    "queued": "待验证",
+    "active": "正在验证",
+    "passed": "已通过",
+    "failed": "未通过",
+    "pivoted": "已切换备选",
+    "deferred": "暂缓",
+}
+
+
+def _humanize_next_action(action: str | None, active_cand_label: str) -> str:
+    if not action:
+        return "按当前实验计划继续推进下一步验证"
+    if action == "run_S0_baseline":
+        return "复现并核验基座模型基准成绩，建立验证集痛点基线"
+    if action.startswith("run_S1_sanity"):
+        return f"先对「{active_cand_label}」做 5 分钟以内工程冒烟检查，确认无显存溢出或代码报错后再启动完整全量训练"
+    if action == "REQUEST_USER_TEST_UNLOCK":
+        return "请核对当前验证集成绩与兼容结论；确认无误后批准解锁最终测试集"
+    if action == "run_S4_test_eval":
+        return "在代码干净无改动的前提下执行多随机种子最终测试集评测"
+    if action == "export_writing_handoff":
+        return "冻结最终代码版本并导出论文写作与画图交接包"
+    if action == "SAFE_STOP_REPORT_USER":
+        return "本次预授权预算已用完，请审阅当前成果后决定是否追加预算或收尾"
+    if action == "ESCALATE_USER":
+        return "已触发安全停机护栏，请审阅提醒事项后决定下一步方向"
+    return str(action)
+
+
+def _humanize_alert(msg: str) -> str:
+    text = str(msg)
+    replacements = (
+        ("max_total_trials reached", "总实验轮次已达上限"),
+        ("max_gpu_hours reached", "GPU 机时已达预算上限"),
+        ("max_wall_hours reached", "实际运行总耗时已达上限"),
+        ("max_consecutive_failures reached", "连续失败次数已达安全停机阈值"),
+        ("max_global_review_rounds reached", "总审稿轮次已达上限"),
+        ("max_test_evals reached", "最终测试集评测次数已达上限"),
+        ("require_human_approval_before_test_unlock", "等待人工确认后再解锁最终测试集"),
+        ("candidate_queue_exhausted", "全部候选方案均已验证完毕，无剩余备选"),
+        ("max_candidates_to_try reached", "可尝试候选方案数量已达上限"),
+    )
+    for src, dst in replacements:
+        text = text.replace(src, dst)
+    return text
+
+
 def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], alerts: list[str]) -> str:
     gb = charter["goal_budget"]
     ep = charter["evaluation_protocol"]
     c = state["counters"]
     b = state["budget_used"]
+    mode = charter.get("experiment_mode", DEFAULT_EXPERIMENT_MODE)
+
+    # Resolve confirmed backbone summary
+    backbones = charter.get("backbones")
+    if isinstance(backbones, list) and backbones:
+        bb_parts = []
+        for bb in backbones:
+            if isinstance(bb, dict) and bb.get("name"):
+                role_zh = {"primary": "主基座", "secondary": "辅助基座", "cross_backbone": "跨基座泛化"}.get(
+                    str(bb.get("role", "primary")), "基座"
+                )
+                bb_parts.append(f"{bb['name']}（{role_zh}）")
+        bb_summary = "；".join(bb_parts) if bb_parts else str(charter["backbone"].get("name", "未命名基座"))
+    else:
+        bb_summary = str(charter["backbone"].get("name", "未命名基座"))
+
+    # Resolve active candidate & combination
+    active_cid = state.get("active_candidate_id")
+    active_cand_obj = next(
+        (item for item in charter["candidate_queue"] if item.get("candidate_id") == active_cid),
+        None,
+    )
+    if active_cand_obj:
+        active_cand_label = f"{active_cand_obj.get('name', active_cid)}（编号 {active_cid}）"
+    elif active_cid:
+        active_cand_label = str(active_cid)
+    else:
+        active_cand_label = "纯基座基线"
+
+    combo_plan = charter.get("combination_plan") if isinstance(charter.get("combination_plan"), dict) else {}
+    combo_name = combo_plan.get("assembled_name")
+    lock_text = "已锁定防篡改测评集" if state.get("eval_manifest_sha256") else "尚未锁定测评集"
+
+    last_verdict = state.get("last_verdict")
+    verdict_zh = _VERDICT_ZH.get(str(last_verdict), str(last_verdict)) if last_verdict else "暂无（尚未进入审稿环节）"
+    halt_reason = state.get("halt_reason")
+    halt_zh = _humanize_alert(halt_reason) if halt_reason else "无"
+    next_step_zh = _humanize_next_action(state.get("next_action"), active_cand_label)
+
     lines = [
-        f"# Goal Checkpoint — {charter['project_name']}",
+        f"# 实验进度简报 — {charter['project_name']}",
         "",
-        f"- **Updated (UTC)**: `{utc_now_iso()}`",
-        f"- **Status**: `{state['status']}` | **Stage**: `{state['stage']}`",
-        f"- **Active Candidate**: `{state.get('active_candidate_id')}` | **Branch**: `{state.get('active_branch')}`",
-        f"- **Current Trial**: `{state.get('current_trial_id')}` | **Best Verified Trial**: `{state.get('best_verified_trial_id')}`",
-        f"- **Eval Manifest SHA-256**: `{state.get('eval_manifest_sha256')}`",
-        f"- **Last Verdict**: `{state.get('last_verdict')}`",
-        f"- **Halt Reason**: `{state.get('halt_reason')}`",
-        f"- **Next Action**: `{state.get('next_action')}`",
+        "## 当前进度",
         "",
-        "## Budget & Counters",
+        f"- **更新时间（UTC）**：{utc_now_iso()}",
+        f"- **当前状态**：{_STATUS_ZH.get(state['status'], state['status'])}",
+        f"- **所处阶段**：{_STAGE_ZH.get(state['stage'], state['stage'])}",
+        f"- **实验策略**：{_MODE_ZH.get(mode, mode)} ｜ **测评防篡改锁**：{lock_text}",
         "",
-        "| Metric | Used | Limit |",
+        "## 正在验证的基座与创新组合",
+        "",
+        f"- **已确定基座**：{bb_summary}",
+        f"- **当前验证方案**：{active_cand_label}" + (f" ｜ **组合名称**：{combo_name}" if combo_name else ""),
+        f"- **代码分支**：{state.get('active_branch') or '尚未切换独立分支'}",
+        f"- **最近一次试次**：{state.get('current_trial_id') or '暂无'} ｜ **当前最佳已验试次**：{state.get('best_verified_trial_id') or '暂无'}",
+        "",
+        "## 已消耗预算与安全余量",
+        "",
+        "| 资源项 | 已使用 | 预算上限 |",
         "| :--- | ---: | ---: |",
-        f"| Total Trials | {c['total_trials']} | {gb['max_total_trials']} |",
-        f"| GPU Hours | {b['gpu_hours']:.3f} | {gb['max_gpu_hours']} |",
-        f"| Wall Hours | {b['wall_hours']:.3f} | {gb['max_wall_hours']} |",
-        f"| Consecutive Failures | {c['consecutive_failures']} | {gb['max_consecutive_failures']} |",
-        f"| Tune Trials (cand) | {c['tune_trials']} | {gb['max_tune_trials_per_candidate']} |",
-        f"| Compat Cycles (cand) | {c['compat_cycles']} | {gb['max_compat_cycles_per_candidate']} |",
-        f"| Redesigns (cand) | {c['redesigns']} | {gb['max_redesigns_per_candidate']} |",
-        f"| Review Rounds (cand / global) | {c['review_rounds_candidate']} / {c['review_rounds_global']} | {gb['max_review_rounds_per_candidate']} / {gb['max_global_review_rounds']} |",
-        f"| Hold-Out Test Evals | {c['test_evals']} | {ep['max_test_evals']} |",
+        f"| 总实验试次 | {c['total_trials']} 次 | {gb['max_total_trials']} 次 |",
+        f"| GPU 机时 | {b['gpu_hours']:.2f} 小时 | {gb['max_gpu_hours']} 小时 |",
+        f"| 实际耗时 | {b['wall_hours']:.2f} 小时 | {gb['max_wall_hours']} 小时 |",
+        f"| 连续失败次数 | {c['consecutive_failures']} 次 | {gb['max_consecutive_failures']} 次 |",
+        f"| 当前方案调参 / 适配排查 / 重构 | {c['tune_trials']} / {c['compat_cycles']} / {c['redesigns']} | {gb['max_tune_trials_per_candidate']} / {gb['max_compat_cycles_per_candidate']} / {gb['max_redesigns_per_candidate']} |",
+        f"| 审稿轮次（当前方案 / 全局） | {c['review_rounds_candidate']} / {c['review_rounds_global']} | {gb['max_review_rounds_per_candidate']} / {gb['max_global_review_rounds']} |",
+        f"| 最终测试集评测次数 | {c['test_evals']} 次 | {ep['max_test_evals']} 次 |",
         "",
-        "## Candidate Queue",
+        "## 候选方案排期状态",
         "",
     ]
     for cand in charter["candidate_queue"]:
+        st_zh = _CAND_STATUS_ZH.get(cand.get("status", "queued"), cand.get("status", "queued"))
         lines.append(
-            f"- `{cand['candidate_id']}` (rank {cand.get('rank', '-')}): **{cand.get('name', '')}** — `{cand.get('status', 'queued')}`"
+            f"- 排序 {cand.get('rank', '-')}｜**{cand.get('name', cand['candidate_id'])}**（{cand['candidate_id']}）：{st_zh}"
         )
+
+    lines.extend([
+        "",
+        "## 最新审稿结论与下一步动作",
+        "",
+        f"- **最新审稿结论**：{verdict_zh}",
+        f"- **暂停或风险说明**：{halt_zh}",
+        f"- **下一步动作**：{next_step_zh}",
+    ])
     if alerts:
-        lines.extend(["", "## Alerts", ""])
+        lines.extend(["", "## 安全提醒", ""])
         for alert in alerts:
-            lines.append(f"- {alert}")
+            lines.append(f"- {_humanize_alert(alert)}")
     return "\n".join(lines) + "\n"
 
 
@@ -552,7 +826,8 @@ def cmd_init_charter(args: argparse.Namespace) -> int:
         active_cand = queued[0]["candidate_id"] if queued else "baseline"
 
     goal_state = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": charter["schema_version"],
+        "experiment_mode": charter["experiment_mode"],
         "status": "INIT",
         "stage": "S0_baseline",
         "active_candidate_id": active_cand,
@@ -590,6 +865,7 @@ def cmd_init_charter(args: argparse.Namespace) -> int:
         "goal_state_path": str(state_dst),
         "ledger_path": str(ledger_path),
         "charter_id": charter["charter_id"],
+        "experiment_mode": charter["experiment_mode"],
         "candidates": len(charter["candidate_queue"]),
         "active_candidate_id": active_cand,
     }
@@ -730,6 +1006,9 @@ def _validate_entry_fields(entry: Any) -> dict[str, Any]:
         raise InputError("entry.log_path must be a non-empty string")
     if not isinstance(entry["notes"], str):
         raise InputError("entry.notes must be a string")
+    if "full_training" in entry and entry["full_training"] is not None:
+        if not isinstance(entry["full_training"], bool):
+            raise InputError("entry.full_training must be a boolean")
 
     return dict(entry)
 
@@ -784,6 +1063,11 @@ def cmd_record(args: argparse.Namespace) -> int:
     # Hard invariant: clean git tree required on S4/S5.
     if entry["stage"] in CLEAN_GIT_REQUIRED_STAGES and entry["git"]["dirty"]:
         raise GateError(f"git.dirty=true is FORBIDDEN for stage {entry['stage']} (VETO_INTEGRITY)")
+
+    # Hard invariant (v1.1): full_training=false is forbidden on core stages under full_train_first (or S2_full_ablation).
+    ft_err = _check_full_training_policy(entry, charter)
+    if ft_err:
+        raise GateError(ft_err)
 
     # Hard invariant: eval_manifest_sha256 must match charter if set in charter.
     charter_ev_hash = charter["evaluation_protocol"].get("eval_manifest_sha256")
@@ -953,6 +1237,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
         # Clean git check on S4/S5.
         if entry["stage"] in CLEAN_GIT_REQUIRED_STAGES and entry["git"]["dirty"]:
             violations.append({"seq": expected_seq, "trial_id": tid, "code": "VETO_INTEGRITY", "message": f"git.dirty=true on {entry['stage']}"})
+
+        # Full-training-first check (v1.1).
+        ft_err = _check_full_training_policy(entry, charter)
+        if ft_err:
+            violations.append({"seq": expected_seq, "trial_id": tid, "code": "FULL_TRAINING_REQUIRED", "message": ft_err})
 
         # Eval manifest lock check.
         if charter_ev_hash and entry["eval_manifest_sha256"] != charter_ev_hash:

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-charter.schema.json",
-  "title": "suhan-paper-experiment v1.0 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
-  "description": "Locked research intake charter, backbone baseline contract, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
+  "title": "suhan-paper-experiment v1.1 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
+  "description": "Locked research intake charter (v1.1, 100% backward-compatible with v1.0), full-train-first experiment mode, single/multi-backbone baseline contracts, plain-language painpoints with primary/backup methods, combination plan, pre-experiment reviewer critique, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,12 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "1.0"
+      "enum": ["1.0", "1.1"]
+    },
+    "experiment_mode": {
+      "enum": ["full_train_first", "proxy_then_full"],
+      "default": "full_train_first",
+      "description": "Default full_train_first validates every core innovation module and ablation via complete full training of Backbone + Innovation Module(s). proxy_then_full is an explicit opt-in fallback when GPU budget forbids full training."
     },
     "charter_id": {
       "$ref": "#/$defs/non_empty_string"
@@ -39,7 +44,7 @@
       "$ref": "#/$defs/non_empty_string"
     },
     "target_venue": {
-      "enum": ["cvpr", "iccv", "eccv", "neurips", "iclr", "icml", "acl", "emnlp", "ieee"]
+      "enum": ["cvpr", "iccv", "eccv", "neurips", "iclr", "icml", "acl", "emnlp", "ieee", "acmmm"]
     },
     "upstream_research": {
       "type": "object",
@@ -110,6 +115,8 @@
         "entry_train_cmd": { "$ref": "#/$defs/non_empty_string" },
         "entry_eval_cmd": { "$ref": "#/$defs/non_empty_string" },
         "config_path": { "$ref": "#/$defs/non_empty_string" },
+        "full_train_est_hours": { "type": ["number", "null"], "minimum": 0 },
+        "est_vram_gb": { "type": ["number", "null"], "minimum": 0 },
         "reported_metrics": {
           "type": "object",
           "additionalProperties": { "type": "number" }
@@ -117,6 +124,64 @@
         "repro_tolerance_abs": {
           "type": "object",
           "additionalProperties": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "backbones": {
+      "description": "Optional v1.1 multi-backbone list (primary + secondary/cross-backbone generalization models) alongside the required primary backbone object.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["backbone_id", "role", "name"],
+        "properties": {
+          "backbone_id": { "$ref": "#/$defs/non_empty_string" },
+          "role": { "enum": ["primary", "secondary", "cross_backbone"] },
+          "name": { "$ref": "#/$defs/non_empty_string" },
+          "paper_ref": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "bib_key": { "type": ["string", "null"] },
+          "repo_url": { "type": ["string", "null"] },
+          "local_commit_sha": {
+            "oneOf": [
+              { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+              { "type": "null" }
+            ]
+          },
+          "entry_train_cmd": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "entry_eval_cmd": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "config_path": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "full_train_est_hours": { "type": ["number", "null"], "minimum": 0 },
+          "est_vram_gb": { "type": ["number", "null"], "minimum": 0 },
+          "reported_metrics": {
+            "type": "object",
+            "additionalProperties": { "type": "number" }
+          },
+          "repro_tolerance_abs": {
+            "type": "object",
+            "additionalProperties": { "type": "number", "minimum": 0 }
+          },
+          "notes": { "type": ["string", "null"] }
         }
       }
     },
@@ -144,8 +209,129 @@
           "baseline_failure_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
           "controllable_upper_bound": { "type": ["number", "null"], "minimum": 0 },
           "target_min_gain": { "type": "number" },
-          "source_ref": { "$ref": "#/$defs/non_empty_string" }
+          "source_ref": { "$ref": "#/$defs/non_empty_string" },
+          "one_sentence_summary": {
+            "$ref": "#/$defs/non_empty_string",
+            "description": "Plain-language one-sentence summary of this painpoint for human-facing experiment plans."
+          },
+          "primary_method": {
+            "$ref": "#/$defs/method_choice",
+            "description": "Primary innovation method targeting this painpoint (string name or structured method spec)."
+          },
+          "backup_methods": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/method_choice" },
+            "description": "Ordered backup/fallback methods targeting this painpoint if the primary method fails full-training validation."
+          }
         }
+      }
+    },
+    "combination_plan": {
+      "description": "Optional v1.1 plan describing how confirmed backbones and selected innovation modules assemble into the full method, its full-training ablation schedule, and backup combinations.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assembled_name", "backbone_ids", "module_ids"],
+      "properties": {
+        "assembled_name": { "$ref": "#/$defs/non_empty_string" },
+        "plain_language_overview": { "$ref": "#/$defs/non_empty_string" },
+        "backbone_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "module_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "full_training_ablation_steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/full_training_ablation_step" }
+        },
+        "backup_combinations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/backup_combination" }
+        }
+      }
+    },
+    "pre_experiment_review": {
+      "description": "Optional v1.1 pre-launch reviewer critique assessing why the confirmed backbone(s) + innovation modules should work and solve each painpoint, compatibility risks, top-venue attack rebuttals, and launch verdict.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "review_phase",
+        "why_effective_summary",
+        "verdict",
+        "plain_language_summary"
+      ],
+      "properties": {
+        "review_phase": { "const": "pre_experiment" },
+        "why_effective_summary": { "$ref": "#/$defs/non_empty_string" },
+        "per_painpoint_rationale": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["painpoint_id", "mechanism_why_effective"],
+                "properties": {
+                  "painpoint_id": { "$ref": "#/$defs/non_empty_string" },
+                  "module_name": { "$ref": "#/$defs/non_empty_string" },
+                  "mechanism_why_effective": { "$ref": "#/$defs/non_empty_string" },
+                  "verification_ablation": { "$ref": "#/$defs/non_empty_string" },
+                  "expected_signal": { "$ref": "#/$defs/non_empty_string" }
+                }
+              }
+            ]
+          }
+        },
+        "compatibility_risks": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["description"],
+                "properties": {
+                  "risk_id": { "$ref": "#/$defs/non_empty_string" },
+                  "description": { "$ref": "#/$defs/non_empty_string" },
+                  "severity": { "enum": ["HIGH", "MEDIUM", "LOW"] },
+                  "mitigation": { "$ref": "#/$defs/non_empty_string" },
+                  "backup_fallback": { "$ref": "#/$defs/non_empty_string" }
+                }
+              }
+            ]
+          }
+        },
+        "top_venue_attack_rebuttals": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["attack", "rebuttal"],
+                "properties": {
+                  "attack": { "$ref": "#/$defs/non_empty_string" },
+                  "rebuttal": { "$ref": "#/$defs/non_empty_string" },
+                  "verifying_ablation": { "$ref": "#/$defs/non_empty_string" }
+                }
+              }
+            ]
+          }
+        },
+        "verdict": {
+          "enum": ["APPROVE_LAUNCH", "REVISE_COMBINATION", "SWITCH_TO_BACKUP"]
+        },
+        "plain_language_summary": { "$ref": "#/$defs/non_empty_string" },
+        "reviewed_at": { "type": "string", "format": "date-time" },
+        "reviewer_report_ref": { "type": ["string", "null"] }
       }
     },
     "candidate_queue": {
@@ -417,10 +603,107 @@
       "type": "string",
       "pattern": "^v[1-9]\\d*\\.\\d{4}$"
     },
+    "method_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/non_empty_string" },
+        "acronym": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "candidate_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "source_paper_ref": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "plain_intuition": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "fallback_trigger": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "method_choice": {
+      "oneOf": [
+        { "$ref": "#/$defs/non_empty_string" },
+        { "$ref": "#/$defs/method_spec" }
+      ]
+    },
+    "full_training_ablation_step": {
+      "oneOf": [
+        { "$ref": "#/$defs/non_empty_string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label"],
+          "properties": {
+            "step_id": { "$ref": "#/$defs/non_empty_string" },
+            "label": { "$ref": "#/$defs/non_empty_string" },
+            "backbone_id": {
+              "oneOf": [
+                { "$ref": "#/$defs/non_empty_string" },
+                { "type": "null" }
+              ]
+            },
+            "active_modules": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/non_empty_string" }
+            },
+            "stage": { "$ref": "#/$defs/stage_enum" },
+            "full_training": { "type": "boolean", "default": true },
+            "purpose": { "$ref": "#/$defs/non_empty_string" },
+            "est_gpu_hours": { "type": ["number", "null"], "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "backup_combination": {
+      "oneOf": [
+        { "$ref": "#/$defs/non_empty_string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "backup_id": { "$ref": "#/$defs/non_empty_string" },
+            "name": { "$ref": "#/$defs/non_empty_string" },
+            "backbone_ids": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/non_empty_string" }
+            },
+            "module_ids": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/non_empty_string" }
+            },
+            "trigger_condition": { "$ref": "#/$defs/non_empty_string" },
+            "plain_rationale": { "$ref": "#/$defs/non_empty_string" }
+          }
+        }
+      ]
+    },
     "stage_enum": {
       "enum": [
         "S0_baseline",
         "S1_sanity",
+        "S2_full_ablation",
         "S2_falsify",
         "S3_compat",
         "S4_full_multiseed",
@@ -449,7 +732,11 @@
         "next_action"
       ],
       "properties": {
-        "schema_version": { "const": "1.0" },
+        "schema_version": { "enum": ["1.0", "1.1"] },
+        "experiment_mode": {
+          "enum": ["full_train_first", "proxy_then_full"],
+          "default": "full_train_first"
+        },
         "status": {
           "enum": [
             "INIT",
@@ -532,7 +819,10 @@
                 "DIAGNOSE_COMPATIBILITY",
                 "REDESIGN_MODULE",
                 "PIVOT_CANDIDATE",
-                "ABORT_ESCALATE"
+                "ABORT_ESCALATE",
+                "APPROVE_LAUNCH",
+                "REVISE_COMBINATION",
+                "SWITCH_TO_BACKUP"
               ]
             },
             { "type": "null" }

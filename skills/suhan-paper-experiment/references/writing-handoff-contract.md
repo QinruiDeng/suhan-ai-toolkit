@@ -1,6 +1,6 @@
-# 写作与顶会架构图下游交接契约（`suhan-paper-writing v3.4` & `suhan-cvpr-fig v1.2`）
+# 写作与顶会架构图下游交接契约（`suhan-paper-writing v3.4` & `suhan-cvpr-fig v1.2`，`v1.1`）
 
-> 本契约确保 `suhan-paper-experiment v1.0` 产出的 `<exp_workspace>/exp_hub/writing_handoff/` 交付包与下游 `suhan-paper-writing`（`v3.4`）及 `suhan-cvpr-fig`（`v1.2`）**1:1 零摩擦对接**，从源头彻底消除“实验数据缺项、表格自拆台、命名不一致、LaTeX 字体泄漏与编造数字”五大返工根源。Schema 见 [writing-handoff.schema.json](../templates/writing-handoff.schema.json)，导出与审计由 [exp_handoff.py](../scripts/exp_handoff.py) 与 [exp_gate.py](../scripts/exp_gate.py) 执行。
+> 本契约确保 `suhan-paper-experiment v1.1` 产出的 `<exp_workspace>/exp_hub/writing_handoff/` 交付包与下游 `suhan-paper-writing`（`v3.4`）及 `suhan-cvpr-fig`（`v1.2`）**1:1 零摩擦对接**，完整携带 `v1.1` 新增的全量训练溯源标记（`S2_full_ablation` / `full_training`）、多基座清单（`backbones[]`）与事后顶会录用线评估（`top_venue_readiness`），从源头彻底消除“实验数据缺项、表格自拆台、命名不一致、LaTeX 字体泄漏与编造数字”五大返工根源。Schema 见 [writing-handoff.schema.json](../templates/writing-handoff.schema.json)，导出与审计由 [exp_handoff.py](../scripts/exp_handoff.py) 与 [exp_gate.py](../scripts/exp_gate.py) 执行。
 
 ---
 
@@ -9,15 +9,17 @@
 ```text
 <exp_workspace>/
 ├── exp_hub/
-│   ├── experiment_ledger.jsonl              # 防篡改原始试次账本（被写作 Stage 0 自动发现）
-│   ├── review_verdict_v1.xxxx.json          # 终审 PASS 裁决凭证
+│   ├── experiment_charter.json              # 机读实验契约（含 experiment_mode、backbones[]、combination_plan）
+│   ├── experiment_ledger.jsonl              # 防篡改原始试次账本（含 S2_full_ablation 与 full_training 标志）
+│   ├── review_verdict_v1.xxxx.json          # 事后终审 PASS 机读裁决（含 top_venue_readiness）
+│   ├── experiment_review_report_v1.xxxx.md  # 面向用户的通俗中文审稿与顶会评判报告（排除出 source.zip）
 │   └── writing_handoff/
-│       ├── experiment_handoff.json          # 主实证契约：最终骨干+模块、三态证据清单、局限与负结果
+│       ├── experiment_handoff.json          # 主实证契约：最终基座+模块、三态证据清单、局限与负结果
 │       ├── module_registry.json             # 直接嵌入 writing_blueprint.json 的唯一模块命名表
 │       ├── table_blueprints.json            # 全部已通过六条表格红队预检的表格结构蓝图
 │       ├── figure_blueprints.json           # 对齐 7 类 viz_gap_signals 与 9 类顶会图规范的图表蓝图
 │       ├── cvpr_fig_fact_sheet.md           # suhan-cvpr-fig v1.2 Phase 0 五项事实表 + 符号表
-│       ├── EXPERIMENT-AUDIT.md              # 端到端数字溯源表（自动排除出英文投稿 source.zip）
+│       ├── EXPERIMENT-AUDIT.md              # 端到端数字溯源表（含全量训练/多基座/顶会就绪摘要，排除出 source.zip）
 │       ├── tables/                          # 纯 booktabs 预渲染 LaTeX 片段（tab_main.tex, tab_ablation.tex, ...）
 │       ├── csv/                             # 从已验证账本派生的干净绘图 CSV（自动被 repo_analyzer 识别）
 │       └── figures/                         # 可选：plot_figures_optional.py 导出的零 CM 字体矢量 PDF/PNG
@@ -26,6 +28,7 @@
 ```
 
 - **自动发现卫生协同**：`suhan-paper-writing` 的 `repo_analyzer.py` 自动跳过 `tmp/` 与 `.ask-sol/`，并扫描含 `result|metric|score|eval|report` 路径的 `.csv`/`.json`/`.jsonl`；将最终干净数据落盘在 `exp_hub/writing_handoff/csv/*.csv` 且旧版统一移入 `tmp/suhan-paper-experiment/`，可保证下游 Stage 0 零误报精准摄取。
+- **`v1.1` 审计增强**：`exp_handoff.py export` 与 `audit` 全面兼容 `S2_full_ablation` 阶段、`full_training` 布尔溯源、`backbones[]` 多基座（`primary` / `secondary` / `cross_backbone`）及终审 `top_venue_readiness` 结论，并在 `EXPERIMENT-AUDIT.md` 中清晰汇总每组表格数字是否来自完整全量训练，以及目标顶会录用线核验状态。
 
 ---
 
@@ -35,12 +38,12 @@
 
 | 证据状态枚举 | 中文定义 | 准入硬要求 | 下游写作允许用途 |
 | :--- | :--- | :--- | :--- |
-| **`measured`** | 已有实测数值 | 必须绑定已通过 `exp_ledger.py verify` 的 `trial_id` + `git.sha` + `log_path` + `log_sha256` + 真实 `(dataset, split, seed, hardware)`，禁止 `NaN`/插值/补零 | 可直接进入主表、消融表、压力表与矢量图 |
+| **`measured`** | 已有实测数值 | 必须绑定已通过 `exp_ledger.py verify` 的 `trial_id` + `git.sha` + `log_path` + `log_sha256` + 真实 `(dataset, split, seed, hardware, full_training)`，禁止 `NaN`/插值/补零 | 可直接进入主表、全量消融表、压力/跨基座表与矢量图 |
 | **`code_only_unrun`** | 代码支持但尚未跑出日志 | 仓库代码支持该分支/消融，但账本中尚无实测日志 | 仅可列入 P0/P1/P2《可补充实验建议单》，**严禁写成已测数据** |
 | **`missing`** | 缺失待补 | 既无代码也无实测（如高成本跨仿真器泛化或真机实验） | 如实写入 `supplemental_experiment_suggestions[]` 或 `claim_boundaries_and_negative_results[]` |
 
 - **外部基线隔离**：来自第三方已发表论文的指标必须显式标为 `source_type: "paper_reported"` 并附 `bib_key`，严禁伪装为本地 `local_repro`；
-- **真实 Limitation 直通 Conclusion**：`claim_boundaries_and_negative_results[]` 必须记录经实证观察到的边界条件、失败案例特征或已证伪候选的代价，供 `suhan-paper-writing` 填写入 `conclusion.closing_limitation_spec`（满足全稿 Conclusion 末句必须为具体可验证 Limitation 的硬门控）。
+- **真实 Limitation 直通 Conclusion**：`claim_boundaries_and_negative_results[]` 必须记录经实证观察到的边界条件、失败案例特征或已证伪备选方案的代价，供 `suhan-paper-writing` 填写入 `conclusion.closing_limitation_spec`（满足全稿 Conclusion 末句必须为具体可验证 Limitation 的硬门控）。
 
 ---
 
@@ -73,8 +76,8 @@
 | :--- | :--- | :--- |
 | **Rule 1：年份升序与表 I/II 拆分** | 多领域/多数据集基准时：**Table I** 呈分领域与总均值汇总，按外部方法**发表年份 `Year` 升序**排列（附 `bib_key`）；**Table II** 展开各数据集/步长细项且 `Year` 顺序严格对齐 | `check-table-rules` 核查 Table I/II 基线行 `year` 单调非减 |
 | **Rule 2：禁复现/预印本双列** | 严禁对同一外部基线在同一张表内并列 `(Repr.)` 与 `(Preprint)` 两列造成口径混乱或版面稀释 | 拦截同基线名重复出现不同版本后缀 |
-| **Rule 3：主对比表基线厚度** | 顶会完整主对比表必须包含 **`>= 6` 个同协议 SOTA 基线**（严禁仅放 `Ours vs. Backbone` 两三行充当主表） | 统计同协议外部+骨干基线数 `< 6` 报 `FAIL` |
-| **Rule 4：压力/鲁棒表纯净隔离** | 压力测试、噪声鲁棒与跨域/OOD 对比表**仅允许放完整 `Ours` 与外部基线**，**严禁混入中间消融子模块**（防止某中间子模块在局部压力条件下反超 `Ours` 引发审稿人“自拆台”质疑） | 扫描 `table_kind == "stress"` 行标签，发现中间子模块/消融角色即报错 |
+| **Rule 3：主对比表基线厚度** | 顶会完整主对比表必须包含 **`>= 6` 个同协议 SOTA 基线**（严禁仅放 `Ours vs. Backbone` 两三行充当主表） | 统计同协议外部+基座基线数 `< 6` 报 `FAIL` |
+| **Rule 4：压力/鲁棒表纯净隔离** | 压力测试、噪声鲁棒与跨域/OOD 对比表**仅允许放完整 `Ours` 与外部基线**，**严禁混入中间消融子模块**（防止某中间子模块在局部压力条件下反超 `Ours` 引发审稿人“自拆台”质疑） | 扫描 `table_kind == "stress_ood"` 行标签，发现中间子模块/消融角色即报错 |
 | **Rule 5：消融表零 `--` 空格与 1:1 对齐** | 主消融优先 4–5 行渐进叠加（`Baseline → +A → +A+B → Full`）或留一法（`w/o`），**禁止单张消融表出现 `--` 空白单元格**；跨协议消融必须拆为同一 `table*` 内左右双面板 `(a)/(b)`；对应柱状图变体顺序与消融表行序 **1:1 严格一致**；等参数 `-Ctrl` 与负结果下沉正文分析或附录 | `check-ablation` + `check-table-rules` 拦 `--` 空格并校验 `aligns_with_table_id` 顺序 |
 | **Rule 6：去冗余统计列与尾部微型小表** | 已汇报 `Mean` / `Overall` 时**删除冗余 `1st Count` 列**；若效率/显存/耗时指标仅有 `<= 3` 行对比，标记 `inline_in_prose: true` 写进正文行文，**不单立尾部微型小表** | 检测 `1st Count` 与 `<= 3` 行独立效率表并输出硬拦截/内联标志 |
 
@@ -130,7 +133,7 @@
 ## 7. 交付前终检与无损归档命令
 
 ```bash
-# 1. 导出完整 writing_handoff/（按 v1.xxxx 自动升版并归档旧版至 tmp/suhan-paper-experiment/）
+# 1. 导出完整 writing_handoff/（支持 S2_full_ablation、full_training、backbones[] 与 top_venue_readiness）
 python3 scripts/exp_handoff.py export \
   --hub <exp_workspace>/exp_hub \
   --venue <cvpr|iccv|eccv|neurips|iclr|icml|acl|emnlp|ieee> \
@@ -146,4 +149,4 @@ python3 scripts/exp_handoff.py archive \
   --hub <exp_workspace>/exp_hub --keep-version v1.0001 --json
 ```
 
-> **外发投稿隔离提醒**：`EXPERIMENT-AUDIT.md` 专供团队与导师溯源复核，在 `suhan-paper-writing` Stage 5 打包对外 Overleaf `source.zip` 时应同 `REFERENCE-AUDIT.md`、`main_zh.md` 一并排除。
+> **外发投稿隔离提醒**：`EXPERIMENT-AUDIT.md`、`experiment_plan_v1.xxxx.md` 与 `experiment_review_report_v1.xxxx.md` 专供团队与导师内部复核，在 `suhan-paper-writing` Stage 5 打包对外 Overleaf `source.zip` 时应同 `REFERENCE-AUDIT.md`、`main_zh.md` 一并排除。

@@ -1,3 +1,25 @@
+# v1.1 — 2026-12-31
+
+基于真实顶会项目首轮实战反馈，发布 **Suhan Paper Experiment（`v1.1`）**（共 27 个文件，旧版 `v1.0` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.0-backup/`），在 100% 向后兼容 `v1.0` 账本与测试的前提下，围绕 **通俗表达、全量训练优先、清晰四段式规划、双阶段审稿评判** 完成四大核心升级：
+
+### 核心升级内容
+
+- **面向用户的通俗表达铁律（Plain-Language Iron Rule）与人机文档分层**：
+  - 在 [SKILL.md](SKILL.md) 确立“人读 Markdown 说人话 + 机读 JSON 放 `exp_hub/`”铁律：禁止在面向用户的规划稿、审稿报告与进度晨报中粘贴超过 25 行的原始 JSON 块，禁止在标题与正文裸露未解释的内部状态码/脚本枚举/哈希字段名，要求专业统计/ML 术语首次出现附 1 句大白话解释；
+  - 在 `scripts/exp_gate.py` 新增 **`check-plan`** 确定性审计子命令（`--plan <md> [--charter <json>] [--mode full_train_first|proxy_then_full] --json`），自动拦截长 JSON 倾倒、内部黑话泄漏、四段式结构缺项与默认全量模式下的代理冒充；
+  - 升级 `scripts/exp_ledger.py state --write-checkpoint`，默认输出 `<150` 行通俗中文“人话版实验进度简报” `exp_hub/goal_checkpoint.md`。
+- **完整全量训练优先（`experiment_mode: "full_train_first"` 默认范式）**：
+  - 将 `full_train_first` 设为 [SKILL.md](SKILL.md)、[references/scientific-validation-ladder.md](references/scientific-validation-ladder.md) 与 [templates/experiment-charter.schema.json](templates/experiment-charter.schema.json) 的默认模式，新增阶段枚举 **`S2_full_ablation`** 与账本字段 **`full_training`**（boolean）：核心验证与消融均跑**基座 + 创新模块的完整全量训练**（`纯基座全量 → +模块 A 全量 → +模块 A+B 全量 → 完整 Ours 全量`），并强制在 `full_train_first` 模式下拦截核心阶段 `full_training: false` 的记录；
+  - 明确 **`S1_sanity` 仅作 `<5 min` 工程冒烟检查**（只防拼写/维度/显存崩溃，绝不充当实验结果）；保留 `proxy_then_full`（`S2_falsify`）作为算力极紧时由用户显式启用的可选降级方案。
+- **新增 2 份面向用户的通俗中文 Markdown 模板**：
+  - 新增 [templates/experiment-plan-template.md](templates/experiment-plan-template.md)：按“一页纸总览 → 确定的基座模型（含多基座 `backbones[]` 与单次全量耗时/显存）→ 核心痛点（每个痛点一句大白话）→ 逐痛点首选方法 + 多套备选方法与切换条件 → 组合后的完整模型方案与完整全量实验清单 → 开工前审稿人事前评判 + 跑完后顶会评判标准 → 3–5 个简单待拍板问题”直观编排；
+  - 新增 [templates/experiment-review-report-template.md](templates/experiment-review-report-template.md)：在完整全量实验结束后，用通俗中文输出“30 秒顶会结论 → 全量核心数据总表 → 逐痛点有效性核查 → 6 维基座适配体检 → 盲审分项评语与顶会录用线评估 → 下一步确定性行动清单”。
+- **双阶段审稿人委员会（开工前事前评判 + 跑完后顶会数据评判）**：
+  - 升级 [references/reviewer-committee-protocol.md](references/reviewer-committee-protocol.md)、[templates/review-verdict.schema.json](templates/review-verdict.schema.json) 与 `exp_gate.py evaluate-review`，支持 `review_phase: "pre_experiment"`（论证为何模块+基座有效并解决每个痛点、适配隐患与顶会攻击应对，裁决 `APPROVE_LAUNCH | REVISE_COMBINATION | SWITCH_TO_BACKUP`）与 `review_phase: "post_experiment"`（保留 7 项一票否决硬闸门并新增 `top_venue_readiness` 顶会录用线硬校验）；
+  - 同步升级 [references/goal-mode-autonomy.md](references/goal-mode-autonomy.md)、[references/compute-and-execution-guide.md](references/compute-and-execution-guide.md) 与 [references/writing-handoff-contract.md](references/writing-handoff-contract.md)，打通 `S2_full_ablation`、`full_training`、多基座 `backbones[]` 与 `top_venue_readiness` 全链路。
+
+---
+
 # v1.0 — 2026-12-30
 
 首次发布 **Suhan Paper Experiment（`v1.0`）**，正式补齐 **Suhan Paper Trilogy（`suhan-paper-research` → `suhan-paper-experiment` → `suhan-paper-writing` / `suhan-cvpr-fig`）** 的实证实验中枢，适用于 AI、机器学习、深度学习、PyTorch 与具身智能等全领域 CCF-A/B 顶会与顶刊实证迭代。

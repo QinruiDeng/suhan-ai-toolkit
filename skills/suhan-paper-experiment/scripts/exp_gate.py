@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Zero-dependency scientific gate, compatibility, table-rule, and reviewer evaluator.
+"""Zero-dependency scientific gate, compatibility, plan audit, table-rule, and reviewer evaluator.
 
-Standalone Wave B CLI for suhan-paper-experiment (v1.0). Pure Python 3.9+ stdlib only.
+Standalone Wave B CLI for suhan-paper-experiment (v1.1). Pure Python 3.9+ stdlib only.
 Exit codes: 0 = pass, 1 = gate/audit fail, 2 = invalid input / schema error.
 """
 from __future__ import annotations
@@ -23,12 +23,27 @@ from typing import Any
 STAGES = (
     "S0_baseline",
     "S1_sanity",
+    "S2_full_ablation",
     "S2_falsify",
     "S3_compat",
     "S4_full_multiseed",
     "S5_ablation_stress",
 )
+VALID_EXPERIMENT_MODES = ("full_train_first", "proxy_then_full")
+DEFAULT_EXPERIMENT_MODE = "full_train_first"
+FULL_TRAINING_REQUIRED_STAGES = frozenset({
+    "S2_full_ablation",
+    "S3_compat",
+    "S4_full_multiseed",
+    "S5_ablation_stress",
+})
 STRICT_CLEAN_STAGES = frozenset({"S4_full_multiseed", "S5_ablation_stress"})
+VALID_REVIEW_PHASES = ("pre_experiment", "post_experiment")
+PRE_EXPERIMENT_DECISIONS = (
+    "APPROVE_LAUNCH",
+    "REVISE_COMBINATION",
+    "SWITCH_TO_BACKUP",
+)
 TRIAL_ROLES = (
     "baseline",
     "placebo",
@@ -258,6 +273,16 @@ def verify_ledger(hub_dir: Path) -> dict[str, Any]:
         if status not in STATUSES:
             errors.append(f"{trial_id}: invalid status {status!r}")
 
+        if "full_training" in entry and entry["full_training"] is not None:
+            if not isinstance(entry["full_training"], bool):
+                errors.append(f"{trial_id}: full_training must be a boolean")
+            elif entry["full_training"] is False and stage in FULL_TRAINING_REQUIRED_STAGES:
+                exp_mode = charter.get("experiment_mode") or DEFAULT_EXPERIMENT_MODE
+                if exp_mode == "full_train_first" or stage == "S2_full_ablation":
+                    errors.append(
+                        f"{trial_id}: FULL_TRAINING_REQUIRED: full_training=false is forbidden for {stage} in {exp_mode} mode"
+                    )
+
         git_info = entry.get("git")
         if not isinstance(git_info, dict) or not isinstance(git_info.get("sha"), str):
             errors.append(f"{trial_id}: missing git metadata")
@@ -364,10 +389,11 @@ def _resolve_vram_ceiling(hub_dir: Path, charter: dict[str, Any]) -> float | Non
 
 
 def check_compat(hub_dir: Path, candidate_id: str) -> dict[str, Any]:
-    """Evaluate 6-point backbone compatibility + minimal falsification placebo/scramble checks."""
+    """Evaluate 6-point backbone compatibility, full-training policy, and placebo/scramble checks."""
     verified = verify_ledger(hub_dir)
     charter = verified["charter"]
     entries = verified["entries"]
+    experiment_mode = charter.get("experiment_mode") or DEFAULT_EXPERIMENT_MODE
     primary_metric, direction = _primary_metric_info(charter)
     vram_ceiling = _resolve_vram_ceiling(hub_dir, charter)
 
@@ -717,10 +743,28 @@ def check_compat(hub_dir: Path, candidate_id: str) -> dict[str, Any]:
         "issues": sys_issues,
     }
 
-    # Minimal Falsification Placebo & Scramble Checks (S2_falsify; stage-matched non-sanity eval trials)
+    # Minimal Falsification Placebo & Scramble Checks + v1.1 Full-Training Enforcement
     falsify_issues: list[str] = []
-    cand_placebo_mean = _stage_matched_cand_mean(placebo_trials, "S2_falsify")
-    cand_scramble_mean = _stage_matched_cand_mean(scramble_trials, "S2_falsify")
+    non_full_training_trials: list[str] = []
+    if experiment_mode == "full_train_first":
+        non_full_training_trials = [
+            e["trial_id"]
+            for e in all_cand_entries
+            if e.get("stage") != "S1_sanity"
+            and e.get("split") != "train"
+            and e.get("full_training") is False
+        ]
+        if non_full_training_trials:
+            msg = (
+                f"full_train_first mode forbids full_training=false on core evaluation trial(s): "
+                f"{non_full_training_trials}"
+            )
+            falsify_issues.append(msg)
+            blockers.append({"code": "NON_FULL_TRAINING_RUN", "message": msg})
+
+    preferred_ctrl_stage = "S2_full_ablation" if experiment_mode == "full_train_first" else "S2_falsify"
+    cand_placebo_mean = _stage_matched_cand_mean(placebo_trials, preferred_ctrl_stage)
+    cand_scramble_mean = _stage_matched_cand_mean(scramble_trials, preferred_ctrl_stage)
     placebo_mean = _mean_metric(placebo_trials, primary_metric)
     scramble_mean = _mean_metric(scramble_trials, primary_metric)
     delta_vs_placebo: float | None = None
@@ -734,18 +778,22 @@ def check_compat(hub_dir: Path, candidate_id: str) -> dict[str, Any]:
     elif is_finite_number(merged_signals.get("scramble_drop")):
         scramble_drop = float(merged_signals["scramble_drop"])
 
+    placebo_scramble_issues: list[str] = []
     if delta_vs_placebo is not None and delta_vs_placebo <= 0.0:
-        falsify_issues.append(
+        placebo_scramble_issues.append(
             f"candidate fails to beat equal-param placebo (delta_vs_placebo={delta_vs_placebo} <= 0)"
         )
     if scramble_drop is not None and scramble_drop <= 0.0:
-        falsify_issues.append(
+        placebo_scramble_issues.append(
             f"key-signal scramble failed to degrade candidate (scramble_drop={scramble_drop} <= 0)"
         )
-    for msg in falsify_issues:
+    for msg in placebo_scramble_issues:
+        falsify_issues.append(msg)
         blockers.append({"code": "FALSIFICATION_PLACEBO_OR_SCRAMBLE_FAIL", "message": msg})
     check_falsification = {
         "ok": len(falsify_issues) == 0,
+        "experiment_mode": experiment_mode,
+        "non_full_training_trial_ids": non_full_training_trials,
         "delta_vs_placebo": delta_vs_placebo,
         "scramble_drop": scramble_drop,
         "placebo_trial_ids": [t["trial_id"] for t in placebo_trials],
@@ -765,6 +813,7 @@ def check_compat(hub_dir: Path, candidate_id: str) -> dict[str, Any]:
 
     return {
         "schema_version": "1.0",
+        "experiment_mode": experiment_mode,
         "version": "v1.0001",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "ok": overall_compatible,
@@ -804,6 +853,19 @@ def check_compat(hub_dir: Path, candidate_id: str) -> dict[str, Any]:
             "minimal_falsification_gate": {
                 **check_falsification,
                 "summary": "OK" if check_falsification["ok"] else "; ".join(falsify_issues),
+            },
+            "full_training_ablation_gate": {
+                "ok": len(non_full_training_trials) == 0,
+                "experiment_mode": experiment_mode,
+                "non_full_training_trial_ids": non_full_training_trials,
+                "s2_full_ablation_trial_ids": [
+                    e["trial_id"] for e in all_cand_entries if e.get("stage") == "S2_full_ablation" and e.get("status") == "ok"
+                ],
+                "summary": (
+                    "OK"
+                    if len(non_full_training_trials) == 0
+                    else f"NON_FULL_TRAINING_RUN on {non_full_training_trials}"
+                ),
             },
         },
         "blocking_incompatibilities": blockers,
@@ -1159,10 +1221,11 @@ def check_ablation(
     candidate_id: str,
     table_blueprints_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Validate ablation completeness, -Ctrl check, zero '--' cells, and 1:1 bar-chart order."""
+    """Validate ablation completeness, full-training compliance, -Ctrl check, zero '--' cells, and bar-chart order."""
     verified = verify_ledger(hub_dir)
     charter = verified["charter"]
     entries = verified["entries"]
+    experiment_mode = charter.get("experiment_mode") or DEFAULT_EXPERIMENT_MODE
     primary_metric, direction = _primary_metric_info(charter)
 
     errors: list[str] = []
@@ -1183,6 +1246,24 @@ def check_ablation(
         and e.get("trial_role") == "ablation"
         and e.get("status") == "ok"
     ]
+    s2_full_ablation_trials = [
+        e for e in entries
+        if e.get("candidate_id") == candidate_id
+        and e.get("stage") == "S2_full_ablation"
+        and e.get("status") == "ok"
+    ]
+    if experiment_mode == "full_train_first":
+        non_full_abl = [
+            e["trial_id"]
+            for e in (cand_ok + ablation_trials)
+            if e.get("stage") != "S1_sanity"
+            and e.get("split") != "train"
+            and e.get("full_training") is False
+        ]
+        if non_full_abl:
+            errors.append(
+                f"NON_FULL_TRAINING_RUN: full_train_first mode forbids full_training=false on ablation/candidate trial(s): {non_full_abl}"
+            )
     ctrl_trials = [
         e for e in entries
         if (e.get("candidate_id") == candidate_id or e.get("candidate_id") == "baseline")
@@ -1339,12 +1420,14 @@ def check_ablation(
     return {
         "schema_version": "1.0",
         "ok": len(errors) == 0,
+        "experiment_mode": experiment_mode,
         "candidate_id": candidate_id,
         "full_modules": full_modules,
         "coverage_mode": coverage_mode,
         "baseline_trial_ids": [t["trial_id"] for t in baseline_trials],
         "full_trial_ids": [t["trial_id"] for t in cand_ok],
         "ablation_trial_ids": [t["trial_id"] for t in ablation_trials],
+        "s2_full_ablation_trial_ids": [t["trial_id"] for t in s2_full_ablation_trials],
         "ctrl_trial_ids": [t["trial_id"] for t in ctrl_trials],
         "table_checks": table_checks,
         "errors": errors,
@@ -1370,11 +1453,192 @@ def _verify_log_ref(hub_dir: Path, log_ref: str, repo_root: Path | None) -> tupl
     return True, str(resolved)
 
 
+def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> dict[str, Any]:
+    """Validate Phase-A pre-experiment reviewer critique (before launching full training)."""
+    candidate_id = verdict.get("candidate_id")
+    if candidate_id is None:
+        candidate_id = "plan"
+    elif not isinstance(candidate_id, str) or not candidate_id.strip():
+        raise InputError("pre_experiment verdict 'candidate_id' must be a non-empty string")
+
+    round_num = verdict.get("round", 1)
+    if not isinstance(round_num, int) or isinstance(round_num, bool) or round_num < 1:
+        raise InputError("pre_experiment verdict 'round' must be an integer >= 1")
+
+    proposed = verdict.get("proposed_decision") or verdict.get("decision") or verdict.get("verdict")
+    if proposed not in PRE_EXPERIMENT_DECISIONS:
+        raise InputError(
+            f"pre_experiment verdict decision {proposed!r} must be one of {PRE_EXPERIMENT_DECISIONS}"
+        )
+
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    # 1. Plain-language summary required
+    plain_summary = verdict.get("plain_language_summary")
+    plain_ok = isinstance(plain_summary, str) and len(plain_summary.strip()) >= 10
+    if not plain_ok:
+        errors.append(
+            "MISSING_PLAIN_LANGUAGE_SUMMARY: pre_experiment review must provide a non-empty plain_language_summary (>= 10 chars)"
+        )
+
+    # 2. Mechanism rationale explaining why chosen backbone+modules work & solve painpoints
+    rationales = verdict.get("why_effective_and_solves_painpoints")
+    if rationales is None:
+        rationales = verdict.get("per_painpoint_rationale")
+    valid_rationales = 0
+    if not isinstance(rationales, list) or len(rationales) == 0:
+        errors.append(
+            "MISSING_EFFECTIVENESS_RATIONALE: pre_experiment review must include non-empty why_effective_and_solves_painpoints[]"
+        )
+    else:
+        for idx, item in enumerate(rationales):
+            if not isinstance(item, dict):
+                errors.append(f"why_effective_and_solves_painpoints[{idx}] must be an object")
+                continue
+            pp_id = item.get("painpoint_id") or item.get("painpoint")
+            mod_name = item.get("module_name") or item.get("module") or item.get("method")
+            mech = (
+                item.get("mechanism_why_effective")
+                or item.get("why_effective")
+                or item.get("rationale")
+                or item.get("explanation")
+            )
+            emp = item.get("empirical_check") or item.get("verification_plan") or item.get("how_to_verify")
+            missing_parts = []
+            if not isinstance(pp_id, str) or not pp_id.strip():
+                missing_parts.append("painpoint_id")
+            if not isinstance(mod_name, str) or not mod_name.strip():
+                missing_parts.append("module_name")
+            if not isinstance(mech, str) or len(mech.strip()) < 5:
+                missing_parts.append("mechanism_why_effective")
+            if missing_parts:
+                errors.append(
+                    f"INCOMPLETE_PAINPOINT_RATIONALE: why_effective_and_solves_painpoints[{idx}] missing {', '.join(missing_parts)}"
+                )
+            else:
+                valid_rationales += 1
+                if not isinstance(emp, str) or len(emp.strip()) < 3:
+                    warnings.append(
+                        f"why_effective_and_solves_painpoints[{idx}] ({pp_id}) omits optional empirical_check"
+                    )
+
+    # 3. Compatibility risks OR specialist reviewer findings required (without demanding post-run trial_ids)
+    compat_risks = verdict.get("compatibility_risks")
+    has_compat_risks = isinstance(compat_risks, list) and len(compat_risks) > 0
+    reviews = verdict.get("specialist_reviews")
+    if reviews is None:
+        reviews = verdict.get("committee_reviews")
+    reviewer_findings_count = 0
+    unresolved_blockers: list[dict[str, Any]] = []
+    if isinstance(reviews, list):
+        for rev in reviews:
+            if not isinstance(rev, dict):
+                continue
+            rid = str(rev.get("reviewer_id") or rev.get("specialist_id") or "")
+            findings = rev.get("findings")
+            if findings is None:
+                findings = rev.get("concerns") or []
+            if isinstance(findings, list):
+                for f in findings:
+                    reviewer_findings_count += 1
+                    if isinstance(f, dict):
+                        sev = str(f.get("severity") or "").upper()
+                        if sev == "BLOCKER" and not bool(f.get("resolved", False)):
+                            unresolved_blockers.append({
+                                "reviewer_id": rid,
+                                "issue_id": f.get("issue_id"),
+                                "severity": sev,
+                                "message": f.get("description") or f.get("message") or "",
+                            })
+    for bf in verdict.get("blocking_issues") or []:
+        if isinstance(bf, dict) and not bool(bf.get("resolved", False)):
+            unresolved_blockers.append({
+                "reviewer_id": "AC_meta_synthesizer",
+                "issue_id": bf.get("issue_id"),
+                "severity": str(bf.get("severity") or "BLOCKER").upper(),
+                "message": bf.get("description") or bf.get("message") or "",
+            })
+
+    if not has_compat_risks and reviewer_findings_count == 0:
+        errors.append(
+            "MISSING_COMPATIBILITY_RISKS_OR_FINDINGS: pre_experiment review must provide compatibility_risks[] or reviewer findings"
+        )
+
+    # Optional dimension_scores validation if supplied
+    aggregate_score: float | None = None
+    dim_scores_raw = verdict.get("dimension_scores")
+    if isinstance(dim_scores_raw, dict):
+        dim_scores: dict[str, float] = {}
+        for dim in DIMENSION_WEIGHTS:
+            val = dim_scores_raw.get(dim)
+            if not is_finite_number(val) or not (1.0 <= float(val) <= 10.0):
+                raise InputError(f"dimension_scores['{dim}'] must be a finite number in [1.0, 10.0], got {val!r}")
+            dim_scores[dim] = float(val)
+        aggregate_score = round(10.0 * sum(dim_scores[k] * w for k, w in DIMENSION_WEIGHTS.items()), 2)
+
+    # Optional charter cross-check (non-blocking warning if charter exists)
+    charter_path = hub_dir / "experiment_charter.json"
+    if charter_path.is_file():
+        try:
+            charter = load_json_file(charter_path, "experiment_charter.json")
+            if isinstance(charter, dict) and isinstance(charter.get("painpoint_targets"), list) and isinstance(rationales, list):
+                covered_ids = {
+                    str(item.get("painpoint_id") or item.get("painpoint") or "").strip()
+                    for item in rationales
+                    if isinstance(item, dict)
+                }
+                for pp in charter["painpoint_targets"]:
+                    if isinstance(pp, dict) and pp.get("painpoint_id") and pp["painpoint_id"] not in covered_ids:
+                        warnings.append(
+                            f"charter painpoint '{pp['painpoint_id']}' not explicitly cited in why_effective_and_solves_painpoints"
+                        )
+        except InputError:
+            pass
+
+    can_approve = len(errors) == 0 and len(unresolved_blockers) == 0
+    if can_approve and proposed == "APPROVE_LAUNCH":
+        verified_decision = "APPROVE_LAUNCH"
+    elif proposed in ("REVISE_COMBINATION", "SWITCH_TO_BACKUP"):
+        verified_decision = proposed
+    else:
+        verified_decision = "REVISE_COMBINATION"
+
+    return {
+        "schema_version": "1.0",
+        "review_phase": "pre_experiment",
+        "ok": verified_decision == "APPROVE_LAUNCH",
+        "can_pass": can_approve,
+        "can_approve_launch": can_approve,
+        "candidate_id": candidate_id,
+        "round": round_num,
+        "proposed_decision": proposed,
+        "verified_decision": verified_decision,
+        "aggregate_score": aggregate_score,
+        "plain_language_summary_ok": plain_ok,
+        "painpoints_rationale_count": valid_rationales,
+        "compatibility_risks_count": len(compat_risks) if isinstance(compat_risks, list) else 0,
+        "reviewer_findings_count": reviewer_findings_count,
+        "unresolved_major_count": len(unresolved_blockers),
+        "unresolved_major_blockers": unresolved_blockers,
+        "hard_vetoes": [],
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
-    """Deterministically validate Reviewer Committee verdict against ledger, budgets, and 7 Hard Vetoes."""
+    """Deterministically validate Reviewer Committee verdict (pre_experiment or post_experiment)."""
     verdict = load_json_file(verdict_path, "verdict JSON")
     if not isinstance(verdict, dict):
         raise InputError("verdict JSON must be an object")
+
+    review_phase = verdict.get("review_phase", "post_experiment")
+    if review_phase not in VALID_REVIEW_PHASES:
+        raise InputError(f"verdict review_phase {review_phase!r} must be one of {VALID_REVIEW_PHASES}")
+
+    if review_phase == "pre_experiment":
+        return _evaluate_pre_experiment_review(hub_dir, verdict)
 
     candidate_id = verdict.get("candidate_id")
     if not isinstance(candidate_id, str) or not candidate_id.strip():
@@ -1655,12 +1919,38 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
     elif q.get("six_table_rules_ok") is False:
         add_veto("VETO_INCOMPLETE_EVIDENCE", "six_table_rules_ok is false")
 
+    # v1.1 top_venue_readiness check (blocks PASS whenever ready_for_top_venue is False)
+    tvr = verdict.get("top_venue_readiness")
+    top_venue_ready: bool | None = None
+    if tvr is not None:
+        if not isinstance(tvr, dict):
+            raise InputError("verdict.top_venue_readiness must be an object")
+        if not isinstance(tvr.get("ready_for_top_venue"), bool):
+            raise InputError("verdict.top_venue_readiness.ready_for_top_venue must be a boolean")
+        if tvr.get("target_venue") is not None and (
+            not isinstance(tvr["target_venue"], str) or not tvr["target_venue"].strip()
+        ):
+            raise InputError("verdict.top_venue_readiness.target_venue must be a non-empty string")
+        if tvr.get("accept_bar_assessment") is not None and not isinstance(tvr["accept_bar_assessment"], str):
+            raise InputError("verdict.top_venue_readiness.accept_bar_assessment must be a string")
+        if tvr.get("remaining_gaps") is not None and not isinstance(tvr["remaining_gaps"], list):
+            raise InputError("verdict.top_venue_readiness.remaining_gaps must be a list")
+        top_venue_ready = tvr["ready_for_top_venue"]
+        if top_venue_ready is False:
+            gaps = [str(g) for g in (tvr.get("remaining_gaps") or [])]
+            gap_note = f" (remaining_gaps: {'; '.join(gaps)})" if gaps else ""
+            add_veto(
+                "VETO_INCOMPLETE_EVIDENCE",
+                f"top_venue_readiness.ready_for_top_venue is false{gap_note}",
+            )
+
     hard_veto_codes = sorted(vetoes.keys())
     can_pass = (
         len(hard_veto_codes) == 0
         and aggregate_score >= pass_bar_score
         and min_dim_score >= 7.0
         and len(unresolved_major_blockers) == 0
+        and top_venue_ready is not False
     )
 
     # Check if more queued candidates exist in charter
@@ -1712,6 +2002,7 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
 
     return {
         "schema_version": "1.0",
+        "review_phase": "post_experiment",
         "ok": verified_decision == "PASS",
         "can_pass": can_pass,
         "candidate_id": candidate_id,
@@ -1722,6 +2013,7 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
         "pass_bar_score": pass_bar_score,
         "min_dimension_score": min_dim_score,
         "dimension_scores": dim_scores,
+        "top_venue_readiness": tvr,
         "unresolved_major_count": len(unresolved_major_blockers),
         "unresolved_major_blockers": unresolved_major_blockers,
         "hard_vetoes": hard_veto_codes,
@@ -1739,6 +2031,303 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
             "specialists_present": sorted(reviewers_present),
         },
         "has_queued_candidates": has_queued_candidates,
+    }
+
+
+APPENDIX_HEADING_RE = re.compile(r"附录|appendix|技术对照|术语对照|technical\s+reference", re.I)
+FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*([A-Za-z0-9_-]*)\s*$")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+INTERNAL_JARGON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("VETO_*", re.compile(r"\bVETO_(?:[A-Z_]+|\*)")),
+    ("PAUSED_FOR_TEST_UNLOCK", re.compile(r"\bPAUSED_FOR_TEST_UNLOCK\b")),
+    ("BUDGET_EXHAUSTED_SAFE_STOP", re.compile(r"\bBUDGET_EXHAUSTED_SAFE_STOP\b")),
+    ("eval_manifest_sha256", re.compile(r"\beval_manifest_sha256\b")),
+    ("tried_signatures", re.compile(r"\btried_signatures\b")),
+    ("git.dirty == false", re.compile(r"git\.dirty\s*==\s*false", re.I)),
+    ("S2_falsify", re.compile(r"\bS2_falsify\b")),
+)
+FULL_TRAIN_NEGATED_RE = re.compile(
+    r"(?:不(?:做|跑|进行|进入|需要|采用|依赖).{0,12}全量(?:训练|重训|消融)|"
+    r"无需.{0,8}全量(?:训练|重训)|"
+    r"avoid\s+(?:running\s+)?full[- ]?train(?:ing)?|"
+    r"no\s+full[- ]?train(?:ing)?)",
+    re.I,
+)
+FULL_TRAIN_POSITIVE_RE = re.compile(
+    r"完整全量训练|全量训练|完整消融实验|全量消融|端到端全量训练|"
+    r"complete\s+full\s+training|full[- ]training\s+ablation|full\s+training",
+    re.I,
+)
+PROXY_ONLY_CUE_RE = re.compile(
+    r"(?:冻结.{0,20}(?:轻量头|主干|骨干|7B)|只训轻量头|仅训轻量头|"
+    r"\bVal-?500\b|最小证伪|proxy[- ]?only|frozen[- ]?backbone\s+(?:proxy|head))",
+    re.I,
+)
+REJECT_FULL_TRAIN_RE = re.compile(
+    r"(?:坚决不进入.{0,10}全量(?:训练|重训)|仅(?:做|跑|用).{0,12}(?:轻量头|代理|proxy|最小证伪)|"
+    r"不(?:做|跑|进行)全量训练|proxy[- ]?only\s+validation)",
+    re.I,
+)
+
+
+def check_plan(
+    plan_path: Path,
+    charter_path: Path | None = None,
+    mode: str | None = None,
+) -> dict[str, Any]:
+    """Deterministically audit a user-facing experiment plan Markdown file against v1.1 quality gates."""
+    if not plan_path.is_file():
+        raise InputError(f"Plan markdown file not found: {plan_path}")
+
+    charter: dict[str, Any] = {}
+    if charter_path is not None:
+        raw_ch = load_json_file(charter_path, "experiment_charter.json")
+        if not isinstance(raw_ch, dict):
+            raise InputError("charter JSON must be an object")
+        charter = raw_ch
+
+    if mode is not None:
+        if mode not in VALID_EXPERIMENT_MODES:
+            raise InputError(f"Invalid --mode {mode!r} (expected one of {VALID_EXPERIMENT_MODES})")
+        resolved_mode = mode
+        mode_source = "cli"
+    elif isinstance(charter.get("experiment_mode"), str) and charter["experiment_mode"] in VALID_EXPERIMENT_MODES:
+        resolved_mode = charter["experiment_mode"]
+        mode_source = "charter"
+    else:
+        resolved_mode = DEFAULT_EXPERIMENT_MODE
+        mode_source = "default"
+
+    text = plan_path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+
+    # Single-pass Markdown parser: extract fenced json blocks + main-body (non-appendix, non-fence) lines & headings
+    json_dump_violations: list[dict[str, Any]] = []
+    main_prose_lines: list[tuple[int, str]] = []
+    main_headings: list[tuple[int, int, str]] = []
+
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_lang = ""
+    fence_start_line = 0
+    fence_body_lines = 0
+
+    in_appendix = False
+    appendix_level = 0
+
+    for line_no, raw in enumerate(lines, 1):
+        if not in_fence:
+            fm = FENCE_OPEN_RE.match(raw)
+            if fm:
+                in_fence = True
+                fence_char = fm.group(1)[0]
+                fence_len = len(fm.group(1))
+                fence_lang = fm.group(2).strip().lower()
+                fence_start_line = line_no
+                fence_body_lines = 0
+                continue
+
+            hm = HEADING_RE.match(raw)
+            if hm:
+                lvl = len(hm.group(1))
+                title = hm.group(2).strip()
+                if APPENDIX_HEADING_RE.search(title):
+                    in_appendix = True
+                    appendix_level = lvl
+                elif in_appendix and lvl <= appendix_level:
+                    in_appendix = False
+                    appendix_level = 0
+                if not in_appendix:
+                    main_headings.append((line_no, lvl, title))
+                    main_prose_lines.append((line_no, raw))
+            else:
+                if not in_appendix:
+                    main_prose_lines.append((line_no, raw))
+        else:
+            stripped = raw.strip()
+            if stripped and all(ch == fence_char for ch in stripped) and len(stripped) >= fence_len:
+                if fence_lang == "json" and fence_body_lines > 25:
+                    json_dump_violations.append({
+                        "start_line": fence_start_line,
+                        "end_line": line_no,
+                        "line_count": fence_body_lines,
+                        "message": (
+                            f"fenced json block at L{fence_start_line}-L{line_no} has {fence_body_lines} lines (> 25 limit); "
+                            "store charter JSON in exp_hub/experiment_charter.json instead"
+                        ),
+                    })
+                in_fence = False
+                fence_lang = ""
+                fence_body_lines = 0
+            else:
+                fence_body_lines += 1
+
+    # Handle unclosed fenced json block at EOF
+    if in_fence and fence_lang == "json" and fence_body_lines > 25:
+        json_dump_violations.append({
+            "start_line": fence_start_line,
+            "end_line": len(lines),
+            "line_count": fence_body_lines,
+            "message": f"unclosed fenced json block starting at L{fence_start_line} has {fence_body_lines} lines (> 25 limit)",
+        })
+
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    # Check 1: raw_json_dump
+    raw_json_ok = len(json_dump_violations) == 0
+    for v in json_dump_violations:
+        errors.append(f"raw_json_dump: {v['message']}")
+
+    # Check 2: internal_jargon_leak (headings + main body prose outside Appendix/技术对照)
+    jargon_hits: list[dict[str, Any]] = []
+    for line_no, content in main_prose_lines:
+        for label, pat in INTERNAL_JARGON_PATTERNS:
+            for m in pat.finditer(content):
+                jargon_hits.append({
+                    "line": line_no,
+                    "token": m.group(0),
+                    "category": label,
+                })
+    jargon_ok = len(jargon_hits) == 0
+    if not jargon_ok:
+        unique_tokens = list(dict.fromkeys(h["token"] for h in jargon_hits))
+        errors.append(
+            f"internal_jargon_leak: found {len(jargon_hits)} unexplained internal token(s) in main body/headings "
+            f"({', '.join(unique_tokens[:8])}); rewrite in plain language or move to an Appendix/技术对照 section"
+        )
+
+    # Check 3: required_sections (4 core user sections + pre/post reviewer sections)
+    main_text = "\n".join(txt for _, txt in main_prose_lines)
+    heading_text = "\n".join(title for _, _, title in main_headings)
+
+    has_backbone = bool(
+        re.search(r"基座|backbone", heading_text, re.I)
+        or re.search(r"(?:确定|选定|采用|主|对比).{0,12}(?:基座|骨干|backbone)|基座模型", main_text, re.I)
+    )
+    has_painpoint_topic = bool(re.search(r"痛点|pain[- ]?points?", main_text, re.I))
+    has_painpoint_summary = bool(
+        re.search(
+            r"一句(?:人话|话|白话)?(?:总结|概括)?|one[- ]?sentence|核心痛点|痛点\s*[1-9一二三四五]|PP-?\d+",
+            main_text,
+            re.I,
+        )
+    )
+    has_painpoints = has_painpoint_topic and has_painpoint_summary
+
+    has_primary_method = bool(re.search(r"首选|主方案|主攻|首选方法|primary\s+method|primary", main_text, re.I))
+    has_backup_method = bool(re.search(r"备选|备用|兜底|backup|fallback", main_text, re.I))
+    has_methods_and_backups = has_primary_method and has_backup_method
+
+    has_combination = bool(re.search(r"组合|集成|装配|combination|assembled", main_text, re.I))
+    has_schedule_ablation = bool(re.search(r"全量|消融|ablation|full[- ]?train", main_text, re.I))
+    has_combined_schedule = has_combination and has_schedule_ablation
+
+    has_reviewer_cue = bool(re.search(r"审稿人|评判|评审|reviewer|critique", main_text, re.I))
+    has_pre_why_effective = bool(
+        re.search(
+            r"为什么有效|为何有效|为什么能解决|为何能解决|事前评判|事前审查|"
+            r"开工前.{0,12}(?:审稿|评判)|pre[- ]?experiment|why.{0,24}(?:effective|work|solv)",
+            main_text,
+            re.I,
+        )
+    )
+    has_pre_review = has_reviewer_cue and has_pre_why_effective
+
+    has_top_venue = bool(
+        re.search(r"顶会|top[- ]?venue|cvpr|iclr|neurips|icml|iccv|eccv|acl|emnlp|acm\s*mm|ccf-?a", main_text, re.I)
+    )
+    has_post_data_criteria = bool(
+        re.search(
+            r"实测|实证数据|真实数据|跑完后|事后|实验结果|数据评判|post[- ]?experiment|accept\s*bar|发表标准|录用标准",
+            main_text,
+            re.I,
+        )
+    )
+    has_post_review = has_top_venue and has_post_data_criteria
+
+    section_details = {
+        "confirmed_backbones": has_backbone,
+        "one_sentence_painpoints": has_painpoints,
+        "primary_and_backup_methods": has_methods_and_backups,
+        "combined_full_training_schedule": has_combined_schedule,
+        "pre_experiment_reviewer_critique": has_pre_review,
+        "post_experiment_top_venue_criteria": has_post_review,
+    }
+    missing_sections = [k for k, ok_val in section_details.items() if not ok_val]
+    sections_ok = len(missing_sections) == 0
+    if not sections_ok:
+        errors.append(
+            f"required_sections: missing required user-facing section(s): {', '.join(missing_sections)}"
+        )
+
+    # Check 4: full_training_coverage (enforced when mode == full_train_first)
+    sanitized_for_ft = FULL_TRAIN_NEGATED_RE.sub("", main_text)
+    pos_ft_matches = [m.group(0) for m in FULL_TRAIN_POSITIVE_RE.finditer(sanitized_for_ft)]
+    proxy_matches = [m.group(0) for m in PROXY_ONLY_CUE_RE.finditer(main_text)]
+    reject_ft_matches = [m.group(0) for m in REJECT_FULL_TRAIN_RE.finditer(main_text)]
+
+    full_train_ok = True
+    full_train_reason = "OK"
+    if resolved_mode == "full_train_first":
+        if not pos_ft_matches:
+            full_train_ok = False
+            if proxy_matches:
+                full_train_reason = (
+                    "plan relies on frozen-backbone/subset proxy cues "
+                    f"({', '.join(list(dict.fromkeys(proxy_matches))[:5])}) without explicitly scheduling complete full training"
+                )
+            else:
+                full_train_reason = (
+                    "full_train_first mode requires explicitly scheduling complete full training / full ablation "
+                    "(e.g., 完整全量训练 / 全量训练 / 完整消融实验)"
+                )
+            errors.append(f"full_training_coverage: {full_train_reason}")
+        elif reject_ft_matches:
+            full_train_ok = False
+            full_train_reason = (
+                f"plan explicitly rejects full training or restricts core validation to proxy-only "
+                f"({', '.join(list(dict.fromkeys(reject_ft_matches))[:4])}) under full_train_first mode"
+            )
+            errors.append(f"full_training_coverage: {full_train_reason}")
+    else:
+        if not pos_ft_matches:
+            warnings.append("proxy_then_full mode active; plan does not yet mention follow-up full training")
+
+    ok = raw_json_ok and jargon_ok and sections_ok and full_train_ok
+    return {
+        "schema_version": "1.0",
+        "ok": ok,
+        "plan_path": str(plan_path),
+        "mode": resolved_mode,
+        "mode_source": mode_source,
+        "checks": {
+            "raw_json_dump": {
+                "ok": raw_json_ok,
+                "max_allowed_lines": 25,
+                "violations": json_dump_violations,
+            },
+            "internal_jargon_leak": {
+                "ok": jargon_ok,
+                "hit_count": len(jargon_hits),
+                "hits": jargon_hits[:50],
+            },
+            "required_sections": {
+                "ok": sections_ok,
+                "sections": section_details,
+                "missing": missing_sections,
+            },
+            "full_training_coverage": {
+                "ok": full_train_ok,
+                "mode": resolved_mode,
+                "full_training_markers_found": len(pos_ft_matches),
+                "proxy_markers_found": len(proxy_matches),
+                "reason": full_train_reason,
+            },
+        },
+        "errors": errors,
+        "warnings": warnings,
     }
 
 
@@ -1789,10 +2378,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_tbl.add_argument("--tables", type=Path, required=True, help="Path to table_blueprints.json")
     p_tbl.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
-    p_rev = sub.add_parser("evaluate-review", help="Validate Reviewer Committee verdict against ledger & 7 Hard Vetoes")
+    p_rev = sub.add_parser("evaluate-review", help="Validate Reviewer Committee verdict (pre_experiment or post_experiment)")
     p_rev.add_argument("--hub", type=Path, required=True, help="Path to exp_hub directory")
     p_rev.add_argument("--verdict", type=Path, required=True, help="Path to review_verdict JSON")
     p_rev.add_argument("--json", action="store_true", help="Emit JSON to stdout")
+
+    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.1 plain-language & full-training gates")
+    p_plan.add_argument("--plan", type=Path, required=True, help="Path to experiment plan Markdown file")
+    p_plan.add_argument("--charter", type=Path, help="Optional experiment_charter.json path for mode resolution")
+    p_plan.add_argument("--mode", choices=VALID_EXPERIMENT_MODES, help="Override experiment mode (full_train_first|proxy_then_full)")
+    p_plan.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
     return parser
 
@@ -1823,6 +2418,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "evaluate-review":
             res = evaluate_review(args.hub.expanduser().resolve(), args.verdict.expanduser().resolve())
             _print_result(res, args.json, f"Reviewer Gate ({res['candidate_id']} R{res['round']})")
+            return 0 if res["ok"] else 1
+
+        if args.command == "check-plan":
+            ch = args.charter.expanduser().resolve() if args.charter else None
+            res = check_plan(args.plan.expanduser().resolve(), charter_path=ch, mode=args.mode)
+            _print_result(res, args.json, f"Experiment Plan Audit ({res['mode']})")
             return 0 if res["ok"] else 1
 
         raise InputError(f"Unknown command: {args.command}")

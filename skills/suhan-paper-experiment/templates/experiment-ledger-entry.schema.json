@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-ledger-entry.schema.json",
-  "title": "suhan-paper-experiment v1.0 · Hash-Chained Experiment Ledger Entry Schema (exp_hub/experiment_ledger.jsonl)",
-  "description": "Schema for each append-only JSONL record in exp_hub/experiment_ledger.jsonl. Canonical entry_sha256 is computed over json.dumps(obj_without_entry_sha256, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8').",
+  "title": "suhan-paper-experiment v1.1 · Hash-Chained Experiment Ledger Entry Schema (exp_hub/experiment_ledger.jsonl)",
+  "description": "Schema for each append-only JSONL record in exp_hub/experiment_ledger.jsonl (v1.1, 100% backward-compatible with v1.0; adds S2_full_ablation stage and optional full_training boolean). Canonical entry_sha256 is computed over json.dumps(obj_without_entry_sha256, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8').",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,7 +35,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "1.0"
+      "enum": ["1.0", "1.1"]
     },
     "seq": {
       "type": "integer",
@@ -70,11 +70,16 @@
       "enum": [
         "S0_baseline",
         "S1_sanity",
+        "S2_full_ablation",
         "S2_falsify",
         "S3_compat",
         "S4_full_multiseed",
         "S5_ablation_stress"
       ]
+    },
+    "full_training": {
+      "type": "boolean",
+      "description": "Optional v1.1 flag indicating whether this trial executed complete full training of Backbone + active module(s). In full_train_first mode, S2_full_ablation/S3_compat/S4_full_multiseed/S5_ablation_stress require full_training != false; S1_sanity smoke checks set false."
     },
     "trial_role": {
       "enum": [
@@ -236,6 +241,7 @@
     "protocol_id": { "type": ["string", "null"] },
     "dataset": { "type": ["string", "null"] },
     "backbone": { "type": ["string", "null"] },
+    "backbone_id": { "type": ["string", "null"] },
     "command": { "type": ["string", "null"] },
     "checkpoint_path": { "type": ["string", "null"] },
     "env_snapshot_path": { "type": ["string", "null"] },
@@ -252,6 +258,19 @@
           "prev_entry_sha256": {
             "const": "0000000000000000000000000000000000000000000000000000000000000000"
           }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": { "const": "S2_full_ablation" }
+        },
+        "required": ["stage"]
+      },
+      "then": {
+        "properties": {
+          "full_training": { "const": true }
         }
       }
     },

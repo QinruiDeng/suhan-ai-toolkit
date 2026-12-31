@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Compute backend abstraction, sanity-first planner & OOM/NaN execution wrapper (v1.0).
+"""Compute backend abstraction, sanity-first planner & OOM/NaN execution wrapper (v1.1).
 
 Pure Python 3.9+ stdlib only. Zero third-party dependencies (never imports PyTorch).
 Exit codes: 0 = pass/success, 1 = gate block or runtime/oom/nan/timeout failure, 2 = invalid input.
@@ -27,10 +27,23 @@ from typing import Any
 
 SCHEMA_VERSION = "1.0"
 TRIAL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
-SANITY_REQUIRED_STAGES = frozenset(("S2_falsify", "S3_compat", "S4_full_multiseed", "S5_ablation_stress"))
+SANITY_REQUIRED_STAGES = frozenset((
+    "S2_full_ablation",
+    "S2_falsify",
+    "S3_compat",
+    "S4_full_multiseed",
+    "S5_ablation_stress",
+))
+FULL_TRAINING_REQUIRED_STAGES = frozenset((
+    "S2_full_ablation",
+    "S3_compat",
+    "S4_full_multiseed",
+    "S5_ablation_stress",
+))
 VALID_STAGES = (
     "S0_baseline",
     "S1_sanity",
+    "S2_full_ablation",
     "S2_falsify",
     "S3_compat",
     "S4_full_multiseed",
@@ -290,6 +303,9 @@ def cmd_plan_run(args: argparse.Namespace) -> int:
     split = str(spec.get("split", "val"))
     if split not in ("train", "val", "test"):
         raise InputError(f"Invalid split in trial_spec: {split!r}")
+    if "full_training" in spec and spec["full_training"] is not None:
+        if not isinstance(spec["full_training"], bool):
+            raise InputError("trial_spec.full_training must be a boolean")
 
     raw_cmd = spec["command"]
     if isinstance(raw_cmd, list) and raw_cmd and all(isinstance(x, str) for x in raw_cmd):
@@ -319,11 +335,33 @@ def cmd_plan_run(args: argparse.Namespace) -> int:
             _emit(res, args.json, lambda r: f"[BLOCKED] {r['reason']}")
             return 1
 
-    # Optional test split governance from charter + goal_state.
+    # Optional charter-level full_training & test split governance.
     charter_path = hub / "experiment_charter.json"
     state_path = hub / "goal_state.json"
-    if split == "test" and charter_path.is_file() and state_path.is_file():
-        charter = strict_json_loads(charter_path.read_text(encoding="utf-8"), label=str(charter_path))
+    charter_obj: dict[str, Any] = {}
+    if charter_path.is_file():
+        loaded_charter = strict_json_loads(charter_path.read_text(encoding="utf-8"), label=str(charter_path))
+        if isinstance(loaded_charter, dict):
+            charter_obj = loaded_charter
+
+    if spec.get("full_training") is False and stage in FULL_TRAINING_REQUIRED_STAGES:
+        exp_mode = charter_obj.get("experiment_mode", "full_train_first")
+        if exp_mode == "full_train_first" or stage == "S2_full_ablation":
+            res = {
+                "ok": False,
+                "gate_blocked": True,
+                "reason": (
+                    f"FULL_TRAINING_REQUIRED: full_training=false is forbidden for stage {stage} "
+                    f"under experiment_mode={exp_mode!r}"
+                ),
+                "stage": stage,
+                "candidate_id": spec["candidate_id"],
+            }
+            _emit(res, args.json, lambda r: f"[BLOCKED] {r['reason']}")
+            return 1
+
+    if split == "test" and charter_obj and state_path.is_file():
+        charter = charter_obj
         state = strict_json_loads(state_path.read_text(encoding="utf-8"), label=str(state_path))
         max_test = charter["evaluation_protocol"]["max_test_evals"]
         used_test = state["counters"]["test_evals"]

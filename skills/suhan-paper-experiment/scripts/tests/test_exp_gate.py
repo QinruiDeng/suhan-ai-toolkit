@@ -46,6 +46,7 @@ def _build_entry(
     latency_p50_ms: float = 24.0,
     eval_manifest_sha256: str = MANIFEST_SHA,
     notes: str = "",
+    full_training: bool | None = None,
 ) -> dict:
     payload = {
         "schema_version": "1.0",
@@ -106,6 +107,8 @@ def _build_entry(
         "log_sha256": log_sha,
         "notes": notes,
     }
+    if full_training is not None:
+        payload["full_training"] = full_training
     entry_sha = gate.sha256_bytes(gate.canonical_json_bytes(payload))
     payload["entry_sha256"] = entry_sha
     return payload
@@ -850,6 +853,334 @@ class ReviewerGateTests(ExpGateTestBase):
         )
         self.assertEqual(bad_proc.returncode, 2)
         self.assertEqual(json.loads(bad_proc.stdout)["error_type"], "input_error")
+
+
+class V11FullTrainAndDualPhaseReviewTests(ExpGateTestBase):
+    def test_v11_check_compat_full_train_first_s2_full_ablation_no_false_fail(self) -> None:
+        self._write_charter(experiment_mode="full_train_first")
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[], latency_p50_ms=22.0)
+        self._add_trial("T-0002", candidate_id="C01", stage="S1_sanity", trial_role="candidate", split="train", full_training=False, metrics={"sr": 12.0, "spl": 10.0}, painpoint_slice_metrics={})
+        self._add_trial("T-0003", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=True, metrics={"sr": 61.5, "spl": 54.0}, active_modules=["GeoGate"])
+        self._add_trial("T-0004", candidate_id="C01", stage="S2_full_ablation", trial_role="candidate", full_training=True, metrics={"sr": 64.8, "spl": 56.1}, active_modules=["GeoGate", "MemFuse"])
+        self._add_trial("T-0005", candidate_id="C01", stage="S3_compat", trial_role="bypass", full_training=True, metrics={"sr": 58.6, "spl": 52.1})
+        self._add_trial("T-0006", candidate_id="C01", stage="S3_compat", trial_role="candidate", full_training=True, metrics={"sr": 65.1, "spl": 56.4})
+
+        res = gate.check_compat(self.hub, "C01")
+        self.assertTrue(res["ok"], res["blocking_incompatibilities"])
+        self.assertEqual(res["experiment_mode"], "full_train_first")
+        self.assertTrue(res["checks"]["full_training_ablation_gate"]["ok"])
+        self.assertEqual(res["checks"]["full_training_ablation_gate"]["s2_full_ablation_trial_ids"], ["T-0003", "T-0004"])
+
+    def test_v11_check_compat_blocks_non_full_training_run(self) -> None:
+        self._write_charter(experiment_mode="full_train_first")
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="candidate", full_training=False, metrics={"sr": 64.0, "spl": 55.0})
+
+        res = gate.check_compat(self.hub, "C01")
+        self.assertFalse(res["ok"])
+        codes = {b["code"] for b in res["blocking_incompatibilities"]}
+        self.assertIn("NON_FULL_TRAINING_RUN", codes)
+        self.assertFalse(res["checks"]["full_training_ablation_gate"]["ok"])
+
+    def test_v11_check_compat_still_enforces_full_training_placebo_and_scramble(self) -> None:
+        self._write_charter(experiment_mode="full_train_first")
+        self._add_trial("T-0001", candidate_id="C01", stage="S2_full_ablation", trial_role="placebo", full_training=True, metrics={"sr": 65.0, "spl": 55.0})
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="scramble", full_training=True, metrics={"sr": 64.5, "spl": 55.0})
+        self._add_trial("T-0003", candidate_id="C01", stage="S2_full_ablation", trial_role="candidate", full_training=True, metrics={"sr": 64.0, "spl": 55.0})
+
+        res = gate.check_compat(self.hub, "C01")
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["checks"]["minimal_falsification_gate"]["ok"])
+        self.assertEqual(res["recommended_routing"], "PIVOT_CANDIDATE")
+
+    def test_v11_check_ablation_s2_full_ablation_passes_and_rejects_non_full(self) -> None:
+        self._write_charter(experiment_mode="full_train_first")
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, active_modules=[])
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=True, active_modules=["GeoGate"], metrics={"sr": 61.5, "spl": 54.0})
+        self._add_trial("T-0003", candidate_id="C01", stage="S2_full_ablation", trial_role="candidate", full_training=True, active_modules=["GeoGate", "MemFuse"], metrics={"sr": 65.0, "spl": 56.0})
+        res_ok = gate.check_ablation(self.hub, "C01")
+        self.assertTrue(res_ok["ok"], res_ok["errors"])
+        self.assertEqual(res_ok["coverage_mode"], "progressive")
+        self.assertEqual(res_ok["s2_full_ablation_trial_ids"], ["T-0002", "T-0003"])
+
+        # Add non-full ablation -> must fail
+        self._add_trial("T-0004", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=False, active_modules=["MemFuse"])
+        res_bad = gate.check_ablation(self.hub, "C01")
+        self.assertFalse(res_bad["ok"])
+        joined = "\n".join(res_bad["errors"])
+        self.assertIn("NON_FULL_TRAINING_RUN", joined)
+
+    def test_v11_evaluate_review_pre_experiment_approve_launch_without_ledger(self) -> None:
+        # Notice: experiment_ledger.jsonl does not even exist yet before training starts!
+        self.assertFalse((self.hub / "experiment_ledger.jsonl").exists())
+        pre_verdict = {
+            "schema_version": "1.1",
+            "review_phase": "pre_experiment",
+            "version": "v1.0001",
+            "timestamp_utc": "2026-12-31T08:00:00Z",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "基座与 GeoGate 门控组合机制清晰，针对长程漂移痛点有明确数学依据，批准直接进入全量训练消融。",
+            "why_effective_and_solves_painpoints": [
+                {
+                    "painpoint_id": "PP1",
+                    "module_name": "GeoGate Fusion",
+                    "mechanism_why_effective": "在主干编码特征后引入轻量残差门控，通过空间先验抑制远距离累积漂移。",
+                    "empirical_check": "全量训练对比 Pure Backbone 与 Backbone + GeoGate 在长程切片的成功率。",
+                }
+            ],
+            "compatibility_risks": [
+                {"risk_id": "R-1", "description": "新模块梯度初期偏大", "mitigation": "使用 Pre-Norm 与残差零初始化"}
+            ],
+        }
+        vpath = self.hub / "pre_review_v1.0001.json"
+        vpath.write_text(json.dumps(pre_verdict, ensure_ascii=False, indent=2), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "evaluate-review", "--hub", str(self.hub), "--verdict", str(vpath), "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["review_phase"], "pre_experiment")
+        self.assertEqual(out["verified_decision"], "APPROVE_LAUNCH")
+
+    def test_v11_evaluate_review_pre_experiment_missing_rationale_or_risks_blocked(self) -> None:
+        bad_pre = {
+            "schema_version": "1.1",
+            "review_phase": "pre_experiment",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "",
+            "why_effective_and_solves_painpoints": [],
+            "compatibility_risks": [],
+        }
+        vpath = self.hub / "bad_pre.json"
+        vpath.write_text(json.dumps(bad_pre), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vpath)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["verified_decision"], "REVISE_COMBINATION")
+        joined = "\n".join(res["errors"])
+        self.assertIn("MISSING_PLAIN_LANGUAGE_SUMMARY", joined)
+        self.assertIn("MISSING_EFFECTIVENESS_RATIONALE", joined)
+        self.assertIn("MISSING_COMPATIBILITY_RISKS_OR_FINDINGS", joined)
+
+        # Valid SWITCH_TO_BACKUP pre-review returns verified_decision=SWITCH_TO_BACKUP and ok=False (do not launch primary)
+        switch_pre = {
+            "schema_version": "1.1",
+            "review_phase": "pre_experiment",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "SWITCH_TO_BACKUP",
+            "plain_language_summary": "主方案与当前基座特征维度冲突风险高，建议直接切换至备选方案 C02。",
+            "why_effective_and_solves_painpoints": [
+                {"painpoint_id": "PP1", "module_name": "TopoMemory", "mechanism_why_effective": "通过拓扑记忆替代易坍塌潜预测"}
+            ],
+            "compatibility_risks": ["主方案特征对齐风险过高"],
+        }
+        sw_path = self.hub / "switch_pre.json"
+        sw_path.write_text(json.dumps(switch_pre, ensure_ascii=False), encoding="utf-8")
+        res_sw = gate.evaluate_review(self.hub, sw_path)
+        self.assertFalse(res_sw["ok"])
+        self.assertEqual(res_sw["verified_decision"], "SWITCH_TO_BACKUP")
+        self.assertEqual(res_sw["errors"], [])
+
+    def test_v11_evaluate_review_post_experiment_top_venue_readiness_veto(self) -> None:
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", seed=42, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(f"T-000{idx}", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", seed=sd, dirty=False, metrics={"sr": 64.0 + idx * 0.2, "spl": 55.5})
+
+        # ready_for_top_venue=False MUST block PASS!
+        v_not_ready = self._make_valid_verdict(
+            review_phase="post_experiment",
+            top_venue_readiness={
+                "ready_for_top_venue": False,
+                "target_venue": "cvpr",
+                "accept_bar_assessment": "Borderline: lacks cross-backbone generalization.",
+                "remaining_gaps": ["Run second backbone full-training check"],
+            },
+        )
+        p1 = self.hub / "v_tv_false.json"
+        p1.write_text(json.dumps(v_not_ready), encoding="utf-8")
+        r1 = gate.evaluate_review(self.hub, p1)
+        self.assertFalse(r1["ok"])
+        self.assertFalse(r1["can_pass"])
+        self.assertNotEqual(r1["verified_decision"], "PASS")
+        self.assertIn("VETO_INCOMPLETE_EVIDENCE", r1["hard_vetoes"])
+
+        # ready_for_top_venue=True allows PASS!
+        v_ready = self._make_valid_verdict(
+            review_phase="post_experiment",
+            top_venue_readiness={
+                "ready_for_top_venue": True,
+                "target_venue": "cvpr",
+                "accept_bar_assessment": "Exceeds CVPR accept bar with multi-seed gains and ablations.",
+                "remaining_gaps": [],
+            },
+        )
+        p2 = self.hub / "v_tv_true.json"
+        p2.write_text(json.dumps(v_ready), encoding="utf-8")
+        r2 = gate.evaluate_review(self.hub, p2)
+        self.assertTrue(r2["ok"], r2)
+        self.assertEqual(r2["verified_decision"], "PASS")
+
+
+class CheckPlanTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def _compliant_plan_text(self) -> str:
+        return "\n".join([
+            "# NavBridge 实验执行计划（人话版）",
+            "",
+            "## 一、一页纸总览",
+            "本项目默认采用完整全量训练验证每一个创新模块。",
+            "",
+            "## 二、确定的基座模型",
+            "- 主基座：BaseNav-7B（基准成功率 58.0%，单次完整全量训练约 8 小时）。",
+            "- 跨基座验证：BaseNav-4B（验证模块不依赖单一老模型）。",
+            "",
+            "## 三、论文要解决的核心痛点（一句人话总结）",
+            "- **痛点 1**：长程导航走到终点附近不主动停机，白白错过目标。",
+            "- **痛点 2**：多步重新规划时盲目覆盖旧路线，把原本对的改错了。",
+            "",
+            "## 四、痛点 → 首选方法与备选方法",
+            "- 针对痛点 1：首选方法为几何门控模块（GeoGate）；备选方案 1 为记忆桥接模块（MemBridge），备选方案 2 为规则停机兜底。",
+            "- 针对痛点 2：首选方法为惊奇度仲裁器；备选方案为风险受控保守更新策略。",
+            "",
+            "## 五、组合方案与完整全量实验清单",
+            "我们将两个首选模块组合到主基座上形成 NavBridge，并严格按顺序执行完整全量训练与完整消融实验：",
+            "1. 纯基座模型（完整全量训练）",
+            "2. 基座 + 模块 A（完整全量训练）",
+            "3. 基座 + 模块 A + 模块 B 完整组合（完整全量训练）",
+            "",
+            "## 六、审稿人双阶段评判",
+            "### 开工前事前评判（为什么有效、为什么能解决痛点）",
+            "- 审稿人认为该组合为什么有效：GeoGate 显式补充了局部距离感知，能直接缓解痛点 1 的盲区；惊奇度仲裁能抑制误改，解决痛点 2。",
+            "- 适配风险与预案：若多模块梯度失衡，使用归一化缩放；若全量消融未拉开差距，立即切换至备选方案。",
+            "- 事前结论：批准启动完整全量训练。",
+            "",
+            "### 跑完后的顶会实测数据评判标准",
+            "- 跑完完整全量训练与多随机种子实验后，依据真实实测数据判断是否达到 CVPR / ACM MM 等顶会录用标准；达标即冻结交接写论文，不达标则按规则调参或切换备选重跑。",
+            "",
+            "## 附录：技术对照表",
+            "- 内部工程状态码如 `PAUSED_FOR_TEST_UNLOCK`、`eval_manifest_sha256`、`VETO_PLACEBO_FAIL` 仅用于脚本日志，不在正文堆砌。",
+            "",
+        ])
+
+    def test_v11_check_plan_compliant_plan_and_official_template_pass(self) -> None:
+        plan_file = self.root / "plan_v1.0001.md"
+        plan_file.write_text(self._compliant_plan_text(), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "check-plan", "--plan", str(plan_file), "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        res = json.loads(proc.stdout)
+        self.assertTrue(res["ok"])
+        self.assertTrue(all(v["ok"] for v in res["checks"].values()))
+
+        # Also validate the official v1.1 template if present
+        tpl = SCRIPTS.parent / "templates" / "experiment-plan-template.md"
+        if tpl.is_file():
+            res_tpl = gate.check_plan(tpl)
+            self.assertTrue(res_tpl["ok"], res_tpl["errors"])
+
+    def test_v11_check_plan_detects_raw_json_dump_over_25_lines(self) -> None:
+        small_json = "```json\n" + "\n".join(f'  "k{i}": {i},' for i in range(10)) + "\n```\n"
+        p_ok = self.root / "small_json.md"
+        p_ok.write_text(self._compliant_plan_text() + "\n" + small_json, encoding="utf-8")
+        self.assertTrue(gate.check_plan(p_ok)["checks"]["raw_json_dump"]["ok"])
+
+        big_json = "```json\n{\n" + "\n".join(f'  "field_{i}": {i},' for i in range(30)) + "\n}\n```\n"
+        p_bad = self.root / "big_json.md"
+        p_bad.write_text(self._compliant_plan_text() + "\n" + big_json, encoding="utf-8")
+        res = gate.check_plan(p_bad)
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["checks"]["raw_json_dump"]["ok"])
+        self.assertEqual(res["checks"]["raw_json_dump"]["violations"][0]["line_count"], 32)
+
+    def test_v11_check_plan_detects_jargon_in_main_body_but_allows_appendix(self) -> None:
+        leaked = self._compliant_plan_text().replace(
+            "本项目默认采用完整全量训练验证每一个创新模块。",
+            "本计划先跑 S2_falsify 并由 eval_manifest_sha256 锁定，触发 VETO_PLACEBO_FAIL 或 PAUSED_FOR_TEST_UNLOCK 后按 tried_signatures 与 git.dirty == false 检查，避免 BUDGET_EXHAUSTED_SAFE_STOP。",
+        )
+        p_bad = self.root / "jargon.md"
+        p_bad.write_text(leaked, encoding="utf-8")
+        res = gate.check_plan(p_bad)
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["checks"]["internal_jargon_leak"]["ok"])
+        found_cats = {h["category"] for h in res["checks"]["internal_jargon_leak"]["hits"]}
+        for expected_cat in (
+            "S2_falsify",
+            "eval_manifest_sha256",
+            "VETO_*",
+            "PAUSED_FOR_TEST_UNLOCK",
+            "tried_signatures",
+            "git.dirty == false",
+            "BUDGET_EXHAUSTED_SAFE_STOP",
+        ):
+            self.assertIn(expected_cat, found_cats)
+
+    def test_v11_check_plan_detects_missing_required_sections(self) -> None:
+        minimal = "# 简陋计划\n\n## 一、完整全量训练\n直接开始完整全量训练。\n"
+        p = self.root / "missing_secs.md"
+        p.write_text(minimal, encoding="utf-8")
+        res = gate.check_plan(p)
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["checks"]["required_sections"]["ok"])
+        missing = set(res["checks"]["required_sections"]["missing"])
+        self.assertIn("confirmed_backbones", missing)
+        self.assertIn("one_sentence_painpoints", missing)
+        self.assertIn("primary_and_backup_methods", missing)
+        self.assertIn("pre_experiment_reviewer_critique", missing)
+        self.assertIn("post_experiment_top_venue_criteria", missing)
+
+    def test_v11_check_plan_detects_proxy_only_plan_under_full_train_first_vs_proxy_mode(self) -> None:
+        proxy_plan = "\n".join([
+            "# Proxy-Only 计划",
+            "## 一、确定的基座模型",
+            "- 主基座：BaseNav-7B。",
+            "## 二、核心痛点（一句人话总结）",
+            "- 痛点 1：长程导航终点不刹车。",
+            "## 三、首选与备选方法",
+            "- 首选方法：GeoGate；备选方法：MemBridge。",
+            "## 四、组合与省卡验证清单",
+            "- 将模块组合到基座后，冻结主干 7B 只训轻量头，在 Val-500 上做最小证伪和轻量消融。",
+            "## 五、审稿人事前评判与顶会标准",
+            "- 事前评判说明为什么有效：GeoGate 补足局部感知。",
+            "- 跑完后按 CVPR 顶会实测数据标准评判。",
+        ])
+        p = self.root / "proxy.md"
+        p.write_text(proxy_plan, encoding="utf-8")
+
+        # Fails under default full_train_first
+        res_full = gate.check_plan(p)
+        self.assertFalse(res_full["ok"])
+        self.assertFalse(res_full["checks"]["full_training_coverage"]["ok"])
+
+        # Passes full_training_coverage under explicit proxy_then_full via charter or --mode
+        ch = self.root / "charter_proxy.json"
+        ch.write_text(json.dumps({"experiment_mode": "proxy_then_full"}), encoding="utf-8")
+        res_proxy = gate.check_plan(p, charter_path=ch)
+        self.assertTrue(res_proxy["ok"], res_proxy["errors"])
+        self.assertEqual(res_proxy["mode"], "proxy_then_full")
+        self.assertEqual(res_proxy["mode_source"], "charter")
+
+    def test_v11_check_plan_missing_file_returns_exit_2(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "check-plan", "--plan", str(self.root / "missing.md"), "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(json.loads(proc.stdout)["error_type"], "input_error")
 
 
 if __name__ == "__main__":

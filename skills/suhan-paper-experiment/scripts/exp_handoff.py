@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Zero-dependency writing-handoff compiler, booktabs renderer, auditor, and tmp/ archiver.
 
-Standalone Wave B CLI for suhan-paper-experiment (v1.0). Pure Python 3.9+ stdlib only.
+Standalone Wave B CLI for suhan-paper-experiment (v1.1). Pure Python 3.9+ stdlib only.
 Exit codes: 0 = pass, 1 = gate/audit fail, 2 = invalid input / schema error.
 """
 from __future__ import annotations
@@ -25,11 +25,19 @@ from typing import Any
 STAGES = (
     "S0_baseline",
     "S1_sanity",
+    "S2_full_ablation",
     "S2_falsify",
     "S3_compat",
     "S4_full_multiseed",
     "S5_ablation_stress",
 )
+DEFAULT_EXPERIMENT_MODE = "full_train_first"
+FULL_TRAINING_REQUIRED_STAGES = frozenset({
+    "S2_full_ablation",
+    "S3_compat",
+    "S4_full_multiseed",
+    "S5_ablation_stress",
+})
 STRICT_CLEAN_STAGES = frozenset({"S4_full_multiseed", "S5_ablation_stress"})
 TRIAL_ROLES = (
     "baseline",
@@ -256,6 +264,16 @@ def verify_ledger(hub_dir: Path) -> dict[str, Any]:
             errors.append(f"{trial_id}: invalid trial_role {entry.get('trial_role')!r}")
         if entry.get("status") not in STATUSES:
             errors.append(f"{trial_id}: invalid status {entry.get('status')!r}")
+
+        if "full_training" in entry and entry["full_training"] is not None:
+            if not isinstance(entry["full_training"], bool):
+                errors.append(f"{trial_id}: full_training must be a boolean")
+            elif entry["full_training"] is False and stage in FULL_TRAINING_REQUIRED_STAGES:
+                exp_mode = charter.get("experiment_mode") or DEFAULT_EXPERIMENT_MODE
+                if exp_mode == "full_train_first" or stage == "S2_full_ablation":
+                    errors.append(
+                        f"{trial_id}: FULL_TRAINING_REQUIRED: full_training=false is forbidden for {stage} in {exp_mode} mode"
+                    )
 
         git_info = entry.get("git")
         if not isinstance(git_info, dict) or not isinstance(git_info.get("sha"), str):
@@ -926,9 +944,31 @@ def _find_latest_pass_verdict(hub_dir: Path, explicit_verdict: Path | None = Non
             return fallback, data if isinstance(data, dict) else None
         return None, None
     candidates.sort(reverse=True)
-    latest_path = candidates[0][1]
-    data = load_json_file(latest_path, latest_path.name)
-    return latest_path, data if isinstance(data, dict) else None
+    # Prefer the latest post-experiment verdict if both pre_experiment and post_experiment files exist
+    first_loaded: tuple[Path, dict[str, Any] | None] | None = None
+    for _, cand_path in candidates:
+        data = load_json_file(cand_path, cand_path.name)
+        obj = data if isinstance(data, dict) else None
+        if first_loaded is None:
+            first_loaded = (cand_path, obj)
+        if obj is not None and obj.get("review_phase") != "pre_experiment":
+            return cand_path, obj
+    return first_loaded if first_loaded is not None else (None, None)
+
+
+def _extract_backbones(charter: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return (primary_backbone_dict, normalized_backbones_list) supporting v1.0 backbone and v1.1 backbones[]."""
+    raw_list = charter.get("backbones")
+    bb_list = [b for b in raw_list if isinstance(b, dict)] if isinstance(raw_list, list) else []
+    raw_primary = charter.get("backbone") if isinstance(charter.get("backbone"), dict) else {}
+    if bb_list:
+        primary = next((b for b in bb_list if b.get("role") == "primary"), bb_list[0])
+        merged_primary = dict(primary)
+        merged_primary.update({k: v for k, v in raw_primary.items() if v is not None})
+        return merged_primary, bb_list
+    if raw_primary:
+        return raw_primary, [dict(raw_primary, role=raw_primary.get("role", "primary"))]
+    return {}, []
 
 
 def _build_module_registry(charter: dict[str, Any], winner_candidate: dict[str, Any] | None, ok_trials: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1341,11 +1381,16 @@ def _build_cvpr_fig_fact_sheet(
     module_registry: list[dict[str, Any]],
     verdict: dict[str, Any],
 ) -> str:
-    backbone = charter.get("backbone") if isinstance(charter.get("backbone"), dict) else {}
+    backbone, all_backbones = _extract_backbones(charter)
     bb_name = sanitize_tnr_text(str(backbone.get("name") or "Backbone"))
     frozen_flag = "Frozen" if backbone.get("frozen") else "Trainable"
 
-    mod_lines = [f"- `{bb_name}` ({frozen_flag} backbone base)"]
+    mod_lines = [f"- `{bb_name}` ({frozen_flag} primary backbone base)"]
+    for extra_bb in all_backbones:
+        eb_name = sanitize_tnr_text(str(extra_bb.get("name") or ""))
+        if eb_name and eb_name != bb_name:
+            eb_role = sanitize_tnr_text(str(extra_bb.get("role") or "secondary"))
+            mod_lines.append(f"- `{eb_name}` ({eb_role} backbone)")
     symbol_rows = [
         f"| {bb_name} | Input / Backbone Features | x, F_bb | Eq. (1) | Fig. 1 (a) | Method Sec. 3.1 |"
     ]
@@ -1395,7 +1440,7 @@ def _build_cvpr_fig_fact_sheet_obj(
     charter: dict[str, Any],
     module_registry: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    backbone = charter.get("backbone") if isinstance(charter.get("backbone"), dict) else {}
+    backbone, _ = _extract_backbones(charter)
     bb_name = sanitize_tnr_text(str(backbone.get("name") or "Backbone")).replace("?", "").replace("？", "").strip()
     if SNAKE_CASE_RE.search(bb_name):
         bb_name = re.sub(r"_+", " ", bb_name).title()
@@ -1549,11 +1594,15 @@ def _export_csvs_and_figures(
     for e in entries:
         met = e.get("metrics") if isinstance(e.get("metrics"), dict) else {}
         hw = e.get("hardware") if isinstance(e.get("hardware"), dict) else {}
+        ft_val = e.get("full_training")
+        if ft_val is None:
+            ft_val = e.get("stage") != "S1_sanity"
         trial_rows.append({
             "trial_id": e.get("trial_id", ""),
             "candidate_id": e.get("candidate_id", ""),
             "stage": e.get("stage", ""),
             "trial_role": e.get("trial_role", ""),
+            "full_training": ft_val,
             "split": e.get("split", ""),
             "seed": e.get("seed", ""),
             "status": e.get("status", ""),
@@ -1643,6 +1692,11 @@ def _build_audit_md(
     tables_payload: dict[str, Any],
     archive_info: dict[str, Any] | None,
 ) -> str:
+    charter = verified.get("charter") if isinstance(verified.get("charter"), dict) else {}
+    exp_mode = charter.get("experiment_mode") or DEFAULT_EXPERIMENT_MODE
+    _, all_backbones = _extract_backbones(charter)
+    tvr = verdict.get("top_venue_readiness") if isinstance(verdict.get("top_venue_readiness"), dict) else None
+
     lines = [
         f"# EXPERIMENT-AUDIT ({handoff_version})",
         "",
@@ -1651,25 +1705,55 @@ def _build_audit_md(
         "## 1. Verification Summary",
         f"- **Method**: {method_name}",
         f"- **Target Venue**: `{venue}`",
+        f"- **Experiment Mode**: `{exp_mode}`",
         f"- **Ledger Integrity**: PASS (`head_seq={verified['head_seq']}`, `head_sha256={verified['head_sha256']}`)",
         f"- **Reviewer Committee Verdict**: `PASS` (`{verdict_path.name}`, round `{verdict.get('round')}`, score `{verdict.get('aggregate_score')}`)",
         f"- **Superseded Archive**: `{archive_info.get('batch_dir') if archive_info else None}`",
-        "",
-        "## 2. Verified Ledger Provenance",
-        "",
-        "| Trial ID | Candidate | Stage | Role | Split | Seed | Git SHA | Dirty | Log Path | Log SHA-256 (12) |",
-        "| :--- | :--- | :--- | :--- | :--- | ---: | :--- | :---: | :--- | :--- |",
     ]
+    if tvr is not None:
+        gaps = ", ".join(str(g) for g in (tvr.get("remaining_gaps") or [])) or "None"
+        lines.extend([
+            f"- **Top-Venue Readiness**: `ready_for_top_venue={tvr.get('ready_for_top_venue')}` "
+            f"(target=`{tvr.get('target_venue', venue)}`, assessment={tvr.get('accept_bar_assessment', 'verified')}, remaining_gaps={gaps})",
+        ])
+
+    if all_backbones:
+        lines.extend([
+            "",
+            "## 2. Confirmed Backbones",
+            "",
+            "| Backbone ID | Role | Name | Paper Reference | Est. Full-Train Hours |",
+            "| :--- | :--- | :--- | :--- | ---: |",
+        ])
+        for idx, bb in enumerate(all_backbones, 1):
+            bid = bb.get("backbone_id") or f"BB-{idx}"
+            role = bb.get("role") or "primary"
+            bname = bb.get("name") or "Backbone"
+            pref = bb.get("paper_ref") or "-"
+            hrs = bb.get("full_train_est_hours")
+            hrs_s = f"{hrs}" if hrs is not None else "-"
+            lines.append(f"| {bid} | `{role}` | {bname} | {pref} | {hrs_s} |")
+
+    lines.extend([
+        "",
+        "## 3. Verified Ledger Provenance",
+        "",
+        "| Trial ID | Candidate | Stage | Role | Full Training | Split | Seed | Git SHA | Dirty | Log Path | Log SHA-256 (12) |",
+        "| :--- | :--- | :--- | :--- | :---: | :--- | ---: | :--- | :---: | :--- | :--- |",
+    ])
     for e in verified["entries"]:
         g = e.get("git") or {}
+        ft = e.get("full_training")
+        if ft is None:
+            ft = e.get("stage") != "S1_sanity"
         lines.append(
             f"| {e.get('trial_id')} | {e.get('candidate_id')} | {e.get('stage')} | {e.get('trial_role')} "
-            f"| {e.get('split')} | {e.get('seed')} | `{str(g.get('sha', ''))[:10]}` | {g.get('dirty')} "
+            f"| {ft} | {e.get('split')} | {e.get('seed')} | `{str(g.get('sha', ''))[:10]}` | {g.get('dirty')} "
             f"| `{e.get('log_path')}` | `{str(e.get('log_sha256', ''))[:12]}` |"
         )
     lines.extend([
         "",
-        "## 3. Exported Tables & Six Red-Team Rules",
+        "## 4. Exported Tables & Six Red-Team Rules",
         f"- Tables compiled: `{len(tables_payload.get('tables') or [])}` (all 6 red-team table rules verified).",
         "",
     ])
@@ -1708,14 +1792,28 @@ def export_handoff(
             "errors": ["No review_verdict_v1.xxxx.json found in exp_hub"],
         }
 
-    decision = verdict.get("verified_decision") or verdict.get("decision") or verdict.get("proposed_decision")
-    hard_vetoes = verdict.get("hard_vetoes") or verdict.get("hard_vetoes_triggered") or []
-    if decision != "PASS" or hard_vetoes:
+    if verdict.get("review_phase") == "pre_experiment":
         return {
             "schema_version": "1.0",
             "ok": False,
             "error_code": "VERDICT_NOT_PASS",
-            "errors": [f"Cannot export handoff: verdict decision={decision!r}, hard_vetoes={hard_vetoes}"],
+            "errors": [
+                "Cannot export writing handoff from a pre_experiment verdict; a post_experiment PASS verdict is required"
+            ],
+        }
+
+    decision = verdict.get("verified_decision") or verdict.get("decision") or verdict.get("proposed_decision")
+    hard_vetoes = verdict.get("hard_vetoes") or verdict.get("hard_vetoes_triggered") or []
+    tvr = verdict.get("top_venue_readiness") if isinstance(verdict.get("top_venue_readiness"), dict) else None
+    if decision != "PASS" or hard_vetoes or (tvr is not None and tvr.get("ready_for_top_venue") is False):
+        return {
+            "schema_version": "1.0",
+            "ok": False,
+            "error_code": "VERDICT_NOT_PASS",
+            "errors": [
+                f"Cannot export handoff: verdict decision={decision!r}, hard_vetoes={hard_vetoes}, "
+                f"ready_for_top_venue={tvr.get('ready_for_top_venue') if tvr else None}"
+            ],
         }
 
     candidate_id = str(verdict.get("candidate_id") or "")
@@ -1828,7 +1926,7 @@ def export_handoff(
             ),
         })
 
-    bb_cfg = charter.get("backbone") if isinstance(charter.get("backbone"), dict) else {}
+    bb_cfg, all_backbones = _extract_backbones(charter)
     raw_git_sha = str((ok_cand_trials[-1].get("git") or {}).get("sha") or "0000000") if ok_cand_trials else "0000000"
     final_git_sha = raw_git_sha if re.fullmatch(r"[0-9a-f]{7,40}", raw_git_sha) else "0000000"
     raw_bb_sha = str(bb_cfg.get("local_commit_sha") or final_git_sha)
@@ -1933,6 +2031,9 @@ def export_handoff(
         "ok": True,
         "handoff_version": new_ver,
         "venue": venue,
+        "experiment_mode": charter.get("experiment_mode") or DEFAULT_EXPERIMENT_MODE,
+        "backbones_count": len(all_backbones),
+        "top_venue_ready": tvr.get("ready_for_top_venue") if tvr is not None else None,
         "method_name": resolved_method,
         "handoff_dir": str(hub_dir / "writing_handoff"),
         "tables_rendered": len(table_render["rendered_files"]),
@@ -1978,9 +2079,20 @@ def audit_handoff(hub_dir: Path) -> dict[str, Any]:
     errors.extend(_validate_table_provenance(tables_payload, verified["by_id"]))
     errors.extend(_run_six_table_rules_internal(tables_payload))
 
-    # Audit experiment_handoff.json evidence_inventory provenance
+    # Audit experiment_handoff.json evidence_inventory provenance & verdict readiness
     if (handoff_dir / "experiment_handoff.json").is_file():
         eh = load_json_file(handoff_dir / "experiment_handoff.json", "experiment_handoff.json")
+        vref = eh.get("pass_verdict_ref")
+        if isinstance(vref, str) and vref.strip():
+            vfile = hub_dir / vref
+            if vfile.is_file():
+                vobj = load_json_file(vfile, vref)
+                if isinstance(vobj, dict):
+                    if vobj.get("review_phase") == "pre_experiment":
+                        errors.append(f"pass_verdict_ref '{vref}' is a pre_experiment review, not a post_experiment PASS verdict")
+                    v_tvr = vobj.get("top_venue_readiness")
+                    if isinstance(v_tvr, dict) and v_tvr.get("ready_for_top_venue") is False:
+                        errors.append(f"pass_verdict_ref '{vref}' has top_venue_readiness.ready_for_top_venue=false")
         for idx, item in enumerate(eh.get("evidence_inventory") or []):
             if not isinstance(item, dict):
                 continue

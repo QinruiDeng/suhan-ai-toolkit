@@ -44,6 +44,7 @@ def _make_entry(
     metrics: dict | None = None,
     active_modules: list[str] | None = None,
     latency_p50_ms: float = 24.0,
+    full_training: bool | None = None,
 ) -> dict:
     payload = {
         "schema_version": "1.0",
@@ -88,6 +89,8 @@ def _make_entry(
         "log_sha256": log_sha,
         "notes": "",
     }
+    if full_training is not None:
+        payload["full_training"] = full_training
     payload["entry_sha256"] = handoff.sha256_bytes(handoff.canonical_json_bytes(payload))
     return payload
 
@@ -555,6 +558,132 @@ class ExpHandoffTests(HandoffTestBase):
             text=True,
         )
         self.assertEqual(p_bad.returncode, 2)
+
+    def test_v11_export_and_audit_with_s2_full_ablation_backbones_and_top_venue_readiness(self) -> None:
+        self._write_charter(
+            experiment_mode="full_train_first",
+            backbones=[
+                {"backbone_id": "BB-1", "role": "primary", "name": "BaseNav", "paper_ref": "CVPR 2024", "full_train_est_hours": 10.0},
+                {"backbone_id": "BB-2", "role": "cross_backbone", "name": "LightNav-4B", "paper_ref": "ICLR 2026", "full_train_est_hours": 4.5},
+            ],
+        )
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, seed=42, metrics={"sr": 58.0, "err": 16.0}, active_modules=[], latency_p50_ms=21.0)
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=True, seed=42, metrics={"sr": 61.8, "err": 14.2}, active_modules=["GeoGate"], latency_p50_ms=22.5)
+        self._add_trial("T-0003", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=42, metrics={"sr": 65.2, "err": 12.4}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=24.0)
+        self._add_trial("T-0004", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=1337, metrics={"sr": 65.6, "err": 12.0}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=24.1)
+        self._add_trial("T-0005", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=2025, metrics={"sr": 65.4, "err": 12.2}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=23.9)
+        verdict = {
+            "schema_version": "1.1",
+            "review_phase": "post_experiment",
+            "version": "v1.0001",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "PASS",
+            "verified_decision": "PASS",
+            "aggregate_score": 89.0,
+            "hard_vetoes": [],
+            "hard_vetoes_triggered": [],
+            "top_venue_readiness": {
+                "ready_for_top_venue": True,
+                "target_venue": "cvpr",
+                "accept_bar_assessment": "Meets CVPR accept bar across both backbones.",
+                "remaining_gaps": [],
+            },
+        }
+        (self.hub / "review_verdict_v1.0001.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+
+        res = handoff.export_handoff(self.hub, venue="cvpr", method_name="NavBridge")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["backbones_count"], 2)
+        self.assertTrue(res["top_venue_ready"])
+
+        # Strict root parity with writing-handoff.schema.json preserved!
+        schema = json.loads((SCRIPTS.parent / "templates" / "writing-handoff.schema.json").read_text(encoding="utf-8"))
+        eh = json.loads((self.hub / "writing_handoff" / "experiment_handoff.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(eh.keys()), set(schema["required"]))
+
+        audit_md = (self.hub / "writing_handoff" / "EXPERIMENT-AUDIT.md").read_text(encoding="utf-8")
+        self.assertIn("Confirmed Backbones", audit_md)
+        self.assertIn("LightNav-4B", audit_md)
+        self.assertIn("S2_full_ablation", audit_md)
+        self.assertIn("Full Training", audit_md)
+        self.assertIn("ready_for_top_venue=True", audit_md)
+
+        fs_md = (self.hub / "writing_handoff" / "cvpr_fig_fact_sheet.md").read_text(encoding="utf-8")
+        self.assertIn("LightNav-4B", fs_md)
+
+        aud = handoff.audit_handoff(self.hub)
+        self.assertTrue(aud["ok"], aud["errors"])
+
+    def test_v11_export_blocks_pre_experiment_verdict_and_unready_top_venue(self) -> None:
+        self._seed_verified_trials_and_pass()
+        vpath = self.hub / "review_verdict_v1.0001.json"
+
+        # Pre-experiment verdict cannot unlock writing handoff
+        vpath.write_text(json.dumps({
+            "schema_version": "1.1",
+            "review_phase": "pre_experiment",
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+        }), encoding="utf-8")
+        r_pre = handoff.export_handoff(self.hub, venue="cvpr")
+        self.assertFalse(r_pre["ok"])
+        self.assertEqual(r_pre["error_code"], "VERDICT_NOT_PASS")
+
+        # Post-experiment verdict with ready_for_top_venue=False must also be blocked
+        vpath.write_text(json.dumps({
+            "schema_version": "1.1",
+            "review_phase": "post_experiment",
+            "candidate_id": "C01",
+            "decision": "PASS",
+            "verified_decision": "PASS",
+            "hard_vetoes": [],
+            "top_venue_readiness": {
+                "ready_for_top_venue": False,
+                "target_venue": "cvpr",
+                "accept_bar_assessment": "Weak gains",
+                "remaining_gaps": ["Need second backbone"],
+            },
+        }), encoding="utf-8")
+        r_tv = handoff.export_handoff(self.hub, venue="cvpr")
+        self.assertFalse(r_tv["ok"])
+        self.assertEqual(r_tv["error_code"], "VERDICT_NOT_PASS")
+
+    def test_v11_export_auto_skips_pre_experiment_verdict_when_post_pass_exists(self) -> None:
+        self._seed_verified_trials_and_pass()
+        # Newer version file that is only pre_experiment should not shadow post_experiment PASS
+        (self.hub / "review_verdict_v1.0002.json").write_text(json.dumps({
+            "schema_version": "1.1",
+            "review_phase": "pre_experiment",
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+        }), encoding="utf-8")
+        res = handoff.export_handoff(self.hub, venue="cvpr", method_name="NavBridge")
+        self.assertTrue(res["ok"], res)
+
+    def test_v11_verify_and_export_reject_non_full_training_in_full_train_first(self) -> None:
+        self._write_charter(experiment_mode="full_train_first")
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, active_modules=[])
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=False, active_modules=["GeoGate"])
+        (self.hub / "review_verdict_v1.0001.json").write_text(json.dumps({"candidate_id": "C01", "decision": "PASS", "hard_vetoes": []}), encoding="utf-8")
+        res = handoff.export_handoff(self.hub, venue="cvpr")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["error_code"], "LEDGER_VERIFICATION_FAILED")
+        self.assertTrue(any("FULL_TRAINING_REQUIRED" in e for e in res["errors"]))
+
+    def test_v11_audit_blocks_tampered_verdict_top_venue_not_ready(self) -> None:
+        self._seed_verified_trials_and_pass()
+        self.assertTrue(handoff.export_handoff(self.hub, venue="cvpr", method_name="NavBridge")["ok"])
+        (self.hub / "review_verdict_v1.0001.json").write_text(json.dumps({
+            "schema_version": "1.1",
+            "review_phase": "post_experiment",
+            "candidate_id": "C01",
+            "decision": "PASS",
+            "top_venue_readiness": {"ready_for_top_venue": False, "target_venue": "cvpr", "accept_bar_assessment": "Not ready", "remaining_gaps": ["Gap"]},
+        }), encoding="utf-8")
+        aud = handoff.audit_handoff(self.hub)
+        self.assertFalse(aud["ok"])
+        self.assertTrue(any("ready_for_top_venue=false" in e for e in aud["errors"]))
 
 
 class OptionalPlotterTests(unittest.TestCase):

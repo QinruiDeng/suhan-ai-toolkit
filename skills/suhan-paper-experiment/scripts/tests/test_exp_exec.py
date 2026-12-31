@@ -414,6 +414,100 @@ class ExpExecTests(unittest.TestCase):
         rc_miss, _ = self.run_cli("clean-ckpts", "--dir", str(self.ws / "nonexistent_dir"))
         self.assertEqual(rc_miss, 2)
 
+    def test_v11_plan_run_s2_full_ablation_enforces_s1_sanity_first(self):
+        spec = {
+            "trial_id": "T-S2FULL-1",
+            "candidate_id": "C01",
+            "stage": "S2_full_ablation",
+            "full_training": True,
+            "command": ["python3", "train_full.py", "--ablation", "modA"],
+            "seed": 42,
+            "split": "val",
+        }
+        sp = self.ws / "s2_full_spec.json"
+        sp.write_text(json.dumps(spec), encoding="utf-8")
+
+        # Blocked before passing S1_sanity smoke check
+        rc_blk, out_blk = self.run_cli("plan-run", "--hub", str(self.hub), "--trial-spec", str(sp))
+        self.assertEqual(rc_blk, 1, out_blk)
+        self.assertTrue(out_blk["gate_blocked"])
+        self.assertIn("S1_sanity", out_blk["reason"])
+
+        # Allowed immediately after passing S1_sanity smoke check
+        (self.hub / "experiment_ledger.jsonl").write_text(
+            json.dumps({"trial_id": "T-S1", "candidate_id": "C01", "stage": "S1_sanity", "status": "ok", "full_training": False}) + "\n",
+            encoding="utf-8",
+        )
+        rc_ok, out_ok = self.run_cli("plan-run", "--hub", str(self.hub), "--trial-spec", str(sp))
+        self.assertEqual(rc_ok, 0, out_ok)
+        self.assertEqual(out_ok["stage"], "S2_full_ablation")
+        self.assertIn("train_full.py", out_ok["script"])
+
+    def test_v11_plan_run_blocks_full_training_false_under_full_train_first(self):
+        (self.hub / "experiment_ledger.jsonl").write_text(
+            json.dumps({"trial_id": "T-S1", "candidate_id": "C01", "stage": "S1_sanity", "status": "ok"}) + "\n",
+            encoding="utf-8",
+        )
+        (self.hub / "experiment_charter.json").write_text(
+            json.dumps({"experiment_mode": "full_train_first"}),
+            encoding="utf-8",
+        )
+        sp = self.ws / "nonfull.json"
+        sp.write_text(
+            json.dumps({
+                "trial_id": "T-NONFULL",
+                "candidate_id": "C01",
+                "stage": "S2_full_ablation",
+                "full_training": False,
+                "command": ["python3", "train_proxy.py"],
+                "seed": 42,
+            }),
+            encoding="utf-8",
+        )
+        rc_blk, out_blk = self.run_cli("plan-run", "--hub", str(self.hub), "--trial-spec", str(sp))
+        self.assertEqual(rc_blk, 1, out_blk)
+        self.assertIn("FULL_TRAINING_REQUIRED", out_blk["reason"])
+
+        # Invalid non-bool full_training -> exit 2
+        sp.write_text(
+            json.dumps({
+                "trial_id": "T-BADBOOL",
+                "candidate_id": "C01",
+                "stage": "S2_full_ablation",
+                "full_training": "yes",
+                "command": ["python3", "train.py"],
+                "seed": 42,
+            }),
+            encoding="utf-8",
+        )
+        rc_bad, _ = self.run_cli("plan-run", "--hub", str(self.hub), "--trial-spec", str(sp))
+        self.assertEqual(rc_bad, 2)
+
+    def test_v11_plan_run_proxy_then_full_allows_s2_falsify_non_full(self):
+        (self.hub / "experiment_ledger.jsonl").write_text(
+            json.dumps({"trial_id": "T-S1", "candidate_id": "C01", "stage": "S1_sanity", "status": "ok"}) + "\n",
+            encoding="utf-8",
+        )
+        (self.hub / "experiment_charter.json").write_text(
+            json.dumps({"experiment_mode": "proxy_then_full"}),
+            encoding="utf-8",
+        )
+        sp = self.ws / "proxy_spec.json"
+        sp.write_text(
+            json.dumps({
+                "trial_id": "T-PROXY",
+                "candidate_id": "C01",
+                "stage": "S2_falsify",
+                "full_training": False,
+                "command": ["python3", "train_proxy.py"],
+                "seed": 42,
+            }),
+            encoding="utf-8",
+        )
+        rc_ok, out_ok = self.run_cli("plan-run", "--hub", str(self.hub), "--trial-spec", str(sp))
+        self.assertEqual(rc_ok, 0, out_ok)
+        self.assertEqual(out_ok["stage"], "S2_falsify")
+
 
 if __name__ == "__main__":
     unittest.main()
