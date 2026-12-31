@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Zero-dependency scientific gate, compatibility, plan audit, table-rule, and reviewer evaluator.
 
-Standalone Wave B CLI for suhan-paper-experiment (v1.1). Pure Python 3.9+ stdlib only.
+Standalone Wave B CLI for suhan-paper-experiment (v1.3). Pure Python 3.9+ stdlib only.
 Exit codes: 0 = pass, 1 = gate/audit fail, 2 = invalid input / schema error.
 """
 from __future__ import annotations
@@ -20,6 +20,13 @@ import sys
 import tempfile
 from typing import Any
 
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
+VALID_DESIGN_ORIGINS = (
+    "self_designed_from_survey_idea",
+    "novel_from_scratch",
+    "direct_port_forbidden",
+)
+VALID_VENUE_TYPES = ("top_conference", "top_journal", "both")
 STAGES = (
     "S0_baseline",
     "S1_sanity",
@@ -212,6 +219,10 @@ def verify_ledger(hub_dir: Path) -> dict[str, Any]:
     )
 
     errors: list[str] = []
+    if charter.get("schema_version") is not None and charter["schema_version"] not in VALID_SCHEMA_VERSIONS:
+        errors.append(
+            f"charter: unsupported schema_version {charter['schema_version']!r} (expected one of {VALID_SCHEMA_VERSIONS})"
+        )
     entries: list[dict[str, Any]] = []
     by_id: dict[str, dict[str, Any]] = {}
     prev_hash = "0" * 64
@@ -274,6 +285,9 @@ def verify_ledger(hub_dir: Path) -> dict[str, Any]:
                 f"{trial_id}: entry_sha256 tamper detected (recorded {recorded_sha}, computed {computed_sha})"
             )
         prev_hash = recorded_sha if isinstance(recorded_sha, str) else ""
+
+        if entry.get("schema_version") is not None and entry["schema_version"] not in VALID_SCHEMA_VERSIONS:
+            errors.append(f"{trial_id}: unsupported schema_version {entry['schema_version']!r}")
 
         stage = entry.get("stage")
         if stage not in STAGES:
@@ -1549,8 +1563,49 @@ def _audit_originality(
     }
 
 
+def _find_direct_port_violations(charter_obj: dict[str, Any], verdict_obj: dict[str, Any] | None = None) -> list[str]:
+    """Detect forbidden direct copy-paste ports (`design_origin == 'direct_port_forbidden'`) on charter or verdict."""
+    hits: list[str] = []
+    if isinstance(verdict_obj, dict) and verdict_obj.get("design_origin") == "direct_port_forbidden":
+        hits.append(
+            "DIRECT_PORT_FORBIDDEN: verdict declares design_origin='direct_port_forbidden'; "
+            "innovation modules must be self-designed, never direct copy-paste ports"
+        )
+    if not isinstance(charter_obj, dict):
+        return hits
+    for idx, cand in enumerate(charter_obj.get("candidate_queue") or []):
+        if isinstance(cand, dict) and cand.get("design_origin") == "direct_port_forbidden":
+            cid = cand.get("candidate_id") or f"candidate_{idx}"
+            hits.append(
+                f"DIRECT_PORT_FORBIDDEN: charter candidate_queue[{idx}] ({cid}) has design_origin='direct_port_forbidden'; "
+                "innovation modules may draw inspiration from surveyed papers but must be self-designed"
+            )
+    for idx, pp in enumerate(charter_obj.get("painpoint_targets") or []):
+        if not isinstance(pp, dict):
+            continue
+        pp_id = pp.get("painpoint_id") or f"PP-{idx + 1}"
+        pm = pp.get("primary_method")
+        if isinstance(pm, dict) and pm.get("design_origin") == "direct_port_forbidden":
+            hits.append(
+                f"DIRECT_PORT_FORBIDDEN: charter painpoint_targets[{idx}] ({pp_id}) primary_method "
+                "has design_origin='direct_port_forbidden'"
+            )
+        for b_idx, bm in enumerate(pp.get("backup_methods") or []):
+            if isinstance(bm, dict) and bm.get("design_origin") == "direct_port_forbidden":
+                hits.append(
+                    f"DIRECT_PORT_FORBIDDEN: charter painpoint_targets[{idx}] ({pp_id}) backup_methods[{b_idx}] "
+                    "has design_origin='direct_port_forbidden'"
+                )
+    return hits
+
+
 def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> dict[str, Any]:
     """Validate Phase-A pre-experiment reviewer critique (before launching full training)."""
+    if verdict.get("schema_version") is not None and verdict["schema_version"] not in VALID_SCHEMA_VERSIONS:
+        raise InputError(
+            f"Unsupported verdict schema_version {verdict['schema_version']!r} (expected one of {VALID_SCHEMA_VERSIONS})"
+        )
+
     candidate_id = verdict.get("candidate_id")
     if candidate_id is None:
         candidate_id = "plan"
@@ -1570,6 +1625,19 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
     errors: list[str] = []
     warnings: list[str] = []
 
+    # Load optional charter early so v1.3 enforcement & direct_port_forbidden checks apply cleanly
+    charter_path = hub_dir / "experiment_charter.json"
+    charter_obj: dict[str, Any] = {}
+    if charter_path.is_file():
+        try:
+            raw_ch = load_json_file(charter_path, "experiment_charter.json")
+            if isinstance(raw_ch, dict):
+                charter_obj = raw_ch
+        except InputError:
+            pass
+
+    is_v13 = (verdict.get("schema_version") == "1.3") or (charter_obj.get("schema_version") == "1.3")
+
     # 1. Plain-language summary required
     plain_summary = verdict.get("plain_language_summary")
     plain_ok = isinstance(plain_summary, str) and len(plain_summary.strip()) >= 10
@@ -1578,18 +1646,22 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
             "MISSING_PLAIN_LANGUAGE_SUMMARY: pre_experiment review must provide a non-empty plain_language_summary (>= 10 chars)"
         )
 
-    # 2. Mechanism rationale explaining why chosen backbone+modules work & solve painpoints
+    # 2. Mechanism rationale explaining why chosen backbone+modules work & solve painpoints (+ v1.3 3 core questions)
     rationales = verdict.get("why_effective_and_solves_painpoints")
     if rationales is None:
         rationales = verdict.get("per_painpoint_rationale")
     valid_rationales = 0
+    three_questions_ok = True
     if not isinstance(rationales, list) or len(rationales) == 0:
+        three_questions_ok = not is_v13
         errors.append(
             "MISSING_EFFECTIVENESS_RATIONALE: pre_experiment review must include non-empty why_effective_and_solves_painpoints[]"
         )
     else:
         for idx, item in enumerate(rationales):
             if not isinstance(item, dict):
+                if is_v13:
+                    three_questions_ok = False
                 errors.append(f"why_effective_and_solves_painpoints[{idx}] must be an object")
                 continue
             pp_id = item.get("painpoint_id") or item.get("painpoint")
@@ -1617,6 +1689,28 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
                 if not isinstance(emp, str) or len(emp.strip()) < 3:
                     warnings.append(
                         f"why_effective_and_solves_painpoints[{idx}] ({pp_id}) omits optional empirical_check"
+                    )
+            if is_v13:
+                math_val = item.get("math_justification") or item.get("math_formulation")
+                better_val = item.get("why_better_than_prior")
+                missed_val = item.get("why_others_missed_or_failed")
+                if not isinstance(math_val, str) or len(math_val.strip()) < 5:
+                    three_questions_ok = False
+                    errors.append(
+                        f"MISSING_MATH_JUSTIFICATION: why_effective_and_solves_painpoints[{idx}] "
+                        "must provide math_justification (or math_formulation, >= 5 chars)"
+                    )
+                if not isinstance(better_val, str) or len(better_val.strip()) < 5:
+                    three_questions_ok = False
+                    errors.append(
+                        f"MISSING_WHY_BETTER_THAN_PRIOR: why_effective_and_solves_painpoints[{idx}] "
+                        "must answer why_better_than_prior (>= 5 chars)"
+                    )
+                if not isinstance(missed_val, str) or len(missed_val.strip()) < 5:
+                    three_questions_ok = False
+                    errors.append(
+                        f"MISSING_WHY_OTHERS_MISSED: why_effective_and_solves_painpoints[{idx}] "
+                        "must answer why_others_missed_or_failed (>= 5 chars)"
                     )
 
     # 3. Compatibility risks OR specialist reviewer findings required (without demanding post-run trial_ids)
@@ -1673,27 +1767,18 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
             dim_scores[dim] = float(val)
         aggregate_score = round(10.0 * sum(dim_scores[k] * w for k, w in DIMENSION_WEIGHTS.items()), 2)
 
-    # Optional charter cross-check + v1.2 originality_audit enforcement
-    charter_path = hub_dir / "experiment_charter.json"
-    charter_obj: dict[str, Any] = {}
-    if charter_path.is_file():
-        try:
-            raw_ch = load_json_file(charter_path, "experiment_charter.json")
-            if isinstance(raw_ch, dict):
-                charter_obj = raw_ch
-                if isinstance(raw_ch.get("painpoint_targets"), list) and isinstance(rationales, list):
-                    covered_ids = {
-                        str(item.get("painpoint_id") or item.get("painpoint") or "").strip()
-                        for item in rationales
-                        if isinstance(item, dict)
-                    }
-                    for pp in raw_ch["painpoint_targets"]:
-                        if isinstance(pp, dict) and pp.get("painpoint_id") and pp["painpoint_id"] not in covered_ids:
-                            warnings.append(
-                                f"charter painpoint '{pp['painpoint_id']}' not explicitly cited in why_effective_and_solves_painpoints"
-                            )
-        except InputError:
-            pass
+    # Charter painpoint coverage warnings
+    if isinstance(charter_obj.get("painpoint_targets"), list) and isinstance(rationales, list):
+        covered_ids = {
+            str(item.get("painpoint_id") or item.get("painpoint") or "").strip()
+            for item in rationales
+            if isinstance(item, dict)
+        }
+        for pp in charter_obj["painpoint_targets"]:
+            if isinstance(pp, dict) and pp.get("painpoint_id") and pp["painpoint_id"] not in covered_ids:
+                warnings.append(
+                    f"charter painpoint '{pp['painpoint_id']}' not explicitly cited in why_effective_and_solves_painpoints"
+                )
 
     orig_raw = verdict.get("originality_audit")
     if orig_raw is None and isinstance(charter_obj.get("originality_audit"), dict):
@@ -1716,6 +1801,13 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
             pre_hard_vetoes.append("VETO_INCREMENTAL_OR_DERIVATIVE")
             errors.extend(orig_result["blocking_reasons"])
 
+    # v1.3 direct_port_forbidden check on charter/verdict
+    direct_port_hits = _find_direct_port_violations(charter_obj, verdict)
+    if direct_port_hits:
+        if "VETO_INCREMENTAL_OR_DERIVATIVE" not in pre_hard_vetoes:
+            pre_hard_vetoes.append("VETO_INCREMENTAL_OR_DERIVATIVE")
+        errors.extend(direct_port_hits)
+
     can_approve = len(errors) == 0 and len(unresolved_blockers) == 0
     if can_approve and proposed == "APPROVE_LAUNCH":
         verified_decision = "APPROVE_LAUNCH"
@@ -1737,6 +1829,7 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
         "aggregate_score": aggregate_score,
         "plain_language_summary_ok": plain_ok,
         "painpoints_rationale_count": valid_rationales,
+        "reviewer_three_questions_ok": three_questions_ok,
         "compatibility_risks_count": len(compat_risks) if isinstance(compat_risks, list) else 0,
         "reviewer_findings_count": reviewer_findings_count,
         "unresolved_major_count": len(unresolved_blockers),
@@ -1753,6 +1846,11 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
     verdict = load_json_file(verdict_path, "verdict JSON")
     if not isinstance(verdict, dict):
         raise InputError("verdict JSON must be an object")
+
+    if verdict.get("schema_version") is not None and verdict["schema_version"] not in VALID_SCHEMA_VERSIONS:
+        raise InputError(
+            f"Unsupported verdict schema_version {verdict['schema_version']!r} (expected one of {VALID_SCHEMA_VERSIONS})"
+        )
 
     review_phase = verdict.get("review_phase", "post_experiment")
     if review_phase not in VALID_REVIEW_PHASES:
@@ -2040,7 +2138,8 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
     elif q.get("six_table_rules_ok") is False:
         add_veto("VETO_INCOMPLETE_EVIDENCE", "six_table_rules_ok is false")
 
-    # 8. VETO_INCREMENTAL_OR_DERIVATIVE (v1.2 originality, coupling depth, and backbone-swap confound gate)
+    # 8. VETO_INCREMENTAL_OR_DERIVATIVE (v1.2 originality, coupling depth, backbone-swap confound + v1.3 direct_port & 3-questions)
+    is_v13 = (verdict.get("schema_version") == "1.3") or (charter.get("schema_version") == "1.3")
     post_orig_result: dict[str, Any] | None = None
     if q.get("same_backbone_baseline_verified") is False:
         add_veto(
@@ -2057,6 +2156,56 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
         for reason in post_orig_result["blocking_reasons"]:
             add_veto("VETO_INCREMENTAL_OR_DERIVATIVE", reason)
 
+    for dp_hit in _find_direct_port_violations(charter, verdict):
+        add_veto("VETO_INCREMENTAL_OR_DERIVATIVE", dp_hit)
+
+    if is_v13:
+        post_rationales = verdict.get("why_effective_and_solves_painpoints")
+        if not isinstance(post_rationales, list) or len(post_rationales) == 0:
+            add_veto(
+                "VETO_INCOMPLETE_EVIDENCE",
+                "v1.3 post_experiment verdict must include non-empty why_effective_and_solves_painpoints[] answering the Reviewer's 3 Core Questions",
+            )
+        else:
+            for idx, item in enumerate(post_rationales):
+                if not isinstance(item, dict):
+                    add_veto("VETO_INCOMPLETE_EVIDENCE", f"why_effective_and_solves_painpoints[{idx}] must be an object")
+                    continue
+                mech = (
+                    item.get("mechanism_why_effective")
+                    or item.get("why_effective")
+                    or item.get("rationale")
+                    or item.get("explanation")
+                )
+                math_val = item.get("math_justification") or item.get("math_formulation")
+                better_val = item.get("why_better_than_prior")
+                missed_val = item.get("why_others_missed_or_failed")
+                if not isinstance(mech, str) or len(mech.strip()) < 5:
+                    add_veto(
+                        "VETO_INCOMPLETE_EVIDENCE",
+                        f"why_effective_and_solves_painpoints[{idx}] missing mechanism_why_effective",
+                    )
+                if not isinstance(math_val, str) or len(math_val.strip()) < 5:
+                    add_veto(
+                        "VETO_INCOMPLETE_EVIDENCE",
+                        f"MISSING_MATH_JUSTIFICATION: why_effective_and_solves_painpoints[{idx}] missing math_justification",
+                    )
+                if not isinstance(better_val, str) or len(better_val.strip()) < 5:
+                    add_veto(
+                        "VETO_INCREMENTAL_OR_DERIVATIVE",
+                        f"MISSING_WHY_BETTER_THAN_PRIOR: why_effective_and_solves_painpoints[{idx}] missing why_better_than_prior",
+                    )
+                if not isinstance(missed_val, str) or len(missed_val.strip()) < 5:
+                    add_veto(
+                        "VETO_INCREMENTAL_OR_DERIVATIVE",
+                        f"MISSING_WHY_OTHERS_MISSED: why_effective_and_solves_painpoints[{idx}] missing why_others_missed_or_failed",
+                    )
+        if q.get("painpoint_visualization_verified") is False:
+            add_veto(
+                "VETO_INCOMPLETE_EVIDENCE",
+                "painpoint mechanism visualization series not verified",
+            )
+
     # v1.1 top_venue_readiness check (blocks PASS whenever ready_for_top_venue is False)
     tvr = verdict.get("top_venue_readiness")
     top_venue_ready: bool | None = None
@@ -2069,6 +2218,10 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
             not isinstance(tvr["target_venue"], str) or not tvr["target_venue"].strip()
         ):
             raise InputError("verdict.top_venue_readiness.target_venue must be a non-empty string")
+        if tvr.get("venue_type") is not None and tvr["venue_type"] not in VALID_VENUE_TYPES:
+            raise InputError(
+                f"verdict.top_venue_readiness.venue_type invalid: {tvr['venue_type']!r} (expected one of {VALID_VENUE_TYPES})"
+            )
         if tvr.get("accept_bar_assessment") is not None and not isinstance(tvr["accept_bar_assessment"], str):
             raise InputError("verdict.top_venue_readiness.accept_bar_assessment must be a string")
         if tvr.get("remaining_gaps") is not None and not isinstance(tvr["remaining_gaps"], list):
@@ -2219,8 +2372,9 @@ def check_plan(
     charter_path: Path | None = None,
     mode: str | None = None,
     strict_originality: bool = False,
+    strict_v13: bool = False,
 ) -> dict[str, Any]:
-    """Deterministically audit a user-facing experiment plan Markdown file against v1.2 quality gates."""
+    """Deterministically audit a user-facing experiment plan Markdown file against v1.3 quality gates."""
     if not plan_path.is_file():
         raise InputError(f"Plan markdown file not found: {plan_path}")
 
@@ -2381,7 +2535,13 @@ def check_plan(
     has_pre_review = has_reviewer_cue and has_pre_why_effective
 
     has_top_venue = bool(
-        re.search(r"顶会|top[- ]?venue|cvpr|iclr|neurips|icml|iccv|eccv|acl|emnlp|acm\s*mm|ccf-?a", main_text, re.I)
+        re.search(
+            r"顶会|顶刊|top[- ]?venue|top[- ]?journal|"
+            r"cvpr|iclr|neurips|icml|iccv|eccv|acl|emnlp|acm\s*mm|ccf-?a|"
+            r"tpami|t-?pami|ijcv|jmlr|\bt-?ro\b|\bra-?l\b|ieee\s+tip|\btnnls\b|\btmm\b",
+            main_text,
+            re.I,
+        )
     )
     has_post_data_criteria = bool(
         re.search(
@@ -2440,9 +2600,11 @@ def check_plan(
         if not pos_ft_matches:
             warnings.append("proxy_then_full mode active; plan does not yet mention follow-up full training")
 
-    # Check 5 (v1.2): originality_and_anti_derivative_coverage (auto-enabled on v1.2 charter or --strict-originality)
+    # Check 5 (v1.2) + Checks 6 & 7 (v1.3)
+    enforce_v13 = bool(strict_v13 or charter.get("schema_version") == "1.3")
     enforce_originality = bool(
         strict_originality
+        or enforce_v13
         or charter.get("schema_version") == "1.2"
         or isinstance(charter.get("originality_audit"), dict)
         or isinstance((charter.get("pre_experiment_review") or {}).get("originality_audit"), dict)
@@ -2486,7 +2648,117 @@ def check_plan(
             f"originality_coverage (advisory): consider adding {', '.join(missing_orig_items)} to preempt top-venue incremental-novelty critiques"
         )
 
-    ok = raw_json_ok and jargon_ok and sections_ok and full_train_ok and originality_ok
+    # Check 6 (v1.3): v13_design_and_math_viz
+    has_backup_bb = bool(
+        re.search(r"备选基座|备用基座|兜底基座|备选[^\n]{0,6}基座|backup\s+backbone|fallback\s+backbone", main_text, re.I)
+    )
+    has_self_designed = bool(
+        re.search(r"自己设计|自研|原创设计|独立设计|自己原创|自主设计|self[- ]?designed", main_text, re.I)
+    ) and bool(
+        re.search(
+            r"思想[^\n]{0,16}(?:来自|源于|源自|借鉴)|灵感[^\n]{0,16}(?:来自|源于|源自|借鉴)|"
+            r"调研论文|严禁[^\n]{0,16}(?:照搬|复制|拼装|套壳)|非简单拼装|拒绝[^\n]{0,16}(?:照搬|复制)|inspired\s+by",
+            main_text,
+            re.I,
+        )
+    )
+    has_math_with_plain = bool(
+        re.search(r"数学|公式|目标函数|损失函数|算子|\$\$|math(?:ematical)?\s+(?:explanation|formulation|justification)", main_text, re.I)
+    ) and bool(
+        re.search(r"大白话|通俗|直观理解|白话翻译|人话|plain[- ]?language", main_text, re.I)
+    )
+    has_viz_series = bool(
+        re.search(r"可视化|热图|注意力图|特征空间|轨迹对比|显著图|t-?SNE|UMAP|visualization", main_text, re.I)
+    )
+    has_survey_retry = bool(
+        re.search(
+            r"调研[^\n]{0,30}(?:md|文档|报告)[^\n]{0,40}备选|"
+            r"回到[^\n]{0,20}调研[^\n]{0,30}(?:md|文档|报告)|"
+            r"从[^\n]{0,20}调研[^\n]{0,30}(?:挑选|选取|提取|挖掘)[^\n]{0,16}备选|"
+            r"备选[^\n]{0,30}(?:新一轮|下一轮)|"
+            r"未达[^\n]{0,16}(?:顶会|顶刊)[^\n]{0,40}备选|"
+            r"survey[^\n]{0,40}backup[^\n]{0,30}(?:round|retry)",
+            main_text,
+            re.I,
+        )
+    )
+    missing_v13_design: list[str] = []
+    if not has_backup_bb:
+        missing_v13_design.append("backup_backbone_defined")
+    if not has_self_designed:
+        missing_v13_design.append("self_designed_originality")
+    if not has_math_with_plain:
+        missing_v13_design.append("math_explanation_with_plain_translation")
+    if not has_viz_series:
+        missing_v13_design.append("painpoint_visualization_series")
+    if not has_survey_retry:
+        missing_v13_design.append("survey_md_backup_retry_loop")
+
+    v13_design_ok = True
+    if enforce_v13 and missing_v13_design:
+        v13_design_ok = False
+        errors.append(
+            f"v13_design_and_math_viz: missing required v1.3 design/math/viz/retry items: {', '.join(missing_v13_design)}"
+        )
+    elif not enforce_v13 and missing_v13_design:
+        warnings.append(
+            f"v13_design_and_math_viz (advisory): consider adding {', '.join(missing_v13_design)} for v1.3 compliance"
+        )
+
+    # Check 7 (v1.3): v13_reviewer_three_questions
+    has_q1_solves_pp = bool(
+        re.search(
+            r"为什么[^\n]{0,20}解决[^\n]{0,12}痛点|为何[^\n]{0,20}解决[^\n]{0,12}痛点|"
+            r"如何解决[^\n]{0,12}痛点|能解决[^\n]{0,12}痛点|why[^\n]{0,24}solv[^\n]{0,24}painpoint",
+            main_text,
+            re.I,
+        )
+    )
+    has_q2_better = bool(
+        re.search(
+            r"比别人好在哪|好在哪里|优势在哪|优于现有|超越[^\n]{0,16}(?:前作|现有|竞品)|"
+            r"比现有[^\n]{0,12}(?:方法|方案|工作)[^\n]{0,8}(?:好|强|优)|why[^\n]{0,20}better\s+than",
+            main_text,
+            re.I,
+        )
+    )
+    has_q3_missed = bool(
+        re.search(
+            r"别人为什么想不到|为什么没有做到|为何[^\n]{0,16}没想到|为何[^\n]{0,16}未做到|"
+            r"想到了[^\n]{0,12}(?:为什么)?没(?:有)?做到|没做到|认知盲区|范式惯性|"
+            r"why\s+others\s+(?:missed|failed|did\s+not)",
+            main_text,
+            re.I,
+        )
+    )
+    missing_v13_three_q: list[str] = []
+    if not has_q1_solves_pp:
+        missing_v13_three_q.append("why_solves_painpoint")
+    if not has_q2_better:
+        missing_v13_three_q.append("why_better_than_others")
+    if not has_q3_missed:
+        missing_v13_three_q.append("why_others_missed_or_failed")
+
+    v13_three_q_ok = True
+    if enforce_v13 and missing_v13_three_q:
+        v13_three_q_ok = False
+        errors.append(
+            f"v13_reviewer_three_questions: missing required v1.3 Reviewer's 3 Core Questions items: {', '.join(missing_v13_three_q)}"
+        )
+    elif not enforce_v13 and missing_v13_three_q:
+        warnings.append(
+            f"v13_reviewer_three_questions (advisory): consider answering {', '.join(missing_v13_three_q)} in the pre-experiment review"
+        )
+
+    ok = (
+        raw_json_ok
+        and jargon_ok
+        and sections_ok
+        and full_train_ok
+        and originality_ok
+        and v13_design_ok
+        and v13_three_q_ok
+    )
     return {
         "schema_version": "1.0",
         "ok": ok,
@@ -2520,6 +2792,16 @@ def check_plan(
                 "ok": originality_ok,
                 "enforced": enforce_originality,
                 "missing": missing_orig_items,
+            },
+            "v13_design_and_math_viz": {
+                "ok": v13_design_ok,
+                "enforced": enforce_v13,
+                "missing": missing_v13_design,
+            },
+            "v13_reviewer_three_questions": {
+                "ok": v13_three_q_ok,
+                "enforced": enforce_v13,
+                "missing": missing_v13_three_q,
             },
         },
         "errors": errors,
@@ -2579,11 +2861,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--verdict", type=Path, required=True, help="Path to review_verdict JSON")
     p_rev.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
-    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.2 plain-language, full-training & originality gates")
+    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.3 plain-language, full-training, originality, math/viz & 3-question gates")
     p_plan.add_argument("--plan", type=Path, required=True, help="Path to experiment plan Markdown file")
     p_plan.add_argument("--charter", type=Path, help="Optional experiment_charter.json path for mode resolution")
     p_plan.add_argument("--mode", choices=VALID_EXPERIMENT_MODES, help="Override experiment mode (full_train_first|proxy_then_full)")
     p_plan.add_argument("--strict-originality", action="store_true", help="Enforce v1.2 originality differentiation, coupling depth, and same-backbone control checks")
+    p_plan.add_argument("--strict-v13", action="store_true", help="Enforce v1.3 dual-backup, self-designed originality, math+plain explanation, painpoint viz series, survey retry loop, and Reviewer's 3 Core Questions (implies --strict-originality)")
     p_plan.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
     return parser
@@ -2624,6 +2907,7 @@ def main(argv: list[str] | None = None) -> int:
                 charter_path=ch,
                 mode=args.mode,
                 strict_originality=bool(getattr(args, "strict_originality", False)),
+                strict_v13=bool(getattr(args, "strict_v13", False)),
             )
             _print_result(res, args.json, f"Experiment Plan Audit ({res['mode']})")
             return 0 if res["ok"] else 1

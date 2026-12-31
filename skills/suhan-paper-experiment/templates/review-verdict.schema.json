@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/review-verdict.schema.json",
-  "title": "suhan-paper-experiment v1.2 · Dual-Phase Reviewer Committee Verdict Schema (exp_hub/review_verdict_v1.xxxx.json)",
-  "description": "Structured dual-phase reviewer committee verdict schema (v1.2, 100% backward-compatible with v1.0/v1.1). Supports pre_experiment launch critique with originality & anti-derivative coupling audit (APPROVE_LAUNCH | REVISE_COMBINATION | SWITCH_TO_BACKUP) and post_experiment data-driven top-venue review (4 specialists + AC Meta-Synthesizer, weighted 100-point rubric, 8 Hard Veto codes including VETO_INCREMENTAL_OR_DERIVATIVE, verifiable evidence citations, top_venue_readiness, and 6 deterministic state-machine decisions). Also defines $defs.compatibility_report for exp_hub/compatibility_report_v1.xxxx.json.",
+  "title": "suhan-paper-experiment v1.3 · Dual-Phase Reviewer Committee Verdict Schema (exp_hub/review_verdict_v1.xxxx.json)",
+  "description": "Structured dual-phase reviewer committee verdict schema (v1.3, 100% backward-compatible with v1.0/v1.1/v1.2). Supports pre_experiment launch critique with mandatory v1.3 Reviewer's 3 Core Questions (mechanism+math, advantage over prior work, why others missed/failed) and originality/anti-derivative coupling audit (APPROVE_LAUNCH | REVISE_COMBINATION | SWITCH_TO_BACKUP), plus post_experiment data-driven top-conference/top-journal review (4 specialists + AC Meta-Synthesizer, weighted 100-point rubric, 8 Hard Veto codes including VETO_INCREMENTAL_OR_DERIVATIVE, verifiable evidence & painpoint visualization citations, top_venue_readiness with venue_type, and 6 deterministic state-machine decisions). Also defines $defs.compatibility_report for exp_hub/compatibility_report_v1.xxxx.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,7 +14,7 @@
     "decision"
   ],
   "properties": {
-    "schema_version": { "enum": ["1.0", "1.1", "1.2"] },
+    "schema_version": { "enum": ["1.0", "1.1", "1.2", "1.3"] },
     "review_phase": {
       "enum": ["pre_experiment", "post_experiment"],
       "default": "post_experiment",
@@ -346,6 +346,33 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": { "const": "1.3" },
+          "review_phase": { "const": "pre_experiment" }
+        },
+        "required": ["schema_version", "review_phase"]
+      },
+      "then": {
+        "properties": {
+          "why_effective_and_solves_painpoints": {
+            "items": {
+              "required": [
+                "math_justification",
+                "why_better_than_prior",
+                "why_others_missed_or_failed"
+              ],
+              "properties": {
+                "math_justification": { "$ref": "#/$defs/non_empty_string" },
+                "why_better_than_prior": { "$ref": "#/$defs/non_empty_string" },
+                "why_others_missed_or_failed": { "$ref": "#/$defs/non_empty_string" }
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -477,6 +504,28 @@
         "painpoint_id": { "$ref": "#/$defs/non_empty_string" },
         "module_name": { "$ref": "#/$defs/non_empty_string" },
         "mechanism_why_effective": { "$ref": "#/$defs/non_empty_string" },
+        "math_justification": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "why_better_than_prior": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "why_others_missed_or_failed": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "visualization_evidence_refs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
         "empirical_check": {
           "oneOf": [
             { "$ref": "#/$defs/non_empty_string" },
@@ -497,6 +546,7 @@
       "properties": {
         "ready_for_top_venue": { "type": "boolean" },
         "target_venue": { "$ref": "#/$defs/non_empty_string" },
+        "venue_type": { "enum": ["top_conference", "top_journal", "both"] },
         "accept_bar_assessment": { "$ref": "#/$defs/non_empty_string" },
         "remaining_gaps": {
           "type": "array",
@@ -529,7 +579,9 @@
         "git_clean_verified": { "type": "boolean" },
         "eval_manifest_verified": { "type": "boolean" },
         "compat_passed": { "type": "boolean" },
-        "six_table_rules_ok": { "type": "boolean" }
+        "six_table_rules_ok": { "type": "boolean" },
+        "painpoint_visualization_verified": { "type": "boolean" },
+        "same_backbone_baseline_verified": { "type": "boolean" }
       }
     },
     "dimension_scores": {
@@ -630,7 +682,7 @@
         "blocking_incompatibilities"
       ],
       "properties": {
-        "schema_version": { "enum": ["1.0", "1.1", "1.2"] },
+        "schema_version": { "enum": ["1.0", "1.1", "1.2", "1.3"] },
         "experiment_mode": { "enum": ["full_train_first", "proxy_then_full"] },
         "version": { "type": "string", "pattern": "^v[1-9]\\d*\\.\\d{4}$" },
         "timestamp_utc": { "type": "string", "format": "date-time" },

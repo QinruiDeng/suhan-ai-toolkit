@@ -707,6 +707,262 @@ class ExpLedgerTests(unittest.TestCase):
         vrc, vout = self.run_cli("verify", "--hub", str(self.hub))
         self.assertEqual(vrc, 0, vout)
 
+    # ------------------------------------------------------------------
+    # v1.3 Dual-Backup, Self-Designed Originality, Math/Viz & Survey Pool
+    # ------------------------------------------------------------------
+    def _v13_charter_overrides(self) -> dict:
+        return {
+            "schema_version": "1.3",
+            "experiment_mode": "full_train_first",
+            "upstream_research": {
+                "survey_version": "v1.0002",
+                "survey_report_path": "survey_report_v1.0002.md",
+                "focus_brief_path": "focus_brief_v1.0002.md",
+                "papers_json_path": "papers_v1.0002.json",
+                "bib_path": "references_v1.0002.bib",
+            },
+            "backbones": [
+                {
+                    "backbone_id": "BB-1",
+                    "role": "primary",
+                    "name": "NavBackbone-7B",
+                    "full_train_est_hours": 10.0,
+                    "est_vram_gb": 19.0,
+                },
+                {
+                    "backbone_id": "BB-2",
+                    "role": "backup",
+                    "name": "BackupNav-4B",
+                    "fallback_trigger": "Switch when primary backbone saturates or VRAM exceeds 21 GiB",
+                    "full_train_est_hours": 5.5,
+                    "est_vram_gb": 12.5,
+                },
+            ],
+            "painpoint_targets": [
+                {
+                    "painpoint_id": "PP-1",
+                    "description": "Long-horizon drift",
+                    "one_sentence_summary": "长程导航容易跑偏且终点不刹车。",
+                    "primary_method": {
+                        "name": "GeoGate",
+                        "acronym": "GG",
+                        "design_origin": "self_designed_from_survey_idea",
+                        "inspiration_from_survey": "Inspired by spatial memory insight in SurveyPaper2025",
+                        "self_designed_architecture": "Action-conditioned residual geometric gate coupled into policy loss",
+                        "math_formulation": "g_t = sigmoid(W_g [h_t; d_t]), h'_t = h_t + g_t * phi(d_t)",
+                        "math_plain_explanation": "用可学习的距离门控动态放大终点前后的位置校正信号。",
+                        "survey_md_ref": "survey_report_v1.0002.md#sec-3.2",
+                    },
+                    "backup_methods": [
+                        {
+                            "name": "TopoMemory",
+                            "acronym": "TM",
+                            "design_origin": "novel_from_scratch",
+                            "self_designed_architecture": "Bounded topological anchor buffer",
+                            "math_formulation": "m_t = sum_k alpha_k v_k",
+                        }
+                    ],
+                    "painpoint_visualization_plan": [
+                        {
+                            "viz_id": "VIZ-PP1-ATTN",
+                            "viz_type": "attention_heatmap",
+                            "title": "Before vs After Stop-Region Attention Map",
+                            "what_it_shows": "Spatial attention focus near goal region across trajectories",
+                            "solves_painpoint_proof": "Demonstrates sharp attention peak at target stopping zone vs diffuse drift in pure backbone",
+                            "required_data_logs": ["val_attn_maps.pt"],
+                        }
+                    ],
+                    "metric_name": "sr",
+                    "target_min_gain": 0.03,
+                }
+            ],
+            "painpoint_visualization_plan": [
+                {
+                    "viz_id": "VIZ-GLOBAL-TRAJ",
+                    "viz_type": "trajectory_comparison",
+                    "title": "Rescued Failure Trajectory Overlay",
+                    "what_it_shows": "Side-by-side baseline overshoot vs GeoGate stop trajectories",
+                    "solves_painpoint_proof": "Directly proves failure trajectories halt within 1.5m goal radius",
+                }
+            ],
+            "candidate_queue": [
+                {
+                    "candidate_id": "C01",
+                    "rank": 1,
+                    "name": "GeoGate",
+                    "status": "queued",
+                    "design_origin": "self_designed_from_survey_idea",
+                    "inspiration_from_survey": "SurveyPaper2025 geometric prior",
+                    "self_designed_architecture": "Original residual distance-conditioned gate",
+                    "math_formulation": "g_t = sigmoid(W_g [h_t; d_t])",
+                    "math_plain_explanation": "距离门控按目标远近自适应调节隐状态更新幅度。",
+                    "survey_md_ref": "survey_report_v1.0002.md#sec-3.2",
+                },
+                {
+                    "candidate_id": "C02",
+                    "rank": 2,
+                    "name": "TopoMemory",
+                    "status": "queued",
+                    "design_origin": "novel_from_scratch",
+                },
+            ],
+        }
+
+    def test_v13_init_charter_backup_backbone_self_design_and_viz_plan(self):
+        self.init_hub(**self._v13_charter_overrides())
+        saved = json.loads((self.hub / "experiment_charter.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["schema_version"], "1.3")
+        self.assertEqual(saved["backbones"][1]["role"], "backup")
+        self.assertIn("VRAM", saved["backbones"][1]["fallback_trigger"])
+        state = json.loads((self.hub / "goal_state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["schema_version"], "1.3")
+
+        lp = self.write_log("v13_s2.log", "sr=66.2\n")
+        rc, out = self.record_entry(
+            make_entry(
+                lp,
+                trial_id="T-V13-1",
+                stage="S2_full_ablation",
+                trial_role="candidate",
+                full_training=True,
+                active_modules=["GeoGate"],
+                schema_version="1.3",
+            )
+        )
+        self.assertEqual(rc, 0, out)
+        vrc, vout = self.run_cli("verify", "--hub", str(self.hub))
+        self.assertEqual(vrc, 0, vout)
+        self.assertTrue(vout["ok"])
+
+    def test_v13_init_charter_rejects_direct_port_forbidden_everywhere(self):
+        cpath = self.ws / "bad_port.json"
+
+        # 1. candidate_queue direct_port_forbidden
+        ch1 = make_charter(self.ws, **self._v13_charter_overrides())
+        ch1["candidate_queue"][0]["design_origin"] = "direct_port_forbidden"
+        cpath.write_text(json.dumps(ch1), encoding="utf-8")
+        rc1, out1 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc1, 2)
+        self.assertIn("DIRECT_PORT_FORBIDDEN", out1["error"])
+
+        # 2. painpoint_targets[].primary_method direct_port_forbidden
+        ch2 = make_charter(self.ws, **self._v13_charter_overrides())
+        ch2["painpoint_targets"][0]["primary_method"]["design_origin"] = "direct_port_forbidden"
+        cpath.write_text(json.dumps(ch2), encoding="utf-8")
+        rc2, out2 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc2, 2)
+        self.assertIn("DIRECT_PORT_FORBIDDEN", out2["error"])
+
+        # 3. painpoint_targets[].backup_methods[] direct_port_forbidden
+        ch3 = make_charter(self.ws, **self._v13_charter_overrides())
+        ch3["painpoint_targets"][0]["backup_methods"][0]["design_origin"] = "direct_port_forbidden"
+        cpath.write_text(json.dumps(ch3), encoding="utf-8")
+        rc3, out3 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc3, 2)
+        self.assertIn("DIRECT_PORT_FORBIDDEN", out3["error"])
+
+        # 4. Unknown design_origin rejected
+        ch4 = make_charter(self.ws, **self._v13_charter_overrides())
+        ch4["candidate_queue"][0]["design_origin"] = "copied_from_github"
+        cpath.write_text(json.dumps(ch4), encoding="utf-8")
+        rc4, out4 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc4, 2)
+        self.assertIn("design_origin", out4["error"])
+
+    def test_v13_init_charter_validates_fallback_trigger_and_painpoint_viz_plan(self):
+        cpath = self.ws / "bad_v13_fields.json"
+
+        # Invalid non-string fallback_trigger
+        ch_ft = make_charter(self.ws, **self._v13_charter_overrides())
+        ch_ft["backbones"][1]["fallback_trigger"] = 123
+        cpath.write_text(json.dumps(ch_ft), encoding="utf-8")
+        rc1, out1 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc1, 2)
+        self.assertIn("fallback_trigger", out1["error"])
+
+        # Null fallback_trigger is valid
+        ch_ft["backbones"][1]["fallback_trigger"] = None
+        cpath.write_text(json.dumps(ch_ft), encoding="utf-8")
+        rc_ok, out_ok = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc_ok, 0, out_ok)
+
+        # Missing solves_painpoint_proof in root painpoint_visualization_plan
+        ch_viz = make_charter(self.ws, **self._v13_charter_overrides())
+        del ch_viz["painpoint_visualization_plan"][0]["solves_painpoint_proof"]
+        cpath.write_text(json.dumps(ch_viz), encoding="utf-8")
+        rc2, out2 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc2, 2)
+        self.assertIn("solves_painpoint_proof", out2["error"])
+
+        # Malformed painpoint_targets[].painpoint_visualization_plan (non-list)
+        ch_viz2 = make_charter(self.ws, **self._v13_charter_overrides())
+        ch_viz2["painpoint_targets"][0]["painpoint_visualization_plan"] = "not-a-list"
+        cpath.write_text(json.dumps(ch_viz2), encoding="utf-8")
+        rc3, out3 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc3, 2)
+        self.assertIn("painpoint_visualization_plan", out3["error"])
+
+    def test_v13_queue_next_surfaces_backup_backbones_and_survey_sources_on_advance_and_exhaustion(self):
+        self.init_hub(**self._v13_charter_overrides())
+
+        # Advance to C01 -> surfaces backup_backbones + upstream_survey_sources + next_step_guidance
+        rc1, q1 = self.run_cli("queue-next", "--hub", str(self.hub))
+        self.assertEqual(rc1, 0, q1)
+        self.assertEqual(q1["candidate"]["candidate_id"], "C01")
+        self.assertEqual(len(q1["backup_backbones"]), 1)
+        self.assertEqual(q1["backup_backbones"][0]["name"], "BackupNav-4B")
+        self.assertEqual(q1["upstream_survey_sources"]["survey_report_path"], "survey_report_v1.0002.md")
+        self.assertEqual(q1["upstream_survey_sources"]["focus_brief_path"], "focus_brief_v1.0002.md")
+        self.assertEqual(q1["upstream_survey_sources"]["papers_json_path"], "papers_v1.0002.json")
+        self.assertTrue(q1["next_step_guidance"])
+
+        # Advance to C02
+        rc2, q2 = self.run_cli("queue-next", "--hub", str(self.hub), "--mark-current", "pivoted")
+        self.assertEqual(rc2, 0, q2)
+        self.assertEqual(q2["candidate"]["candidate_id"], "C02")
+
+        # Exhaust queue -> exit 1 with explicit survey-mining & backup-backbone guidance
+        rc3, q3 = self.run_cli("queue-next", "--hub", str(self.hub), "--mark-current", "failed")
+        self.assertEqual(rc3, 1, q3)
+        self.assertEqual(q3["action"], "ESCALATE_USER")
+        self.assertEqual(len(q3["backup_backbones"]), 1)
+        self.assertEqual(q3["upstream_survey_sources"]["survey_report_path"], "survey_report_v1.0002.md")
+        self.assertIn("survey_report_v1.0002.md", q3["next_step_guidance"])
+        self.assertIn("focus_brief_v1.0002.md", q3["next_step_guidance"])
+        self.assertIn("BackupNav-4B", q3["next_step_guidance"])
+
+    def test_v13_queue_next_passed_includes_v13_guidance_and_sources(self):
+        self.init_hub(**self._v13_charter_overrides())
+        self.run_cli("queue-next", "--hub", str(self.hub))
+        rc, out = self.run_cli("queue-next", "--hub", str(self.hub), "--mark-current", "passed")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["goal_status"], "HANDOFF_READY")
+        self.assertEqual(len(out["backup_backbones"]), 1)
+        self.assertEqual(out["upstream_survey_sources"]["survey_report_path"], "survey_report_v1.0002.md")
+        self.assertIn("writing_handoff", out["next_step_guidance"])
+
+    def test_v13_goal_checkpoint_displays_backup_backbone_self_design_and_survey_pool_cleanly(self):
+        self.init_hub(**self._v13_charter_overrides())
+        rc, out = self.run_cli("state", "--hub", str(self.hub), "--write-checkpoint")
+        self.assertEqual(rc, 0, out)
+        cp_text = Path(out["checkpoint_path"]).read_text(encoding="utf-8")
+        self.assertLess(len(cp_text.splitlines()), 150)
+        for required_zh in (
+            "NavBackbone-7B（主基座）",
+            "BackupNav-4B（备选基座）",
+            "备选基座概况",
+            "自研模块与数学/可视化状态",
+            "灵感源于调研论文 · 模块自研原创",
+            "数学机理解释：已登记",
+            "痛点可视化规划：已登记",
+            "上游调研备选池路径",
+            "survey_report_v1.0002.md",
+            "focus_brief_v1.0002.md",
+        ):
+            self.assertIn(required_zh, cp_text)
+        for banned in ("PAUSED_FOR_TEST_UNLOCK", "eval_manifest_sha256", "VETO_", "S2_falsify", "direct_port_forbidden"):
+            self.assertNotIn(banned, cp_text)
+
 
 if __name__ == "__main__":
     unittest.main()

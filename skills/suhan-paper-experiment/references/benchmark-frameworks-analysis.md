@@ -9,7 +9,7 @@
 1. **自动科研的瓶颈不是“写代码的速度”，而是“科学纪律与验证完整性”。** PaperBench、RE-Bench、MLR-Bench 与 AI Scientist-v2（ICLR 2025 Workshop）实证表明：前沿模型可以在数小时内写出可运行的 PyTorch 训练脚本，但在缺乏不可变评测锁、反安慰剂对照与统计门控时，极易产出静默代码 Bug、奖励劫持、假阳性或“读起来很像好论文但实证站不住脚”的伪突破。
 2. **混合搜索拓扑优于纯线性爬山与纯无约束树搜索。** Karpathy `autoresearch` 的单分支贪心爬山易陷入局部最优且缺乏跨候选回溯能力；AI Scientist-v2 的无模板开放树搜索又易发生探索塌缩与低价值变体泛滥。面向 CCF-A/B 顶会的最佳拓扑是：**受上游 `suhan-paper-research` 实证痛点与双一票否决源码池约束的“有界候选队列 × 分支树（`exp/stage0-baseline` → `exp/cand-*`）”**，兼顾 AIDE 的分支隔离与 `autoresearch` 的原子 Git 审计回滚。
 3. **评测脚本与数据划分必须密码学锁定，并与模型代码物理隔离。** MLE-bench 与奖励劫持审计（EvilGenie / HackBench）证明：凡允许写代码 Agent 修改 `eval.py`、超时参数或接触测试集标签的自治循环，都会在指标压力下出现“改指标/丢难样本/提前退出/隐式泄漏”等 Goodhart 捷径。因此必须将 `eval_manifest_sha256`、`test` 集封存与 `git.dirty == false` 升级为脚本硬门控。
-4. **LLM 审稿必须“盲态取证 + 独立并行 + 跨模型/硬否决”，禁止自由辩论与自评。** DeepReviewer 2.0 与 MARG 表明，未约束的 LLM 评审存在高达 60% 以上的泛化好评与正偏误，且同一模型自写自审会出现显著自偏好（self-preference）；而无控的多智能体自由辩论会因从众效应放大共同盲区。唯有让专职盲审者仅读原始日志与 `git diff` 独立出具 Claim–Evidence–Risk 账本，再由仲裁主席按不可绕过的 7 项硬否决裁决，才能压住幻觉与自欺。
+4. **LLM 审稿必须“盲态取证 + 独立并行 + 跨模型/硬否决”，禁止自由辩论与自评。** DeepReviewer 2.0 与 MARG 表明，未约束的 LLM 评审存在高达 60% 以上的泛化好评与正偏误，且同一模型自写自审会出现显著自偏好（self-preference）；而无控的多智能体自由辩论会因从众效应放大共同盲区。唯有让专职盲审者仅读原始日志与 `git diff` 独立出具 Claim–Evidence–Risk 账本，再由仲裁主席按不可绕过的 8 项硬否决裁决，才能压住幻觉与自欺。
 5. **长周期自治（如 Antigravity `/goal`）成败取决于“磁盘外置状态机 + 显式止损边界”。** 上下文窗口在多轮训练日志与报错后必然触发自动压缩（`/compact`），仅靠对话记忆一定会遗忘失败配置、重复死循环或烧光通宵 GPU 预算。将状态机、试次签名去重表、预算消耗与晨报外置至磁盘，并在 `Stop` 门控中校验哈希链与日志存在性，是通宵安全自治的唯一工程解。
 
 ---
@@ -37,6 +37,6 @@
 | `autoresearch` + MLE-bench 完整性 | 不可变 `eval_manifest_sha256`、追加式 SHA-256 哈希链账本、`log_sha256` 实存校验、`S4`/`S5` 强制 `git.dirty == false` | [exp_ledger.py](../scripts/exp_ledger.py) · [experiment-ledger-entry.schema.json](../templates/experiment-ledger-entry.schema.json) |
 | AI Scientist-v2 + AIDE + `suhan-paper-research` | 6 阶段科学验证阶梯（`S0`–`S5`）、`parent_trial_id` 实验树、`exp/cand-*` 独立分支 + `exp/discard/*` 留档回滚 | [scientific-validation-ladder.md](scientific-validation-ladder.md) · [exp_exec.py](../scripts/exp_exec.py) |
 | RLiable + Bouthillier + 红队基线取证 | 纯标准库统计引擎：IQM、固定种子配对 Bootstrap CI、精确 DP Wilcoxon、Welch t（Lentz 不完全 Beta）、Holm-Bonferroni、`Net_Rescue` 离线取证 | [exp_stats.py](../scripts/exp_stats.py) |
-| DeepReviewer 2.0 + MARG + `suhan-ai-team` | 盲态证据包 + 4 专职审稿人独立评审 + AC 仲裁 + 7 项硬否决 + 6 态路由 + 跨模型只读 `ask-sol --review` | [reviewer-committee-protocol.md](reviewer-committee-protocol.md) · [exp_gate.py](../scripts/exp_gate.py) |
+| DeepReviewer 2.0 + MARG + `suhan-ai-team` | 盲态证据包 + 4 专职审稿人独立评审 + AC 仲裁 + 8 项硬否决 + 6 态路由 + 跨模型只读 `ask-sol --review` | [reviewer-committee-protocol.md](reviewer-committee-protocol.md) · [exp_gate.py](../scripts/exp_gate.py) |
 | RD-Agent 失败记忆 + Agent Laboratory 协同 + Antigravity `/goal` | 磁盘状态机 `goal_state.json`、`tried_signatures` 去重、`<150` 行 `goal_checkpoint.md`、预算硬止损、确定性 `Stop` 校验与 `ESCALATED_TO_USER` 边界 | [goal-mode-autonomy.md](goal-mode-autonomy.md) · [exp_ledger.py](../scripts/exp_ledger.py) |
 | `suhan-paper-writing v3.4` + `suhan-cvpr-fig v1.2` | 六条实验表格红队铁律预检、三类证据状态严格分层、纯 `booktabs` 渲染、零 CM 字体可选绘图、`module_registry` 与 Phase 0 事实表 | [writing-handoff-contract.md](writing-handoff-contract.md) · [exp_handoff.py](../scripts/exp_handoff.py) |

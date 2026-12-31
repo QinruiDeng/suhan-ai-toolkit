@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Zero-dependency writing-handoff compiler, booktabs renderer, auditor, and tmp/ archiver.
 
-Standalone Wave B CLI for suhan-paper-experiment (v1.1). Pure Python 3.9+ stdlib only.
+Standalone Wave B CLI for suhan-paper-experiment (v1.3). Pure Python 3.9+ stdlib only.
 Exit codes: 0 = pass, 1 = gate/audit fail, 2 = invalid input / schema error.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ import sys
 import tempfile
 from typing import Any
 
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
 STAGES = (
     "S0_baseline",
     "S1_sanity",
@@ -51,7 +52,27 @@ TRIAL_ROLES = (
     "redesign",
 )
 STATUSES = ("ok", "oom", "nan_diverged", "timeout", "failed", "aborted")
-VENUES = ("cvpr", "iccv", "eccv", "neurips", "iclr", "icml", "acl", "emnlp", "ieee")
+VENUES = (
+    "cvpr",
+    "iccv",
+    "eccv",
+    "neurips",
+    "iclr",
+    "icml",
+    "acl",
+    "emnlp",
+    "ieee",
+    "acmmm",
+    "tpami",
+    "ijcv",
+    "jmlr",
+    "tro",
+    "ral",
+    "tip",
+    "tnnls",
+    "tmm",
+    "top_journal",
+)
 BELOW_CAPTION_VENUES = frozenset({"acl", "emnlp"})
 VERSION_RE = re.compile(r"^v([1-9]\d*)\.(\d{4})$")
 VERSIONED_FILE_RE = re.compile(r"^(?P<stem>.+?)_(?P<ver>v[1-9]\d*\.\d{4})(?P<ext>\.[^./]+)?$")
@@ -202,6 +223,10 @@ def verify_ledger(hub_dir: Path) -> dict[str, Any]:
     )
 
     errors: list[str] = []
+    if charter.get("schema_version") is not None and charter["schema_version"] not in VALID_SCHEMA_VERSIONS:
+        errors.append(
+            f"charter: unsupported schema_version {charter['schema_version']!r} (expected one of {VALID_SCHEMA_VERSIONS})"
+        )
     entries: list[dict[str, Any]] = []
     by_id: dict[str, dict[str, Any]] = {}
     prev_hash = "0" * 64
@@ -256,6 +281,9 @@ def verify_ledger(hub_dir: Path) -> dict[str, Any]:
         elif computed_sha and recorded_sha != computed_sha:
             errors.append(f"{trial_id}: entry_sha256 tamper detected")
         prev_hash = recorded_sha if isinstance(recorded_sha, str) else ""
+
+        if entry.get("schema_version") is not None and entry["schema_version"] not in VALID_SCHEMA_VERSIONS:
+            errors.append(f"{trial_id}: unsupported schema_version {entry['schema_version']!r}")
 
         stage = entry.get("stage")
         if stage not in STAGES:
@@ -1503,6 +1531,66 @@ def _build_cvpr_fig_fact_sheet_obj(
     }
 
 
+def _collect_painpoint_visualizations(charter: dict[str, Any]) -> list[dict[str, Any]]:
+    """Collect deduplicated v1.3 painpoint_visualization_plan[] entries from root and painpoint_targets[]."""
+    collected: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    def _add_items(items: Any, default_pp_id: str | None = None) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            vid = str(item.get("viz_id") or "").strip()
+            if not vid or vid in seen_ids:
+                continue
+            seen_ids.add(vid)
+            rec = dict(item)
+            if default_pp_id and not rec.get("painpoint_id"):
+                rec["painpoint_id"] = default_pp_id
+            collected.append(rec)
+
+    _add_items(charter.get("painpoint_visualization_plan"))
+    for pp in charter.get("painpoint_targets") or []:
+        if isinstance(pp, dict):
+            _add_items(pp.get("painpoint_visualization_plan"), default_pp_id=pp.get("painpoint_id"))
+    return collected
+
+
+def _infer_viz_gap_category(viz_type: str) -> str:
+    low = viz_type.lower()
+    if any(k in low for k in ("attention", "saliency", "heatmap", "gate", "feature", "manifold", "tsne", "t-sne", "umap")):
+        return "feature_or_attention_viz"
+    if any(k in low for k in ("failure", "rescue", "error", "counterfactual")):
+        return "failure_case_analysis"
+    if any(k in low for k in ("pareto", "latency", "efficiency")):
+        return "pareto_efficiency"
+    if any(k in low for k in ("ablation",)):
+        return "ablation_breakdown"
+    return "qualitative_comparison"
+
+
+def _format_painpoint_viz_blueprints(pp_viz_items: list[dict[str, Any]], font_spec: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in pp_viz_items:
+        vtype = str(item.get("viz_type") or "qualitative_comparison").strip()
+        out.append({
+            "viz_id": str(item["viz_id"]),
+            "painpoint_id": item.get("painpoint_id"),
+            "viz_type": vtype,
+            "viz_gap_category": _infer_viz_gap_category(vtype),
+            "title": sanitize_tnr_text(str(item.get("title") or item["viz_id"])).replace("?", "").replace("？", ""),
+            "what_it_shows": sanitize_tnr_text(str(item.get("what_it_shows") or "")).replace("?", "").replace("？", ""),
+            "solves_painpoint_proof": sanitize_tnr_text(str(item.get("solves_painpoint_proof") or "")).replace("?", "").replace("？", ""),
+            "required_data_logs": item.get("required_data_logs"),
+            "stage_generated": item.get("stage_generated"),
+            "figure_ref": item.get("figure_ref"),
+            "font_spec": dict(font_spec),
+        })
+    return out
+
+
 def _export_csvs_and_figures(
     csv_dir: Path,
     entries: list[dict[str, Any]],
@@ -1617,15 +1705,21 @@ def _export_csvs_and_figures(
             w.writerows(trial_rows)
         written_csvs.append(str(trials_csv))
 
-    if explicit_figures is not None:
-        return explicit_figures, written_csvs
-
     font_spec = {
         "family": "Times New Roman",
         "mathtext_fontset": "stix",
         "pdf_fonttype": 42,
         "zero_cm_fonts": True,
     }
+    pp_viz_items = _collect_painpoint_visualizations(charter)
+    pp_viz_blueprints = _format_painpoint_viz_blueprints(pp_viz_items, font_spec) if pp_viz_items else []
+
+    if explicit_figures is not None:
+        out_explicit = dict(explicit_figures)
+        if pp_viz_blueprints and "painpoint_mechanism_visualizations" not in out_explicit:
+            out_explicit["painpoint_mechanism_visualizations"] = pp_viz_blueprints
+        return out_explicit, written_csvs
+
     seed_count = max(1, len(eval_seeds))
     y_axis_lbl = f"{pm_name.upper()}" + (f" ({pm_unit})" if pm_unit else "")
     figs: list[dict[str, Any]] = []
@@ -1679,7 +1773,10 @@ def _export_csvs_and_figures(
             "title": "Quality-Latency Pareto Frontier",
             "status": "ready_csv",
         })
-    return {"schema_version": "1.0", "figures": figs}, written_csvs
+    fig_payload: dict[str, Any] = {"schema_version": "1.0", "figures": figs}
+    if pp_viz_blueprints:
+        fig_payload["painpoint_mechanism_visualizations"] = pp_viz_blueprints
+    return fig_payload, written_csvs
 
 
 def _build_audit_md(
@@ -1712,9 +1809,10 @@ def _build_audit_md(
     ]
     if tvr is not None:
         gaps = ", ".join(str(g) for g in (tvr.get("remaining_gaps") or [])) or "None"
+        vtype_s = f", venue_type=`{tvr['venue_type']}`" if tvr.get("venue_type") else ""
         lines.extend([
             f"- **Top-Venue Readiness**: `ready_for_top_venue={tvr.get('ready_for_top_venue')}` "
-            f"(target=`{tvr.get('target_venue', venue)}`, assessment={tvr.get('accept_bar_assessment', 'verified')}, remaining_gaps={gaps})",
+            f"(target=`{tvr.get('target_venue', venue)}`{vtype_s}, assessment={tvr.get('accept_bar_assessment', 'verified')}, remaining_gaps={gaps})",
         ])
 
     if all_backbones:
@@ -1722,8 +1820,8 @@ def _build_audit_md(
             "",
             "## 2. Confirmed Backbones",
             "",
-            "| Backbone ID | Role | Name | Paper Reference | Est. Full-Train Hours |",
-            "| :--- | :--- | :--- | :--- | ---: |",
+            "| Backbone ID | Role | Name | Paper Reference | Est. Full-Train Hours | Fallback Trigger |",
+            "| :--- | :--- | :--- | :--- | ---: | :--- |",
         ])
         for idx, bb in enumerate(all_backbones, 1):
             bid = bb.get("backbone_id") or f"BB-{idx}"
@@ -1732,7 +1830,8 @@ def _build_audit_md(
             pref = bb.get("paper_ref") or "-"
             hrs = bb.get("full_train_est_hours")
             hrs_s = f"{hrs}" if hrs is not None else "-"
-            lines.append(f"| {bid} | `{role}` | {bname} | {pref} | {hrs_s} |")
+            fb_t = bb.get("fallback_trigger") or "-"
+            lines.append(f"| {bid} | `{role}` | {bname} | {pref} | {hrs_s} | {fb_t} |")
 
     lines.extend([
         "",
@@ -1757,6 +1856,68 @@ def _build_audit_md(
         f"- Tables compiled: `{len(tables_payload.get('tables') or [])}` (all 6 red-team table rules verified).",
         "",
     ])
+
+    # v1.3 Painpoint Visualization Series & Reviewer's 3 Core Questions summary
+    pp_viz_items = _collect_painpoint_visualizations(charter)
+    rationales = verdict.get("why_effective_and_solves_painpoints")
+    if not isinstance(rationales, list) or not rationales:
+        rationales = (charter.get("pre_experiment_review") or {}).get("per_painpoint_rationale")
+    has_v13_design = any(
+        isinstance(c, dict) and (c.get("design_origin") or c.get("math_formulation"))
+        for c in (charter.get("candidate_queue") or [])
+    )
+    if pp_viz_items or has_v13_design or (isinstance(rationales, list) and rationales):
+        lines.extend([
+            "## 5. Painpoint Visualization Series & Reviewer's 3 Core Questions (v1.3)",
+            "",
+        ])
+        if has_v13_design:
+            lines.append("### Self-Designed Originality & Math Mapping")
+            lines.append("")
+            for cand in charter.get("candidate_queue") or []:
+                if not isinstance(cand, dict):
+                    continue
+                if cand.get("design_origin") or cand.get("math_formulation"):
+                    lines.append(
+                        f"- **{cand.get('name', cand.get('candidate_id'))}** (`{cand.get('design_origin', 'self_designed')}`): "
+                        f"Inspiration={cand.get('inspiration_from_survey') or '-'} | "
+                        f"Self-Design={cand.get('self_designed_architecture') or '-'} | "
+                        f"Math={cand.get('math_formulation') or '-'}"
+                    )
+            lines.append("")
+        if pp_viz_items:
+            lines.extend([
+                "### Painpoint Mechanism Visualization Series",
+                "",
+                "| Viz ID | Painpoint | Type | Title | What It Shows | Solves Painpoint Proof |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- |",
+            ])
+            for vz in pp_viz_items:
+                lines.append(
+                    f"| `{vz.get('viz_id')}` | {vz.get('painpoint_id') or '-'} | `{vz.get('viz_type')}` "
+                    f"| {vz.get('title')} | {vz.get('what_it_shows')} | {vz.get('solves_painpoint_proof')} |"
+                )
+            lines.append("")
+        if isinstance(rationales, list) and rationales:
+            structured_rats = [r for r in rationales if isinstance(r, dict)]
+            if structured_rats:
+                lines.extend([
+                    "### Reviewer's 3 Core Questions Audit",
+                    "",
+                    "| Painpoint | Module | 1. Why Solves Painpoint (Mechanism & Math) | 2. Why Better Than Prior | 3. Why Others Missed or Failed |",
+                    "| :--- | :--- | :--- | :--- | :--- |",
+                ])
+                for r in structured_rats:
+                    pp_id = r.get("painpoint_id") or "-"
+                    mname = r.get("module_name") or "-"
+                    mech = r.get("mechanism_why_effective") or "-"
+                    mj = r.get("math_justification") or r.get("math_formulation") or ""
+                    q1 = f"{mech}" + (f" [Math: {mj}]" if mj else "")
+                    q2 = r.get("why_better_than_prior") or "-"
+                    q3 = r.get("why_others_missed_or_failed") or "-"
+                    lines.append(f"| {pp_id} | {mname} | {q1} | {q2} | {q3} |")
+                lines.append("")
+
     return "\n".join(lines)
 
 

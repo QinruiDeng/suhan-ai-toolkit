@@ -685,6 +685,249 @@ class ExpHandoffTests(HandoffTestBase):
         self.assertFalse(aud["ok"])
         self.assertTrue(any("ready_for_top_venue=false" in e for e in aud["errors"]))
 
+    # ------------------------------------------------------------------
+    # v1.3 Top-Journal Venues, Painpoint Viz Propagation & 3-Questions Audit
+    # ------------------------------------------------------------------
+    def _seed_v13_hub_and_pass(self) -> None:
+        self._write_charter(
+            schema_version="1.3",
+            experiment_mode="full_train_first",
+            backbones=[
+                {"backbone_id": "BB-1", "role": "primary", "name": "BaseNav", "paper_ref": "CVPR 2024", "full_train_est_hours": 10.0},
+                {"backbone_id": "BB-2", "role": "backup", "name": "BackupNav-4B", "paper_ref": "TPAMI 2025", "full_train_est_hours": 5.0, "fallback_trigger": "Switch if primary saturates"},
+            ],
+            painpoint_targets=[
+                {
+                    "painpoint_id": "PP-1",
+                    "description": "Long-horizon drift",
+                    "painpoint_visualization_plan": [
+                        {
+                            "viz_id": "VIZ-PP1-ATTN",
+                            "viz_type": "attention_heatmap",
+                            "title": "Stop-Zone Attention Heatmap Comparison",
+                            "what_it_shows": "Before vs after attention weights around stopping boundary",
+                            "solves_painpoint_proof": "Proves focused attention peak replaces diffuse drift",
+                            "required_data_logs": ["val_attn.pt"],
+                        },
+                        {
+                            "viz_id": "VIZ-SHARED-TRAJ",
+                            "viz_type": "trajectory_comparison",
+                            "title": "Duplicate Viz Should Deduplicate",
+                            "what_it_shows": "Duplicate entry",
+                            "solves_painpoint_proof": "Deduplicated by viz_id",
+                        },
+                    ],
+                }
+            ],
+            painpoint_visualization_plan=[
+                {
+                    "viz_id": "VIZ-SHARED-TRAJ",
+                    "painpoint_id": "PP-1",
+                    "viz_type": "trajectory_comparison",
+                    "title": "Rescued Trajectory Overlay",
+                    "what_it_shows": "Overlay of rescued trajectories vs pure backbone overshoot",
+                    "solves_painpoint_proof": "Shows trajectories halting cleanly inside goal radius",
+                }
+            ],
+            candidate_queue=[
+                {
+                    "candidate_id": "C01",
+                    "rank": 1,
+                    "name": "Geometric Gate Fusion",
+                    "module_acronym": "GGF",
+                    "forbidden_aliases": ["old_gate_v0"],
+                    "source_repo_files": ["src/models/ggf.py"],
+                    "integration_hook": "encoder_stage3",
+                    "trainable_status": "trainable",
+                    "status": "passed",
+                    "design_origin": "self_designed_from_survey_idea",
+                    "inspiration_from_survey": "Inspired by spatial priors in Survey2025",
+                    "self_designed_architecture": "Action-conditioned residual distance gate",
+                    "math_formulation": "h'_t = h_t + sigmoid(W_g[h_t; d_t]) * phi(d_t)",
+                }
+            ],
+        )
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, seed=42, metrics={"sr": 58.0, "err": 16.0}, active_modules=[], latency_p50_ms=21.0)
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=True, seed=42, metrics={"sr": 61.8, "err": 14.2}, active_modules=["GeoGate"], latency_p50_ms=22.5)
+        self._add_trial("T-0003", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=42, metrics={"sr": 65.2, "err": 12.4}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=24.0)
+        self._add_trial("T-0004", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=1337, metrics={"sr": 65.6, "err": 12.0}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=24.1)
+        self._add_trial("T-0005", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=2025, metrics={"sr": 65.4, "err": 12.2}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=23.9)
+        verdict = {
+            "schema_version": "1.3",
+            "review_phase": "post_experiment",
+            "version": "v1.0001",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "PASS",
+            "verified_decision": "PASS",
+            "aggregate_score": 90.5,
+            "hard_vetoes": [],
+            "hard_vetoes_triggered": [],
+            "why_effective_and_solves_painpoints": [
+                {
+                    "painpoint_id": "PP-1",
+                    "module_name": "Geometric Gate Fusion",
+                    "mechanism_why_effective": "Calibrates long-horizon latent drift via gated residual updates",
+                    "math_justification": "h'_t = h_t + sigmoid(W_g[h_t; d_t]) * phi(d_t) bounds drift variance",
+                    "why_better_than_prior": "End-to-end differentiable vs heuristic fixed stop thresholds",
+                    "why_others_missed_or_failed": "Prior works decoupled perception from stop policy causing gradient instability",
+                }
+            ],
+            "top_venue_readiness": {
+                "ready_for_top_venue": True,
+                "target_venue": "tpami",
+                "venue_type": "top_journal",
+                "accept_bar_assessment": "Meets IEEE TPAMI bar with full ablations and visualizations.",
+                "remaining_gaps": [],
+            },
+        }
+        (self.hub / "review_verdict_v1.0001.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+
+    def test_v13_render_tables_top_journals_caption_above_vs_acl_below(self) -> None:
+        payload = {
+            "schema_version": "1.0",
+            "tables": [{
+                "table_id": "tab:journal",
+                "kind": "ablation",
+                "caption": "Top journal caption placement check.",
+                "protocol_blocks": [{
+                    "protocol_id": "p",
+                    "columns": [
+                        {"key": "method", "label": "Method", "role": "method"},
+                        {"key": "sr", "label": "SR", "role": "metric", "direction": "higher", "decimals": 2},
+                    ],
+                    "rows": [
+                        {"method": "Base", "cells": {"sr": {"value": 55.0}}},
+                        {"method": "Ours", "is_ours": True, "cells": {"sr": {"value": 64.5}}},
+                    ],
+                }],
+            }],
+        }
+        for venue in ("tpami", "ijcv", "jmlr", "tro", "ral", "tip", "tnnls", "tmm", "top_journal", "acmmm"):
+            out_dir = self.ws / f"t_{venue}"
+            res = handoff.render_tables(payload, venue=venue, out_dir=out_dir)
+            self.assertTrue(res["ok"], f"{venue}: {res['errors']}")
+            self.assertEqual(res["caption_position"], "above", venue)
+            tex = (out_dir / "tab_journal.tex").read_text(encoding="utf-8")
+            self.assertLess(tex.index(r"\caption{"), tex.index(r"\begin{tabular}"), venue)
+
+        acl_dir = self.ws / "t_emnlp"
+        res_acl = handoff.render_tables(payload, venue="emnlp", out_dir=acl_dir)
+        self.assertEqual(res_acl["caption_position"], "below")
+
+    def test_v13_export_top_journal_tpami_propagates_painpoint_viz_and_three_questions(self) -> None:
+        self._seed_v13_hub_and_pass()
+        res = handoff.export_handoff(self.hub, venue="tpami", method_name="NavBridge")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["venue"], "tpami")
+        self.assertEqual(res["backbones_count"], 2)
+
+        hdir = self.hub / "writing_handoff"
+        # Root schema parity on experiment_handoff.json preserved!
+        schema = json.loads((SCRIPTS.parent / "templates" / "writing-handoff.schema.json").read_text(encoding="utf-8"))
+        eh = json.loads((hdir / "experiment_handoff.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(eh.keys()), set(schema["required"]))
+
+        # Caption ABOVE in rendered TPAMI table
+        main_tex = (hdir / "tables" / "tab_main_overall.tex").read_text(encoding="utf-8")
+        self.assertLess(main_tex.index(r"\caption{"), main_tex.index(r"\begin{tabular}"))
+
+        # figure_blueprints.json carries deduplicated painpoint_mechanism_visualizations[]
+        fb = json.loads((hdir / "figure_blueprints.json").read_text(encoding="utf-8"))
+        self.assertIn("painpoint_mechanism_visualizations", fb)
+        viz_list = fb["painpoint_mechanism_visualizations"]
+        self.assertEqual([v["viz_id"] for v in viz_list], ["VIZ-SHARED-TRAJ", "VIZ-PP1-ATTN"])
+        self.assertEqual(viz_list[1]["painpoint_id"], "PP-1")
+        self.assertEqual(viz_list[1]["viz_gap_category"], "feature_or_attention_viz")
+        self.assertEqual(viz_list[1]["font_spec"]["pdf_fonttype"], 42)
+        self.assertIn("focused attention peak", viz_list[1]["solves_painpoint_proof"])
+
+        # EXPERIMENT-AUDIT.md documents viz series, originality/math, backup trigger, and 3 core questions
+        audit_md = (hdir / "EXPERIMENT-AUDIT.md").read_text(encoding="utf-8")
+        for expected in (
+            "venue_type=`top_journal`",
+            "BackupNav-4B",
+            "Switch if primary saturates",
+            "Painpoint Visualization Series & Reviewer's 3 Core Questions (v1.3)",
+            "Self-Designed Originality & Math Mapping",
+            "VIZ-PP1-ATTN",
+            "VIZ-SHARED-TRAJ",
+            "Reviewer's 3 Core Questions Audit",
+            "End-to-end differentiable vs heuristic fixed stop thresholds",
+            "Prior works decoupled perception from stop policy",
+        ):
+            self.assertIn(expected, audit_md)
+
+        aud = handoff.audit_handoff(self.hub)
+        self.assertTrue(aud["ok"], aud["errors"])
+
+    def test_v13_export_preserves_explicit_figures_and_merges_painpoint_viz(self) -> None:
+        self._seed_v13_hub_and_pass()
+        exp_figs = self.hub / "curated_figs.json"
+        exp_figs.write_text(json.dumps({
+            "schema_version": "1.0",
+            "figures": [
+                {
+                    "figure_id": "fig:custom",
+                    "viz_gap_category": "scaling_or_convergence",
+                    "chart_type": "line",
+                    "caption": "Custom convergence curve.",
+                    "csv_path": "csv/verified_trials.csv",
+                    "x_axis": "Step",
+                    "y_axis": "SR",
+                    "trial_ids": ["T-0003"],
+                    "font_spec": {"family": "Times New Roman", "pdf_fonttype": 42, "zero_cm_fonts": True},
+                }
+            ],
+        }), encoding="utf-8")
+        res = handoff.export_handoff(self.hub, venue="ijcv", method_name="NavBridge", figure_blueprints_path=exp_figs)
+        self.assertTrue(res["ok"], res)
+        fb = json.loads((self.hub / "writing_handoff" / "figure_blueprints.json").read_text(encoding="utf-8"))
+        self.assertEqual(fb["figures"][0]["figure_id"], "fig:custom")
+        self.assertEqual(len(fb["painpoint_mechanism_visualizations"]), 2)
+
+    def test_v13_verify_ledger_accepts_v13_and_rejects_unknown_schema_version(self) -> None:
+        self._seed_v13_hub_and_pass()
+        ver_ok = handoff.verify_ledger(self.hub)
+        self.assertTrue(ver_ok["ok"], ver_ok["errors"])
+
+        self._write_charter(schema_version="9.9")
+        ver_bad = handoff.verify_ledger(self.hub)
+        self.assertFalse(ver_bad["ok"])
+        self.assertTrue(any("unsupported schema_version" in e for e in ver_bad["errors"]))
+
+    def test_v13_cli_subprocess_export_tpami_and_render_tables_top_journal(self) -> None:
+        self._seed_v13_hub_and_pass()
+        p_exp = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_handoff.py"),
+                "export", "--hub", str(self.hub), "--venue", "tpami", "--method-name", "NavBridge", "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_exp.returncode, 0, p_exp.stdout + p_exp.stderr)
+        out_exp = json.loads(p_exp.stdout)
+        self.assertTrue(out_exp["ok"])
+        self.assertEqual(out_exp["venue"], "tpami")
+
+        p_rt = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_handoff.py"),
+                "render-tables",
+                "--tables", str(self.hub / "writing_handoff" / "table_blueprints.json"),
+                "--venue", "jmlr",
+                "--out-dir", str(self.ws / "jmlr_tables"),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_rt.returncode, 0, p_rt.stdout + p_rt.stderr)
+        out_rt = json.loads(p_rt.stdout)
+        self.assertTrue(out_rt["ok"])
+        self.assertEqual(out_rt["caption_position"], "above")
+
 
 class OptionalPlotterTests(unittest.TestCase):
     def setUp(self) -> None:

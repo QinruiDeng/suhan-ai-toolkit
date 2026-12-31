@@ -1,3 +1,25 @@
+# v1.3 — 2026-12-31
+
+围绕真实顶会与顶刊科研中的六项高阶诉求，发布 **Suhan Paper Experiment（`v1.3`）**（共 27 个文件，旧版 `v1.2` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.2-backup/`），在 100% 向后兼容 `v1.0`/`v1.1`/`v1.2` 全部台账与既有 127 项单测的前提下，全面升级 **双备份基座/模块选型、自研原创硬约束、数学解释+大白话翻译、痛点解决系列可视化、未达顶会/顶刊水平自动回上游调研 MD 选备选重训闭环** 以及 **双阶段「审稿人灵魂三问」门控**：
+
+### 核心升级内容
+
+- **双备份选型约束与自研原创性硬闸门（思想源自调研论文，模块必须自己原创设计）**：
+  - 在 [templates/experiment-charter.schema.json](templates/experiment-charter.schema.json)、[templates/experiment-plan-template.md](templates/experiment-plan-template.md) 与 `scripts/exp_ledger.py` 中升级 `schema_version: "1.3"`：
+    - `backbones[]` 新增 `role: "backup"` 与 `fallback_trigger`，确保**基座模型与痛点创新模块双双具备“首选 + 备选 + 明确切换条件”**；
+    - 创新模块规格新增 `design_origin`（`self_designed_from_survey_idea` / `novel_from_scratch`，**确定性拒绝 `direct_port_forbidden` 直接照搬开源模块简单拼装**，抛出 `DIRECT_PORT_FORBIDDEN` 并触发 `VETO_INCREMENTAL_OR_DERIVATIVE`）、`inspiration_from_survey`、`self_designed_architecture`、`survey_md_ref`，强制明确区分「借鉴自哪篇上游调研论文的思想灵感」vs「我们自己原创设计的结构与数学算子」。
+- **数学逻辑自洽解释（必配大白话翻译）与痛点解决系列可视化规划**：
+  - 每个自研创新模块强制要求提供 `math_formulation`（输入/输出映射、核心算子或目标函数与消除痛点的数学推演）与 `math_plain_explanation`，并在面向用户的规划稿与审稿报告中强制执行 **“凡写数学公式，紧跟 1–2 句‘大白话翻译这个公式：……’”**；
+  - 新增 `painpoint_visualization_plan[]` 契约并在 [templates/experiment-plan-template.md](templates/experiment-plan-template.md)、[templates/experiment-review-report-template.md](templates/experiment-review-report-template.md) 与 [references/writing-handoff-contract.md](references/writing-handoff-contract.md) 中专节规划**痛点解决系列可视化方案**（注意力/显著图对比、特征空间/决策边界迁移图、典型失败样本救回轨迹对比、门控激活分布热图、反事实干预图），由 `exp_handoff.py export` 自动透传至 `figure_blueprints.json`（`painpoint_mechanism_visualizations[]`）与 `EXPERIMENT-AUDIT.md`，并在阶段 B 审稿中核查 `painpoint_visualization_verified`。
+- **完整全量训练 + 完整消融闭环 → 顶会/顶刊录用线判定 → 自动回上游调研 MD 挑选备选重训**：
+  - 全面扩展顶刊会刊支持：`target_venue` 与 `exp_handoff.py --venue` 新增 `tpami`、`ijcv`、`jmlr`、`tro`、`ral`、`tip`、`tnnls`、`tmm`、`top_journal`（默认表题在表上，仅 `acl`/`emnlp` 在表下），`top_venue_readiness` 新增 `venue_type`（`top_conference | top_journal | both`）；
+  - 强化 [SKILL.md](SKILL.md)、[references/scientific-validation-ladder.md](references/scientific-validation-ladder.md) 与 [references/goal-mode-autonomy.md](references/goal-mode-autonomy.md)：每轮必须跑完**基座 + 创新模块全量训练 + 完整全量消融实验**后再分析结果；达标即交付报告、可视化与写作交接包；未达顶会/顶刊水平则记录教训，通过升级后的 `exp_ledger.py queue-next`（新增返回 `backup_backbones[]`、`upstream_survey_sources` 与 `next_step_guidance`）**自动回到上游 `suhan-paper-research` 调研 MD 文档挑选下一套备选创新模块（或切备选基座）**，重做自研原创设计、数学/可视化规划与事前审稿后重启新一轮完整全量训练，直至达标或触及 `/goal` 预算安全红线；同步升级 `goal_checkpoint.md` 晨报呈现主/备基座、自研模块与调研 MD 回捞状态。
+- **双阶段审稿人委员会升级「审稿人灵魂三问」与 `check-plan --strict-v13` 自动化审计**：
+  - 在 [references/reviewer-committee-protocol.md](references/reviewer-committee-protocol.md)、[templates/review-verdict.schema.json](templates/review-verdict.schema.json)、[templates/experiment-plan-template.md](templates/experiment-plan-template.md)（§6.1）、[templates/experiment-review-report-template.md](templates/experiment-review-report-template.md)（§三/§五）与 `scripts/exp_gate.py` 中，强制阶段 A（事前）与阶段 B（事后）逐痛点回答 **审稿人灵魂三问**：① **为什么我们的模块能解决这个痛点**（`mechanism_why_effective` + `math_justification`）、② **比别人好在哪里**（`why_better_than_prior`）、③ **别人为什么想不到这点，或者想到了为什么没有做到这点**（`why_others_missed_or_failed`）；
+  - 升级 `exp_gate.py check-plan --strict-v13`（在 `charter.schema_version == "1.3"` 时自动启用并联动 `--strict-originality`），确定性审计双备份基座、自研原创性、数学解释+大白话翻译、痛点可视化系列、调研 MD 备选回捞闭环以及审稿人灵魂三问；`evaluate-review` 在 v1.3 契约/裁决上严格拦截灵魂三问缺失、照搬拼装与未核验可视化。
+
+---
+
 # v1.2 — 2026-12-31
 
 针对真实 CCF-A 顶会实验规划与双卡服务器启动中的痛点，发布 **Suhan Paper Experiment（`v1.2`）**（旧版 `v1.1` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.1-backup/`），在 100% 向后兼容 `v1.0`/`v1.1` 全部台账与 121 项既有测试的基础上，新增 **原创性反套壳硬闸门** 与 **全链路工程冒烟加固**：

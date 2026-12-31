@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Append-only tamper-evident experiment ledger & /goal state machine (v1.2).
+"""Append-only tamper-evident experiment ledger & /goal state machine (v1.3).
 
 Pure Python 3.9+ stdlib only. Zero third-party dependencies.
 Exit codes: 0 = pass/success, 1 = gate/audit/integrity failure, 2 = invalid input/schema.
@@ -21,10 +21,15 @@ import tempfile
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
-VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
 VALID_EXPERIMENT_MODES = ("full_train_first", "proxy_then_full")
 DEFAULT_EXPERIMENT_MODE = "full_train_first"
-VALID_BACKBONE_ROLES = ("primary", "secondary", "cross_backbone")
+VALID_BACKBONE_ROLES = ("primary", "backup", "secondary", "cross_backbone")
+VALID_DESIGN_ORIGINS = (
+    "self_designed_from_survey_idea",
+    "novel_from_scratch",
+    "direct_port_forbidden",
+)
 VALID_PRE_REVIEW_VERDICTS = ("APPROVE_LAUNCH", "REVISE_COMBINATION", "SWITCH_TO_BACKUP")
 VALID_STAGES = (
     "S0_baseline",
@@ -249,6 +254,54 @@ def write_atomic_json(path: Path, obj: Any) -> None:
     write_atomic_text(path, text)
 
 
+def _validate_design_origin_fields(obj: dict[str, Any], label: str) -> None:
+    origin = obj.get("design_origin")
+    if origin is not None:
+        if not isinstance(origin, str) or origin not in VALID_DESIGN_ORIGINS:
+            raise InputError(
+                f"{label}.design_origin invalid: {origin!r} (expected one of {VALID_DESIGN_ORIGINS})"
+            )
+        if origin == "direct_port_forbidden":
+            raise InputError(
+                "DIRECT_PORT_FORBIDDEN: innovation modules may draw inspiration from surveyed papers "
+                "but must be self-designed, never direct copy-paste ports"
+            )
+    for str_k in (
+        "inspiration_from_survey",
+        "self_designed_architecture",
+        "math_formulation",
+        "math_plain_explanation",
+        "survey_md_ref",
+    ):
+        val = obj.get(str_k)
+        if val is not None and (not isinstance(val, str) or not val.strip()):
+            raise InputError(f"{label}.{str_k} must be a non-empty string or null")
+
+
+def _validate_painpoint_viz_plan(plan: Any, label: str) -> None:
+    if plan is None:
+        return
+    if not isinstance(plan, list):
+        raise InputError(f"{label} must be a list")
+    req_keys = ("viz_id", "viz_type", "title", "what_it_shows", "solves_painpoint_proof")
+    for idx, item in enumerate(plan):
+        if not isinstance(item, dict):
+            raise InputError(f"{label}[{idx}] must be an object")
+        for rk in req_keys:
+            if not isinstance(item.get(rk), str) or not item[rk].strip():
+                raise InputError(f"{label}[{idx}].{rk} must be a non-empty string")
+        logs_val = item.get("required_data_logs")
+        if logs_val is not None:
+            if isinstance(logs_val, list):
+                if not all(isinstance(x, str) and x.strip() for x in logs_val):
+                    raise InputError(f"{label}[{idx}].required_data_logs must contain non-empty strings")
+            elif isinstance(logs_val, str):
+                if not logs_val.strip():
+                    raise InputError(f"{label}[{idx}].required_data_logs must be a non-empty string")
+            else:
+                raise InputError(f"{label}[{idx}].required_data_logs must be a list of strings, string, or null")
+
+
 def validate_charter(charter: Any) -> dict[str, Any]:
     if not isinstance(charter, dict):
         raise InputError("Charter must be a JSON object")
@@ -269,6 +322,9 @@ def validate_charter(charter: Any) -> dict[str, Any]:
 
     if not isinstance(charter["upstream_research"], dict):
         raise InputError("Charter field 'upstream_research' must be an object")
+    srp = charter["upstream_research"].get("survey_report_path")
+    if srp is not None and not isinstance(srp, str):
+        raise InputError("Charter field 'upstream_research.survey_report_path' must be a string or null")
     if not isinstance(charter["backbone"], dict) or not str(charter["backbone"].get("name", "")).strip():
         raise InputError("Charter field 'backbone' must be an object with a non-empty 'name'")
 
@@ -298,6 +354,9 @@ def validate_charter(charter: Any) -> dict[str, Any]:
                 raise InputError(
                     f"backbones[{idx}].role invalid: {role!r} (expected one of {VALID_BACKBONE_ROLES})"
                 )
+            fb_trig = bb.get("fallback_trigger")
+            if fb_trig is not None and (not isinstance(fb_trig, str) or not fb_trig.strip()):
+                raise InputError(f"backbones[{idx}].fallback_trigger must be a non-empty string or null")
             for num_k in ("full_train_est_hours", "est_vram_gb"):
                 if bb.get(num_k) is not None and (not is_finite_number(bb[num_k]) or float(bb[num_k]) < 0):
                     raise InputError(f"backbones[{idx}].{num_k} must be a non-negative finite number")
@@ -322,6 +381,7 @@ def validate_charter(charter: Any) -> dict[str, Any]:
             elif isinstance(pm, dict):
                 if not isinstance(pm.get("name"), str) or not pm["name"].strip():
                     raise InputError(f"painpoint_targets[{idx}].primary_method.name must be a non-empty string")
+                _validate_design_origin_fields(pm, f"painpoint_targets[{idx}].primary_method")
             else:
                 raise InputError(f"painpoint_targets[{idx}].primary_method must be a string or object")
         bms = pp.get("backup_methods")
@@ -339,10 +399,20 @@ def validate_charter(charter: Any) -> dict[str, Any]:
                         raise InputError(
                             f"painpoint_targets[{idx}].backup_methods[{b_idx}].name must be a non-empty string"
                         )
+                    _validate_design_origin_fields(bm, f"painpoint_targets[{idx}].backup_methods[{b_idx}]")
                 else:
                     raise InputError(
                         f"painpoint_targets[{idx}].backup_methods[{b_idx}] must be a string or object"
                     )
+        _validate_painpoint_viz_plan(
+            pp.get("painpoint_visualization_plan"),
+            f"painpoint_targets[{idx}].painpoint_visualization_plan",
+        )
+
+    _validate_painpoint_viz_plan(
+        charter.get("painpoint_visualization_plan"),
+        "painpoint_visualization_plan",
+    )
 
     if charter.get("combination_plan") is not None:
         cp = charter["combination_plan"]
@@ -394,6 +464,7 @@ def validate_charter(charter: Any) -> dict[str, Any]:
         cstatus = cand.get("status", "queued")
         if cstatus not in VALID_CANDIDATE_STATUSES:
             raise InputError(f"candidate_queue[{idx}].status invalid: {cstatus!r}")
+        _validate_design_origin_fields(cand, f"candidate_queue[{idx}]")
 
     ms = charter["metrics_spec"]
     if not isinstance(ms, dict) or not isinstance(ms.get("primary"), dict):
@@ -710,19 +781,30 @@ def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], ale
     b = state["budget_used"]
     mode = charter.get("experiment_mode", DEFAULT_EXPERIMENT_MODE)
 
-    # Resolve confirmed backbone summary
+    # Resolve confirmed backbone summary (primary + backup + cross-backbone)
     backbones = charter.get("backbones")
+    backup_bb_parts: list[str] = []
     if isinstance(backbones, list) and backbones:
         bb_parts = []
         for bb in backbones:
             if isinstance(bb, dict) and bb.get("name"):
-                role_zh = {"primary": "主基座", "secondary": "辅助基座", "cross_backbone": "跨基座泛化"}.get(
-                    str(bb.get("role", "primary")), "基座"
-                )
+                role_raw = str(bb.get("role", "primary"))
+                role_zh = {
+                    "primary": "主基座",
+                    "backup": "备选基座",
+                    "secondary": "辅助基座",
+                    "cross_backbone": "跨基座泛化",
+                }.get(role_raw, "基座")
                 bb_parts.append(f"{bb['name']}（{role_zh}）")
+                if role_raw == "backup":
+                    trig = bb.get("fallback_trigger")
+                    backup_bb_parts.append(
+                        f"{bb['name']}" + (f"（切换条件：{trig}）" if isinstance(trig, str) and trig.strip() else "")
+                    )
         bb_summary = "；".join(bb_parts) if bb_parts else str(charter["backbone"].get("name", "未命名基座"))
     else:
         bb_summary = str(charter["backbone"].get("name", "未命名基座"))
+    backup_bb_summary = "；".join(backup_bb_parts) if backup_bb_parts else "未登记独立备选基座"
 
     # Resolve active candidate & combination
     active_cid = state.get("active_candidate_id")
@@ -736,6 +818,48 @@ def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], ale
         active_cand_label = str(active_cid)
     else:
         active_cand_label = "纯基座基线"
+
+    # Self-designed originality & mathematical explanation summary
+    origin_map_zh = {
+        "self_designed_from_survey_idea": "灵感源于调研论文 · 模块自研原创",
+        "novel_from_scratch": "完全自研原创设计",
+    }
+    if active_cand_obj and active_cand_obj.get("design_origin"):
+        origin_zh = origin_map_zh.get(str(active_cand_obj["design_origin"]), "自研原创模块")
+    else:
+        origin_zh = "按实验规划自研验证"
+    has_math = bool(
+        (active_cand_obj and active_cand_obj.get("math_formulation"))
+        or any(
+            isinstance(pp, dict)
+            and isinstance(pp.get("primary_method"), dict)
+            and pp["primary_method"].get("math_formulation")
+            for pp in charter.get("painpoint_targets") or []
+        )
+    )
+    has_viz = bool(
+        charter.get("painpoint_visualization_plan")
+        or any(
+            isinstance(pp, dict) and pp.get("painpoint_visualization_plan")
+            for pp in charter.get("painpoint_targets") or []
+        )
+    )
+    design_math_zh = (
+        f"{origin_zh} ｜ 数学机理解释：{'已登记' if has_math else '待补充'} ｜ 痛点可视化规划：{'已登记' if has_viz else '待补充'}"
+    )
+
+    # Upstream survey MD backup pool paths
+    ur = charter.get("upstream_research") if isinstance(charter.get("upstream_research"), dict) else {}
+    survey_paths = [
+        f"{lbl}：{ur[k]}"
+        for lbl, k in (
+            ("调研总报告", "survey_report_path"),
+            ("选题简报", "focus_brief_path"),
+            ("论文库", "papers_json_path"),
+        )
+        if isinstance(ur.get(k), str) and ur[k].strip()
+    ]
+    survey_pool_zh = "；".join(survey_paths) if survey_paths else "未登记上游调研文档路径"
 
     combo_plan = charter.get("combination_plan") if isinstance(charter.get("combination_plan"), dict) else {}
     combo_name = combo_plan.get("assembled_name")
@@ -760,7 +884,10 @@ def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], ale
         "## 正在验证的基座与创新组合",
         "",
         f"- **已确定基座**：{bb_summary}",
+        f"- **备选基座概况**：{backup_bb_summary}",
         f"- **当前验证方案**：{active_cand_label}" + (f" ｜ **组合名称**：{combo_name}" if combo_name else ""),
+        f"- **自研模块与数学/可视化状态**：{design_math_zh}",
+        f"- **上游调研备选池路径**：{survey_pool_zh}",
         f"- **代码分支**：{state.get('active_branch') or '尚未切换独立分支'}",
         f"- **最近一次试次**：{state.get('current_trial_id') or '暂无'} ｜ **当前最佳已验试次**：{state.get('best_verified_trial_id') or '暂无'}",
         "",
@@ -1102,7 +1229,12 @@ def cmd_record(args: argparse.Namespace) -> int:
         raise GateError(f"Duplicate config_signature already tried: {cfg_sig} (pass --allow-duplicate to override)")
 
     # Chain fields.
-    entry["schema_version"] = SCHEMA_VERSION
+    entry_sv = entry.get("schema_version")
+    if entry_sv is not None and entry_sv not in VALID_SCHEMA_VERSIONS:
+        raise InputError(
+            f"Unsupported entry schema_version: {entry_sv!r} (expected one of {VALID_SCHEMA_VERSIONS})"
+        )
+    entry["schema_version"] = entry_sv or charter.get("schema_version") or SCHEMA_VERSION
     entry["timestamp_utc"] = entry.get("timestamp_utc") or utc_now_iso()
     entry["seq"] = len(existing) + 1
     entry["prev_entry_sha256"] = existing[-1]["entry_sha256"] if existing else GENESIS_HASH
@@ -1214,6 +1346,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
         prev_hash = stored_hash if isinstance(stored_hash, str) else ""
         head_seq = expected_seq
         head_sha = prev_hash
+
+        if "schema_version" in entry and entry["schema_version"] not in VALID_SCHEMA_VERSIONS:
+            violations.append({
+                "seq": expected_seq,
+                "trial_id": tid,
+                "code": "VETO_INTEGRITY",
+                "message": f"unsupported schema_version: {entry['schema_version']!r}",
+            })
 
         # Schema & provenance checks.
         try:
@@ -1328,6 +1468,17 @@ def cmd_queue_next(args: argparse.Namespace) -> int:
     charter, state = _load_hub_files(hub)
     queue = charter["candidate_queue"]
 
+    backup_backbones = [
+        bb for bb in (charter.get("backbones") or [])
+        if isinstance(bb, dict) and bb.get("role") == "backup"
+    ]
+    ur = charter.get("upstream_research") if isinstance(charter.get("upstream_research"), dict) else {}
+    upstream_survey_sources = {
+        "survey_report_path": ur.get("survey_report_path"),
+        "focus_brief_path": ur.get("focus_brief_path"),
+        "papers_json_path": ur.get("papers_json_path"),
+    }
+
     cur_id = state.get("active_candidate_id")
     if args.mark_current:
         if args.mark_current not in VALID_MARK_STATUSES:
@@ -1349,6 +1500,12 @@ def cmd_queue_next(args: argparse.Namespace) -> int:
             "candidate_id": cur_id,
             "goal_status": state["status"],
             "candidate": next((c for c in queue if c["candidate_id"] == cur_id), None),
+            "backup_backbones": backup_backbones,
+            "upstream_survey_sources": upstream_survey_sources,
+            "next_step_guidance": (
+                "Candidate passed full-training and top-venue/top-journal review gates; "
+                "freeze final git tag and export writing_handoff with painpoint visualizations."
+            ),
         }
         _emit(result, args.json, lambda r: f"[OK] Candidate {r['candidate_id']} marked passed -> HANDOFF_READY")
         return 0
@@ -1367,12 +1524,37 @@ def cmd_queue_next(args: argparse.Namespace) -> int:
         state["next_action"] = "ESCALATE_USER"
         write_atomic_json(hub / "experiment_charter.json", charter)
         write_atomic_json(hub / "goal_state.json", state)
+
+        survey_refs = [
+            f"{k}={v}"
+            for k, v in upstream_survey_sources.items()
+            if isinstance(v, str) and v.strip()
+        ]
+        survey_hint = (
+            f"mine upstream_survey_sources ({', '.join(survey_refs)})"
+            if survey_refs
+            else "return to the upstream suhan-paper-research survey MD (focus_brief_path / survey_report_path)"
+        )
+        if backup_backbones:
+            bb_names = ", ".join(str(b.get("name") or b.get("backbone_id")) for b in backup_backbones)
+            bb_hint = f" OR switch to backup_backbones ({bb_names}) if the primary backbone is the bottleneck"
+        else:
+            bb_hint = ""
+        guidance = (
+            f"Candidate queue exhausted ({reason}): before escalating to user, {survey_hint} "
+            f"to pick a new backup innovation method (self-designed with mathematical explanation & painpoint visualization plan){bb_hint}, "
+            "pass pre-experiment review, and launch a new complete full-training + ablation round."
+        )
+
         result = {
             "ok": False,
             "action": "ESCALATE_USER",
             "reason": reason,
             "goal_status": state["status"],
             "candidate": None,
+            "backup_backbones": backup_backbones,
+            "upstream_survey_sources": upstream_survey_sources,
+            "next_step_guidance": guidance,
         }
         _emit(result, args.json, lambda r: f"[ESCALATE] {r['reason']} -> ESCALATED_TO_USER")
         return 1
@@ -1396,6 +1578,12 @@ def cmd_queue_next(args: argparse.Namespace) -> int:
         "action": "ADVANCE_CANDIDATE",
         "goal_status": state["status"],
         "candidate": nxt,
+        "backup_backbones": backup_backbones,
+        "upstream_survey_sources": upstream_survey_sources,
+        "next_step_guidance": (
+            f"Run <5 min S1_sanity smoke check on '{nxt['candidate_id']}', then execute complete full training + "
+            "full ablations before running post-experiment top-venue/top-journal review."
+        ),
     }
     _emit(result, args.json, lambda r: f"[OK] Advanced to candidate {r['candidate']['candidate_id']} ({r['candidate'].get('name', '')})")
     return 0

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-charter.schema.json",
-  "title": "suhan-paper-experiment v1.2 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
-  "description": "Locked research intake charter (v1.2, 100% backward-compatible with v1.0/v1.1), full-train-first experiment mode, single/multi-backbone baseline contracts, plain-language painpoints with primary/backup methods, combination plan, pre-experiment reviewer critique with originality & deep-coupling audit, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
+  "title": "suhan-paper-experiment v1.3 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
+  "description": "Locked research intake charter (v1.3, 100% backward-compatible with v1.0/v1.1/v1.2), full-train-first experiment mode, dual-backup primary/backup backbones and innovation modules linked to upstream survey MDs, self-designed originality with coherent math formulation and plain-Chinese explanation, painpoint visualization series, top-conference and top-journal venue support, pre-experiment reviewer critique with Reviewer's 3 Core Questions & originality/deep-coupling audit, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,7 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["1.0", "1.1", "1.2"]
+      "enum": ["1.0", "1.1", "1.2", "1.3"]
     },
     "experiment_mode": {
       "enum": ["full_train_first", "proxy_then_full"],
@@ -44,7 +44,27 @@
       "$ref": "#/$defs/non_empty_string"
     },
     "target_venue": {
-      "enum": ["cvpr", "iccv", "eccv", "neurips", "iclr", "icml", "acl", "emnlp", "ieee", "acmmm"]
+      "enum": [
+        "cvpr",
+        "iccv",
+        "eccv",
+        "neurips",
+        "iclr",
+        "icml",
+        "acl",
+        "emnlp",
+        "ieee",
+        "acmmm",
+        "tpami",
+        "ijcv",
+        "jmlr",
+        "tro",
+        "ral",
+        "tip",
+        "tnnls",
+        "tmm",
+        "top_journal"
+      ]
     },
     "upstream_research": {
       "type": "object",
@@ -65,6 +85,10 @@
         },
         "focus_brief_path": {
           "type": ["string", "null"]
+        },
+        "survey_report_path": {
+          "type": ["string", "null"],
+          "description": "Optional v1.3 path to the upstream suhan-paper-research comprehensive survey Markdown report for self-designed inspiration and backup mining."
         },
         "redteam_reports": {
           "type": "array",
@@ -128,7 +152,7 @@
       }
     },
     "backbones": {
-      "description": "Optional v1.1 multi-backbone list (primary + secondary/cross-backbone generalization models) alongside the required primary backbone object.",
+      "description": "Optional v1.1/v1.3 multi-backbone list (primary + backup + secondary/cross-backbone generalization models) alongside the required primary backbone object.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -137,8 +161,15 @@
         "required": ["backbone_id", "role", "name"],
         "properties": {
           "backbone_id": { "$ref": "#/$defs/non_empty_string" },
-          "role": { "enum": ["primary", "secondary", "cross_backbone"] },
+          "role": { "enum": ["primary", "backup", "secondary", "cross_backbone"] },
           "name": { "$ref": "#/$defs/non_empty_string" },
+          "fallback_trigger": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ],
+            "description": "Optional v1.3 trigger condition specifying when to switch from the primary backbone to this backup backbone."
+          },
           "paper_ref": {
             "oneOf": [
               { "$ref": "#/$defs/non_empty_string" },
@@ -222,9 +253,19 @@
             "type": "array",
             "items": { "$ref": "#/$defs/method_choice" },
             "description": "Ordered backup/fallback methods targeting this painpoint if the primary method fails full-training validation."
+          },
+          "painpoint_visualization_plan": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/painpoint_viz_item" },
+            "description": "Optional v1.3 per-painpoint series of mechanism visualizations visually proving how the module resolves this painpoint."
           }
         }
       }
+    },
+    "painpoint_visualization_plan": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/painpoint_viz_item" },
+      "description": "Optional v1.3 top-level consolidated plan of mechanism visualizations across painpoints, propagated to writing_handoff/figure_blueprints.json."
     },
     "combination_plan": {
       "description": "Optional v1.1 plan describing how confirmed backbones and selected innovation modules assemble into the full method, its full-training ablation schedule, and backup combinations.",
@@ -281,6 +322,9 @@
                   "painpoint_id": { "$ref": "#/$defs/non_empty_string" },
                   "module_name": { "$ref": "#/$defs/non_empty_string" },
                   "mechanism_why_effective": { "$ref": "#/$defs/non_empty_string" },
+                  "math_justification": { "$ref": "#/$defs/non_empty_string" },
+                  "why_better_than_prior": { "$ref": "#/$defs/non_empty_string" },
+                  "why_others_missed_or_failed": { "$ref": "#/$defs/non_empty_string" },
                   "verification_ablation": { "$ref": "#/$defs/non_empty_string" },
                   "expected_signal": { "$ref": "#/$defs/non_empty_string" }
                 }
@@ -386,6 +430,44 @@
           },
           "est_extra_params_pct": { "type": ["number", "null"], "minimum": 0 },
           "est_vram_gb": { "type": ["number", "null"], "minimum": 0 },
+          "design_origin": {
+            "enum": [
+              "self_designed_from_survey_idea",
+              "novel_from_scratch",
+              "direct_port_forbidden"
+            ],
+            "description": "Optional v1.3 originality provenance. Ideas may be inspired by surveyed papers, but the module MUST be self-designed; direct_port_forbidden is recognized so CLI/review gates explicitly reject verbatim porting."
+          },
+          "inspiration_from_survey": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "self_designed_architecture": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "math_formulation": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "math_plain_explanation": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
+          "survey_md_ref": {
+            "oneOf": [
+              { "$ref": "#/$defs/non_empty_string" },
+              { "type": "null" }
+            ]
+          },
           "status": {
             "enum": ["queued", "active", "passed", "failed", "pivoted", "deferred"]
           }
@@ -642,6 +724,100 @@
             { "$ref": "#/$defs/non_empty_string" },
             { "type": "null" }
           ]
+        },
+        "design_origin": {
+          "enum": [
+            "self_designed_from_survey_idea",
+            "novel_from_scratch",
+            "direct_port_forbidden"
+          ],
+          "description": "Optional v1.3 originality provenance. Ideas may be inspired by surveyed papers, but the module MUST be self-designed; direct_port_forbidden is recognized so CLI/review gates explicitly reject verbatim porting."
+        },
+        "inspiration_from_survey": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "self_designed_architecture": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "math_formulation": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "math_plain_explanation": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "survey_md_ref": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "painpoint_viz_item": {
+      "description": "v1.3 mechanism visualization plan entry visually demonstrating how a self-designed module solves a target painpoint.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "viz_id",
+        "viz_type",
+        "title",
+        "what_it_shows",
+        "solves_painpoint_proof"
+      ],
+      "properties": {
+        "viz_id": { "$ref": "#/$defs/non_empty_string" },
+        "painpoint_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "viz_type": {
+          "$ref": "#/$defs/non_empty_string",
+          "examples": [
+            "attention_heatmap_before_after",
+            "latent_manifold_shift",
+            "trajectory_recovery",
+            "gate_activation_heatmap",
+            "counterfactual_intervention"
+          ]
+        },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "what_it_shows": { "$ref": "#/$defs/non_empty_string" },
+        "solves_painpoint_proof": { "$ref": "#/$defs/non_empty_string" },
+        "required_data_logs": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "$ref": "#/$defs/non_empty_string" }
+            },
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "stage_generated": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
+        },
+        "figure_ref": {
+          "oneOf": [
+            { "$ref": "#/$defs/non_empty_string" },
+            { "type": "null" }
+          ]
         }
       }
     },
@@ -736,7 +912,7 @@
         "next_action"
       ],
       "properties": {
-        "schema_version": { "enum": ["1.0", "1.1", "1.2"] },
+        "schema_version": { "enum": ["1.0", "1.1", "1.2", "1.3"] },
         "experiment_mode": {
           "enum": ["full_train_first", "proxy_then_full"],
           "default": "full_train_first"

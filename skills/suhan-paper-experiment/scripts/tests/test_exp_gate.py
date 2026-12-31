@@ -1200,6 +1200,210 @@ class V11FullTrainAndDualPhaseReviewTests(ExpGateTestBase):
         self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
         self.assertEqual(res["verified_decision"], "REDESIGN_MODULE")
 
+    # ------------------------------------------------------------------
+    # v1.3 Reviewer's 3 Core Questions, Direct-Port Veto & Viz Check Tests
+    # ------------------------------------------------------------------
+    def _v13_three_question_item(self, **overrides) -> dict:
+        item = {
+            "painpoint_id": "PP1",
+            "module_name": "SelfDesignedGeoGate",
+            "mechanism_why_effective": "通过动作条件残差门控校准长程空间隐状态，消除终点盲区。",
+            "math_justification": "h'_t = h_t + sigmoid(W_g[h_t; d_t]) * phi(d_t) 保证终点邻域梯度信噪比严格下界提升。",
+            "why_better_than_prior": "相比现有固定阈值停机和启发式后处理，门控直接耦合进端到端策略优化且可微。",
+            "why_others_missed_or_failed": "前作受限于解耦检测-控制范式惯性，未将距离不确定性注入潜状态转移，且直接拼接易梯度爆炸。",
+            "empirical_check": "全量消融 + 等参对照 + 痛点注意力热图可视化。",
+            "visualization_evidence_refs": ["VIZ-PP1-ATTN"],
+        }
+        item.update(overrides)
+        return item
+
+    def test_v13_pre_experiment_passes_with_complete_three_core_questions(self) -> None:
+        self._write_charter(schema_version="1.3")
+        pre = {
+            "schema_version": "1.3",
+            "review_phase": "pre_experiment",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "自研几何门控模块具备严谨数学解释与痛点可视化规划，审稿人灵魂三问闭环，批准启动全量训练。",
+            "why_effective_and_solves_painpoints": [self._v13_three_question_item()],
+            "compatibility_risks": [{"description": "门控初期梯度尺度偏大，已加 Pre-Norm 与零初始化缓解"}],
+        }
+        vp = self.hub / "pre_v13_ok.json"
+        vp.write_text(json.dumps(pre, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertEqual(res["verified_decision"], "APPROVE_LAUNCH")
+        self.assertTrue(res["reviewer_three_questions_ok"])
+        self.assertEqual(res["hard_vetoes"], [])
+
+        # math_formulation alias also accepted
+        pre_alias = json.loads(json.dumps(pre))
+        item = pre_alias["why_effective_and_solves_painpoints"][0]
+        item["math_formulation"] = item.pop("math_justification")
+        vp2 = self.hub / "pre_v13_alias.json"
+        vp2.write_text(json.dumps(pre_alias, ensure_ascii=False), encoding="utf-8")
+        res2 = gate.evaluate_review(self.hub, vp2)
+        self.assertTrue(res2["ok"], res2["errors"])
+
+    def test_v13_pre_experiment_blocks_missing_three_core_questions(self) -> None:
+        self._write_charter(schema_version="1.3")
+        bad_pre = {
+            "schema_version": "1.3",
+            "review_phase": "pre_experiment",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "缺少审稿人灵魂三问的事前评判必须被阻断，不能直接放行全量训练。",
+            "why_effective_and_solves_painpoints": [
+                {
+                    "painpoint_id": "PP1",
+                    "module_name": "GeoGate",
+                    "mechanism_why_effective": "通过门控改善导航长程漂移。",
+                }
+            ],
+            "compatibility_risks": [{"description": "存在显存波动风险"}],
+        }
+        vp = self.hub / "pre_v13_missing3q.json"
+        vp.write_text(json.dumps(bad_pre, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["verified_decision"], "REVISE_COMBINATION")
+        self.assertFalse(res["reviewer_three_questions_ok"])
+        joined = " | ".join(res["errors"])
+        self.assertIn("MISSING_MATH_JUSTIFICATION", joined)
+        self.assertIn("MISSING_WHY_BETTER_THAN_PRIOR", joined)
+        self.assertIn("MISSING_WHY_OTHERS_MISSED", joined)
+
+        # Also enforced automatically when charter is v1.3 even if verdict omits schema_version
+        del bad_pre["schema_version"]
+        vp2 = self.hub / "pre_v13_via_charter.json"
+        vp2.write_text(json.dumps(bad_pre, ensure_ascii=False), encoding="utf-8")
+        res2 = gate.evaluate_review(self.hub, vp2)
+        self.assertFalse(res2["ok"])
+        self.assertIn("MISSING_WHY_OTHERS_MISSED", " | ".join(res2["errors"]))
+
+    def test_v13_pre_experiment_vetoes_direct_port_forbidden_on_charter(self) -> None:
+        self._write_charter(
+            schema_version="1.3",
+            candidate_queue=[
+                {
+                    "candidate_id": "C01",
+                    "rank": 1,
+                    "name": "CopiedBlock",
+                    "design_origin": "direct_port_forbidden",
+                    "status": "active",
+                }
+            ],
+        )
+        pre = {
+            "schema_version": "1.3",
+            "review_phase": "pre_experiment",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "即便三问写满，直接照搬他人代码模块也必须一票否决。",
+            "why_effective_and_solves_painpoints": [self._v13_three_question_item()],
+            "compatibility_risks": [{"description": "无额外显存风险"}],
+        }
+        vp = self.hub / "pre_v13_port.json"
+        vp.write_text(json.dumps(pre, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["verified_decision"], "REVISE_COMBINATION")
+        self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
+        self.assertIn("DIRECT_PORT_FORBIDDEN", " | ".join(res["errors"]))
+
+    def test_v13_post_experiment_passes_with_three_questions_viz_and_top_journal(self) -> None:
+        self._write_charter(schema_version="1.3")
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", seed=42, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(f"T-000{idx}", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", seed=sd, dirty=False, metrics={"sr": 66.2 + idx * 0.2, "spl": 56.5})
+
+        verdict = self._make_valid_verdict(
+            schema_version="1.3",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+            top_venue_readiness={
+                "ready_for_top_venue": True,
+                "target_venue": "tpami",
+                "venue_type": "top_journal",
+                "accept_bar_assessment": "Meets IEEE TPAMI bar with full ablations and painpoint visualizations.",
+                "remaining_gaps": [],
+            },
+        )
+        verdict["quantitative_checks"]["painpoint_visualization_verified"] = True
+        vp = self.hub / "post_v13_pass.json"
+        vp.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["verified_decision"], "PASS")
+        self.assertEqual(res["hard_vetoes"], [])
+
+    def test_v13_post_experiment_blocks_missing_three_questions_and_unverified_viz(self) -> None:
+        self._write_charter(schema_version="1.3")
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", seed=42, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(f"T-000{idx}", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", seed=sd, dirty=False, metrics={"sr": 66.0, "spl": 56.0})
+
+        # 1. Missing why_effective_and_solves_painpoints + painpoint_visualization_verified=False
+        v1 = self._make_valid_verdict(schema_version="1.3", review_phase="post_experiment")
+        v1["quantitative_checks"]["painpoint_visualization_verified"] = False
+        p1 = self.hub / "post_v13_noviz.json"
+        p1.write_text(json.dumps(v1), encoding="utf-8")
+        r1 = gate.evaluate_review(self.hub, p1)
+        self.assertFalse(r1["ok"])
+        self.assertIn("VETO_INCOMPLETE_EVIDENCE", r1["hard_vetoes"])
+        reasons_flat = " | ".join(r for d in r1["veto_details"] for r in d["reasons"])
+        self.assertIn("painpoint mechanism visualization series not verified", reasons_flat)
+
+        # 2. Incomplete 3 questions triggers VETO_INCOMPLETE_EVIDENCE + VETO_INCREMENTAL_OR_DERIVATIVE
+        v2 = self._make_valid_verdict(
+            schema_version="1.3",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[
+                {
+                    "painpoint_id": "PP1",
+                    "module_name": "GeoGate",
+                    "mechanism_why_effective": "通过空间门控缓解长程漂移。",
+                }
+            ],
+        )
+        p2 = self.hub / "post_v13_incomplete3q.json"
+        p2.write_text(json.dumps(v2, ensure_ascii=False), encoding="utf-8")
+        r2 = gate.evaluate_review(self.hub, p2)
+        self.assertFalse(r2["ok"])
+        self.assertIn("VETO_INCOMPLETE_EVIDENCE", r2["hard_vetoes"])
+        self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", r2["hard_vetoes"])
+        self.assertEqual(r2["verified_decision"], "REDESIGN_MODULE")
+
+    def test_v13_post_experiment_vetoes_direct_port_forbidden_on_charter(self) -> None:
+        self._write_charter(
+            schema_version="1.3",
+            painpoint_targets=[
+                {
+                    "painpoint_id": "PP1",
+                    "description": "Long-horizon drift",
+                    "primary_method": {"name": "CopyPasteHead", "design_origin": "direct_port_forbidden"},
+                }
+            ],
+        )
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", seed=42, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(f"T-000{idx}", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", seed=sd, dirty=False, metrics={"sr": 66.0, "spl": 56.0})
+
+        verdict = self._make_valid_verdict(
+            schema_version="1.3",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+        )
+        vp = self.hub / "post_v13_port.json"
+        vp.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
+        self.assertEqual(res["verified_decision"], "REDESIGN_MODULE")
+
 
 class CheckPlanTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -1398,6 +1602,190 @@ class CheckPlanTests(unittest.TestCase):
         self.assertTrue(res["ok"], res["errors"])
         self.assertTrue(res["checks"]["originality_coverage"]["enforced"])
         self.assertTrue(res["checks"]["originality_coverage"]["ok"])
+
+    # ------------------------------------------------------------------
+    # v1.3 check-plan --strict-v13 & Top-Journal / Math / Viz / 3-Q Tests
+    # ------------------------------------------------------------------
+    def _v13_compliant_plan_text(self, *, venue_label: str = "IEEE TPAMI 顶刊") -> str:
+        return "\n".join([
+            "# NavBridge v1.3 实验执行计划（大白话版）",
+            "",
+            "## 一、一页纸总览",
+            "本项目默认采用完整全量训练与完整消融实验验证每一个自研原创模块。",
+            "",
+            "## 二、确定的基座模型（主基座 + 备选基座）",
+            "- 主基座：BaseNav-7B（基准成功率 58.0%，单次完整全量训练约 8 小时）。",
+            "- 备选基座：BackupNav-4B（当主基座全量训练显存超线或成为性能天花板时，按预案切换至备选基座）。",
+            "",
+            "## 三、论文要解决的核心痛点（一句人话总结）",
+            "- **痛点 1**：长程导航走到终点附近不主动停机，白白错过目标。",
+            "",
+            "## 四、痛点 → 首选自研创新模块与备选方法",
+            "- **首选方法（几何残差门控 GeoGate）**：思想源于调研论文中的空间先验启发，但核心网络算子完全由我们自己设计（严禁直接照搬开源仓库拼装）。",
+            "- **数学语言解释**：核心算子为 $$h'_t = h_t + \\sigma(W_g [h_t; d_t]) \\odot \\phi(d_t)$$，目标函数耦合进端到端策略优化与信用分配，从数学上提升终点邻域信噪比。",
+            "- **大白话翻译这个公式**：模型会根据离目标的远近动态拧开或关小校正阀门，越接近终点越聚焦精准停机。",
+            "- **备选方法 1（TopoMemory）**：来自上游调研文档的备选路线，若首选收益不足则切换。",
+            "",
+            "## 五、痛点解决系列可视化方案与完整全量实验清单",
+            "- **痛点可视化系列**：规划改进前后注意力图热图对比、特征空间 t-SNE 分布迁移图与典型失败样本救回轨迹对比，让审稿人直观验证痛点被解决。",
+            "- **组合与全量实验清单**：同基座纯基线全量对照（彻底剥离基座代差）→ 基座 + GeoGate 完整全量训练与完整消融实验 → 全量等参对照。",
+            f"- **未达{venue_label}水平的闭环重试**：若一轮完整全量训练跑完后未达{venue_label}录用线，立即回到上游调研 MD 文档挑选下一套备选创新模块（必要时切备选基座），重新开启新一轮全量训练与消融。",
+            "",
+            "## 六、审稿人双阶段评判（灵魂三问 + 顶刊实测标准）",
+            "### 开工前事前评判",
+            "- **与最近邻前作的原创性差异化**：不同于松散辅助头，我们的机制深度耦合进策略优化与信用分配。",
+            "- **审稿人灵魂三问**：",
+            "  1. 为什么我们的模块能解决痛点 1：残差距离门控在数学与机理上直接补足终点距离感知盲区。",
+            "  2. 比别人好在哪里：端到端可微耦合，优于现有固定阈值与启发式后处理竞品。",
+            "  3. 别人为什么想不到或想到了为什么没有做到：前作受限于检测-控制解耦的范式惯性，且直接拼接距离特征会导致梯度震荡没做到稳定收敛，我们用零初始化归一化门控破局。",
+            "- 事前结论：批准启动完整全量训练。",
+            "",
+            f"### 跑完后的{venue_label}实测数据评判标准",
+            f"- 跑完完整全量训练与多随机种子实验后，依据真实实测数据判断是否达到 {venue_label} 录用标准。",
+            "",
+            "## 附录：技术对照表",
+            "- 内部状态码如 `PAUSED_FOR_TEST_UNLOCK`、`eval_manifest_sha256` 仅用于脚本日志。",
+            "",
+        ])
+
+    def test_v13_check_plan_strict_v13_passes_complete_plan_and_top_journal_criteria(self) -> None:
+        p = self.root / "plan_v13_tpami.md"
+        p.write_text(self._v13_compliant_plan_text(venue_label="IEEE TPAMI 顶刊"), encoding="utf-8")
+        proc = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "check-plan",
+                "--plan", str(p), "--strict-v13", "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        res = json.loads(proc.stdout)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["checks"]["required_sections"]["sections"]["post_experiment_top_venue_criteria"])
+        self.assertTrue(res["checks"]["originality_coverage"]["enforced"])
+        self.assertTrue(res["checks"]["originality_coverage"]["ok"])
+        self.assertTrue(res["checks"]["v13_design_and_math_viz"]["enforced"])
+        self.assertTrue(res["checks"]["v13_design_and_math_viz"]["ok"])
+        self.assertTrue(res["checks"]["v13_reviewer_three_questions"]["enforced"])
+        self.assertTrue(res["checks"]["v13_reviewer_three_questions"]["ok"])
+
+    def test_v13_check_plan_auto_enforces_on_v13_charter_and_keeps_legacy_advisory(self) -> None:
+        # Legacy v1.1 plan passes under v1.0 charter with advisory warnings only
+        p_legacy = self.root / "plan_legacy.md"
+        p_legacy.write_text(self._compliant_plan_text(), encoding="utf-8")
+        ch_v10 = self.root / "charter_v10.json"
+        ch_v10.write_text(json.dumps({"schema_version": "1.0", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res_v10 = gate.check_plan(p_legacy, charter_path=ch_v10)
+        self.assertTrue(res_v10["ok"], res_v10["errors"])
+        self.assertFalse(res_v10["checks"]["v13_design_and_math_viz"]["enforced"])
+        self.assertTrue(res_v10["checks"]["v13_design_and_math_viz"]["ok"])
+        self.assertTrue(res_v10["warnings"])
+
+        # Same legacy plan fails automatically under v1.3 charter (auto-enforces v1.3 + originality!)
+        ch_v13 = self.root / "charter_v13.json"
+        ch_v13.write_text(json.dumps({"schema_version": "1.3", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res_v13 = gate.check_plan(p_legacy, charter_path=ch_v13)
+        self.assertFalse(res_v13["ok"])
+        self.assertTrue(res_v13["checks"]["originality_coverage"]["enforced"])
+        self.assertTrue(res_v13["checks"]["v13_design_and_math_viz"]["enforced"])
+        self.assertTrue(res_v13["checks"]["v13_reviewer_three_questions"]["enforced"])
+        self.assertFalse(res_v13["checks"]["v13_design_and_math_viz"]["ok"])
+        self.assertFalse(res_v13["checks"]["v13_reviewer_three_questions"]["ok"])
+
+    def test_v13_check_plan_negative_missing_backup_backbone_and_self_design(self) -> None:
+        base = self._v13_compliant_plan_text()
+        no_bb = base.replace("备选基座", "第二参考模型")
+        p1 = self.root / "no_backup_bb.md"
+        p1.write_text(no_bb, encoding="utf-8")
+        r1 = gate.check_plan(p1, strict_v13=True)
+        self.assertFalse(r1["ok"])
+        self.assertIn("backup_backbone_defined", r1["checks"]["v13_design_and_math_viz"]["missing"])
+
+        no_self = (
+            base.replace("自研原创", "实验")
+            .replace("首选自研创新模块", "首选模块")
+            .replace("自己设计", "接入")
+            .replace("严禁直接照搬开源仓库拼装", "兼容开源仓库")
+            .replace("思想源于调研论文中的空间先验启发", "采用空间先验")
+        )
+        p2 = self.root / "no_self_design.md"
+        p2.write_text(no_self, encoding="utf-8")
+        r2 = gate.check_plan(p2, strict_v13=True)
+        self.assertFalse(r2["ok"])
+        self.assertIn("self_designed_originality", r2["checks"]["v13_design_and_math_viz"]["missing"])
+
+    def test_v13_check_plan_negative_missing_math_plain_and_visualization(self) -> None:
+        base = self._v13_compliant_plan_text()
+        no_math = (
+            base.replace("数学", "原理")
+            .replace("公式", "过程")
+            .replace("算子", "组件")
+            .replace("目标函数", "训练目标")
+            .replace("$$h'_t = h_t + \\sigma(W_g [h_t; d_t]) \\odot \\phi(d_t)$$", "门控计算")
+        )
+        p1 = self.root / "no_math.md"
+        p1.write_text(no_math, encoding="utf-8")
+        r1 = gate.check_plan(p1, strict_v13=True)
+        self.assertFalse(r1["ok"])
+        self.assertIn("math_explanation_with_plain_translation", r1["checks"]["v13_design_and_math_viz"]["missing"])
+
+        no_viz = (
+            base.replace("可视化", "展示")
+            .replace("注意力图", "关注区域")
+            .replace("热图", "分布")
+            .replace("特征空间 t-SNE", "内部表征")
+            .replace("轨迹对比", "路径分析")
+        )
+        p2 = self.root / "no_viz.md"
+        p2.write_text(no_viz, encoding="utf-8")
+        r2 = gate.check_plan(p2, strict_v13=True)
+        self.assertFalse(r2["ok"])
+        self.assertIn("painpoint_visualization_series", r2["checks"]["v13_design_and_math_viz"]["missing"])
+
+    def test_v13_check_plan_negative_missing_survey_retry_and_three_questions(self) -> None:
+        base = self._v13_compliant_plan_text()
+        no_retry = base.replace(
+            "- **未达IEEE TPAMI 顶刊水平的闭环重试**：若一轮完整全量训练跑完后未达IEEE TPAMI 顶刊录用线，立即回到上游调研 MD 文档挑选下一套备选创新模块（必要时切备选基座），重新开启新一轮全量训练与消融。",
+            "- 若成绩不够理想则调整学习率。",
+        ).replace("来自上游调研文档的备选路线", "轻量备用路线")
+        p1 = self.root / "no_retry.md"
+        p1.write_text(no_retry, encoding="utf-8")
+        r1 = gate.check_plan(p1, strict_v13=True)
+        self.assertFalse(r1["ok"])
+        self.assertIn("survey_md_backup_retry_loop", r1["checks"]["v13_design_and_math_viz"]["missing"])
+
+        no_q3 = base.replace(
+            "  3. 别人为什么想不到或想到了为什么没有做到：前作受限于检测-控制解耦的范式惯性，且直接拼接距离特征会导致梯度震荡没做到稳定收敛，我们用零初始化归一化门控破局。",
+            "  3. 后续我们会补充消融验证稳定性。",
+        )
+        p2 = self.root / "no_q3.md"
+        p2.write_text(no_q3, encoding="utf-8")
+        r2 = gate.check_plan(p2, strict_v13=True)
+        self.assertFalse(r2["ok"])
+        self.assertIn("why_others_missed_or_failed", r2["checks"]["v13_reviewer_three_questions"]["missing"])
+
+        no_q2 = base.replace(
+            "  2. 比别人好在哪里：端到端可微耦合，优于现有固定阈值与启发式后处理竞品。",
+            "  2. 我们按标准指标进行评测对比。",
+        )
+        p3 = self.root / "no_q2.md"
+        p3.write_text(no_q2, encoding="utf-8")
+        r3 = gate.check_plan(p3, strict_v13=True)
+        self.assertFalse(r3["ok"])
+        self.assertIn("why_better_than_others", r3["checks"]["v13_reviewer_three_questions"]["missing"])
+
+    def test_v13_official_template_passes_strict_v13_and_v13_charter(self) -> None:
+        tpl = SCRIPTS.parent / "templates" / "experiment-plan-template.md"
+        ch_v13 = self.root / "charter_v13.json"
+        ch_v13.write_text(json.dumps({"schema_version": "1.3", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res = gate.check_plan(tpl, charter_path=ch_v13)
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertTrue(res["checks"]["originality_coverage"]["enforced"])
+        self.assertTrue(res["checks"]["v13_design_and_math_viz"]["enforced"])
+        self.assertTrue(res["checks"]["v13_design_and_math_viz"]["ok"])
+        self.assertTrue(res["checks"]["v13_reviewer_three_questions"]["enforced"])
+        self.assertTrue(res["checks"]["v13_reviewer_three_questions"]["ok"])
 
 
 if __name__ == "__main__":
