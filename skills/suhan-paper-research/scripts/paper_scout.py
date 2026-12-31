@@ -316,6 +316,7 @@ def prepare(row):
     evidence.extend("Dataset: " + url for url in strings(row.get("dataset_urls")))
     repos, data_urls, names = links_and_names(evidence)
     return dict(title=title, authors=strings(row.get("authors")), year=number(row.get("year")),
+                id=clean(row.get("id")), paper_id=clean(row.get("paper_id")),
                 venue=clean(row.get("venue")) or None, citations=number(row.get("citations")),
                 doi=doi, arxiv_id=aid, abstract=abstract, paper_url=paper_url, pdf_url=pdf,
                 oa_url=web_url(row.get("oa_url")), github_urls=repos, dataset_urls=data_urls,
@@ -324,7 +325,11 @@ def prepare(row):
 
 
 def formal_venue(venue):
-    return bool(venue) and not re.search(r"\barxiv\b|\bpreprint\b|biorxiv|medrxiv|^corr$", venue, re.I)
+    return bool(venue and venue.strip()) and not re.search(
+        r"arxiv|preprint|corr|under[\s-]+review|rolling[\s-]+review|submitted|biorxiv|medrxiv|在审|审稿中|投稿中|预印本",
+        venue,
+        re.I,
+    )
 
 
 def merge_group(rows):
@@ -340,6 +345,10 @@ def merge_group(rows):
              for k in ("venue", "year", "doi", "arxiv_id", "pdf_url", "oa_url")}
     authors = max((r["authors"] for r in rows), key=lambda names: (len(names), sum(map(len, names))))
     paper.update(title=ordered[0]["title"], authors=authors, abstract=longest("abstract"))
+    # 离线重读时只保留所选版本原有的编号，不用排名猜测或替换编号。
+    for key in ("id", "paper_id"):
+        if ordered[0].get(key):
+            paper[key] = ordered[0][key]
     for k in ("sources", "github_urls", "dataset_urls", "datasets"):
         paper[k] = union(k)
     # Older exports or another source can also list a labeled dataset as code.
@@ -569,12 +578,41 @@ VENUE_NAMES = "|".join(CONFERENCES) + (
 TOP_VENUE = re.compile(r"\b(?:" + VENUE_NAMES + r")\b", re.I)
 
 
+NON_MAIN_TRACK = re.compile(
+    r"(?<![A-Za-z])(?:workshop|workshops|findings|demo|demos|poster|posters|tutorial|tutorials|"
+    r"extended[\s-]+abstract|doctoral[\s-]+consortium|challenge|companion)(?![A-Za-z])|研讨会|工作坊",
+    re.I,
+)
+
+
+def top_venue(name):
+    if not formal_venue(name) or NON_MAIN_TRACK.search(name):
+        return False
+    return bool(TOP_VENUE.search(name)) or name.casefold() in {"nature", "science"}
+
+
+def anchor_stats(papers, year):
+    stats = dict(formal_anchor_year=0, formal_top_venue_anchor_year=0, preprint_anchor_year=0,
+                 formal_prior_years=0, preprint_prior_years=0)
+    for paper in papers:
+        formal = formal_venue(paper["venue"])
+        paper["is_formal_venue"] = formal
+        paper["is_anchor_year_formal"] = formal and paper["year"] == year
+        if paper["year"] == year:
+            stats["formal_anchor_year" if formal else "preprint_anchor_year"] += 1
+            if formal and top_venue(paper["venue"]):
+                stats["formal_top_venue_anchor_year"] += 1
+        elif paper["year"] < year:
+            stats["formal_prior_years" if formal else "preprint_prior_years"] += 1
+    return stats
+
+
 def score_paper(paper, topic, current_year):
     age = max(0, current_year - paper["year"])
     recency = 1 / (1 + 0.2 * age)
     name = paper.get("venue") or ""
     venue = 0.65 if formal_venue(name) else 0.35
-    if TOP_VENUE.search(name) or name.casefold() in {"nature", "science"}:
+    if top_venue(name):
         venue = 1.0
     citations = paper.get("citations")
     velocity = 0.35 if citations is None else min(1.0, math.log1p(citations / (age + 1)) / math.log1p(80))
@@ -602,13 +640,24 @@ def mermaid_text(value):
 def markdown(report):
     papers = report["papers"]
     summary = report["taxonomy_summary"]
-    lines = [f"# 论文调研 {report['version']}", "", f"- 研究方向：{md_text(report['topic'] or MISSING)}",
+    year = report.get("anchor_year", 2026)
+    stats = report.get("anchor_year_stats") or anchor_stats(papers, year)
+    lines = [f"# 论文调研 {report['version']}", "", "## 30 秒一页纸总览", "",
+             f"共收录 {len(papers)} 篇论文。其中 {stats['formal_anchor_year']} 篇标有 {year} 年正式会刊出处，"
+             f"有 {stats['formal_top_venue_anchor_year']} 篇匹配常见顶会或顶刊名称。",
+             "建议先读这些论文的失败案例，再查同年的新方法是否已经解决了问题。", "",
+             f"- 研究方向：{md_text(report['topic'] or MISSING)}",
              f"- 检索词：{md_text(report['query'] or MISSING)}", f"- 生成时间：{report['generated_at']}",
+             "", f"## {year} 年论文覆盖与核验统计", "",
+             f"- {year} 年预印本或出处待核验：{stats['preprint_anchor_year']} 篇。",
+             f"- 更早的正式论文：{stats['formal_prior_years']} 篇。更早的预印本或出处待核验："
+             f"{stats['preprint_prior_years']} 篇。",
+             "- 以上按收录论文的会刊名称初筛。引用前请核对官方名录、原文和表号。",
              f"- 来源：{', '.join(report['sources'])}；起始年份：{report['since']}；"
              f"原始记录：{report['retrieved']}；符合年份的去重论文：{report['eligible']}；收录：{len(papers)}",
              "", "## 检索警告", ""]
     lines.extend(["- " + md_text(w) for w in report["warnings"]] or ["无"])
-    lines.extend(["", "## 两级方向分布", "", "| 大类 | 类内篇数 | 小方向 | 篇数 | 语料高频标签 |",
+    lines.extend(["", "## 方向地图", "", "| 大类 | 类内篇数 | 小方向 | 篇数 | 语料高频标签 |",
                   "| --- | ---: | --- | ---: | --- |"])
     graph = ["", "```mermaid", "flowchart LR"]
     for i, category in enumerate(summary):
@@ -619,7 +668,8 @@ def markdown(report):
             tags = "、".join(map(md_text, leaf["discovered_tags"])) or "—"
             lines.append(f"| {md_text(name)} | {category['count']} | {md_text(label)} | {leaf['count']} | {tags} |")
             graph.append(f'  C{i} --> S{i}_{j}["{mermaid_text(label)} ({leaf["count"]})"]')
-    lines.extend(graph + ["```", "", "## 分组排名与论文信息卡片", ""])
+    lines.extend(graph + ["```", "", "## 论文通俗档案卡", "",
+                          "综合分方便安排阅读顺序。先看论文解决了什么问题，再看哪些结果可以自己复现。", ""])
     groups = defaultdict(list)
     for rank, paper in enumerate(papers, 1):
         groups[paper["category"], paper["subtopic"]].append((rank, paper))
@@ -646,8 +696,15 @@ def markdown(report):
                               f"5. 论文创新点（{CONTRIBUTION_NOTE}）："])
                 lines.extend("   - " + md_text(s) for s in p["extracted_contributions"] or [MISSING])
                 lines.extend(["", f"复现提示：{p['reproducibility_hint']}。分类依据：{p['classification_basis']}。", ""])
-    lines.extend(["## Research Gap 填写占位区", "", "- 尚未解决的问题：", "- 支持证据与相关论文：",
-                  "- 可验证的研究假设：", ""])
+    lines.extend([f"## {year} 年真实痛点梳理与一句话白话总结", "",
+                  "待填写：谁在什么场景下遇到了什么问题？举一个能看出错误的具体例子。", "",
+                  f"## {year} 年论文支撑与未解决反证", "",
+                  "待核验：哪些正式论文记录了这个错误？请写出论文名、官方链接和表号。",
+                  "再对照最新方法和预印本，说明它们还在哪些条件下会失败。", "",
+                  "## 顶会审稿人评判：证据是否充分", "",
+                  "尚待评审。请说明问题影响多大、同行做到了哪一步、还缺什么证据。", "",
+                  "## 开源方案与切入方向", "",
+                  "待填写：用哪份公开代码和数据重现错误？先做哪个小实验，什么结果会推翻猜想？", ""])
     return "\n".join(lines)
 
 
@@ -663,6 +720,23 @@ def bib_slug(value):
     return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", value).lower())
 
 
+def assign_stable_ids(papers):
+    """Preserve existing paper IDs and assign sequential P1, P2, ... to unnumbered papers."""
+    used = set()
+    for p in papers:
+        existing = clean(p.get("id") or p.get("paper_id"))
+        if existing:
+            p["id"] = existing
+            used.add(existing)
+    counter = 1
+    for p in papers:
+        if not clean(p.get("id")):
+            while f"P{counter}" in used:
+                counter += 1
+            p["id"] = f"P{counter}"
+            used.add(p["id"])
+
+
 def bibtex(papers):
     entries, used = [], set()
     for p in sorted(papers, key=lambda p: (p["title"].casefold(), p.get("doi") or "", p.get("arxiv_id") or "")):
@@ -675,6 +749,7 @@ def bibtex(papers):
             suffix += 1
             key = stem + "-" + str(suffix)
         used.add(key)
+        p["bibtex_key"] = key
         fields = {"title": p["title"], "author": " and ".join(authors), "year": p["year"],
                   "doi": p["doi"], "url": p["paper_url"]}
         kind = "misc"
@@ -685,6 +760,8 @@ def bibtex(papers):
             fields["booktitle" if kind == "inproceedings" else "journal"] = p["venue"]
         if p["arxiv_id"]:
             fields.update(eprint=p["arxiv_id"], archivePrefix="arXiv")
+        if p.get("id"):
+            fields["note"] = f"Survey ID: {p['id']}"
         body = ",\n".join(f"  {k} = {{{bib_escape(v)}}}" for k, v in fields.items() if v)
         entries.append(f"@{kind}{{{key},\n{body}\n}}\n")
     return "\n".join(entries)
@@ -692,7 +769,9 @@ def bibtex(papers):
 
 VERSION = re.compile(r"v([1-9]\d*)\.(\d{4})")
 OUTPUT_NAME = re.compile(
-    r"(?:survey_report_(v\d+\.\d{4})\.md|papers_(v\d+\.\d{4})\.json|references_(v\d+\.\d{4})\.bib|focus_direction_brief_(v\d+\.\d{4})\.md)"
+    r"(?:survey_report_(v\d+\.\d{4})\.md|papers_(v\d+\.\d{4})\.json|references_(v\d+\.\d{4})\.bib|"
+    r"focus_direction_brief_(v\d+\.\d{4})\.md|painpoint_review_report_(v\d+\.\d{4})\.md|"
+    r"painpoint_review_verdict_(v\d+\.\d{4})\.json)"
 )
 
 
@@ -786,12 +865,13 @@ def export(report, out, fmt, bump, tmp_dir=None, archive_old=True):
         version = next_version(history, bump)
         report["version"] = version
         files = {}
+        bib_content = bibtex(report["papers"])
         if fmt in ("md", "all"):
             files[f"survey_report_{version}.md"] = markdown(report)
         if fmt in ("json", "all"):
             files[f"papers_{version}.json"] = json_text(report)
         if fmt in ("bib", "all"):
-            files[f"references_{version}.bib"] = bibtex(report["papers"])
+            files[f"references_{version}.bib"] = bib_content
         files["versions.json"] = json_text(dict(latest=version, versions=history + [version]))
         with tempfile.TemporaryDirectory(dir=out) as temp:
             staging = Path(temp)
@@ -831,6 +911,7 @@ def main(argv=None):
     parser.add_argument("--query", help="自定义检索词，默认使用研究方向")
     parser.add_argument("--taxonomy", type=Path, help="自定义两级分类 JSON 文件")
     parser.add_argument("--since", type=int, help="含该年份起收录，默认 2023；重读报告时继承原值")
+    parser.add_argument("--anchor-year", type=int, default=2026, help="统计正式论文和预印本的基准年份，默认 2026")
     parser.add_argument("--top", type=int, help="综合分最高的 K 篇，默认 20；重读报告时继承原值")
     parser.add_argument("--sources", type=parse_sources, default="arxiv,openalex,s2",
                         help="逗号分隔，可选 arxiv,openalex,s2,crossref")
@@ -841,6 +922,8 @@ def main(argv=None):
     parser.add_argument("--bump", choices=("minor", "major"), default="minor")
     parser.add_argument("--offline-input", type=Path, help="本地论文 JSON 列表或已导出的报告 JSON")
     args = parser.parse_args(argv)
+    if not 1 <= args.anchor_year <= 9999:
+        parser.error("--anchor-year 应为 1–9999 的年份")
     topic = clean(args.topic)
     query = clean(args.query)
     if not topic and args.offline_input is None:
@@ -884,8 +967,10 @@ def main(argv=None):
             score_paper(paper, topic or query, clock.year)
         eligible.sort(key=lambda p: (-p["score"], -p["year"], normalized(p["title"]), p["doi"] or ""))
         papers = eligible[:top]
+        assign_stable_ids(papers)
         summary = classify(eligible, taxonomy, discover=args.taxonomy is None, topic=topic, limit=top)
         report = dict(generated_at=clock.isoformat(timespec="seconds"), topic=topic or None, query=query or topic or None,
+                      anchor_year=args.anchor_year, anchor_year_stats=anchor_stats(papers, args.anchor_year),
                       sources=sources, since=since, top=top, retrieved=len(rows), eligible=len(eligible),
                       warnings=warnings, taxonomy_summary=summary, contribution_note=CONTRIBUTION_NOTE, papers=papers)
         version, archived, archive_dir = export(

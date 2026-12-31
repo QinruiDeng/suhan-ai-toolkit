@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "顶会痛点审稿人委员会裁决 v1.6",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "version", "topic", "reviewed_at", "anchor_year",
+    "target_venue_tier", "target_venues", "painpoint_verdicts", "specialists",
+    "dimension_scores", "aggregate_score", "hard_vetoes_triggered", "top_venue_sufficiency"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.6" },
+    "version": { "type": "string", "pattern": "^v[1-9]\\d*\\.\\d{4}$" },
+    "topic": { "type": "string", "minLength": 1 },
+    "reviewed_at": { "type": "string", "format": "date-time" },
+    "anchor_year": { "type": "integer", "minimum": 2026, "default": 2026 },
+    "target_venue_tier": { "enum": ["CCF-A", "CCF-B_or_Domain_Top", "Top_Journal"] },
+    "target_venues": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "niche_subfield_exemption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "justification"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "justification": { "type": "string" },
+        "applicable_painpoint_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": {
+        "required": ["enabled", "justification", "applicable_painpoint_ids"],
+        "properties": {
+          "justification": { "minLength": 10 },
+          "applicable_painpoint_ids": { "minItems": 1 }
+        }
+      },
+      "description": "仅限举证充分的极小众方向，且仅对 applicable_painpoint_ids 显式列出的痛点生效（每条至少一篇 2026 正式论文加一篇 2025 正式论文，零篇 2026 正式论文始终否决）。"
+    },
+    "painpoint_verdicts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/painpoint" }
+    },
+    "specialists": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/specialist" },
+      "allOf": [
+        { "contains": { "properties": { "role": { "const": "R1_2026_freshness" } } } },
+        { "contains": { "properties": { "role": { "const": "R2_top_venue_significance" } } } },
+        { "contains": { "properties": { "role": { "const": "R3_novelty_anti_scoop" } } } },
+        { "contains": { "properties": { "role": { "const": "R4_feasibility_falsifiability" } } } }
+      ]
+    },
+    "dimension_scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "freshness_2026_evidence", "top_venue_significance_story", "novelty_anti_scoop_boundary",
+        "falsifiability_oss_feasibility", "narrative_evidence_completeness"
+      ],
+      "properties": {
+        "freshness_2026_evidence": { "$ref": "#/$defs/score", "description": "权重 0.25" },
+        "top_venue_significance_story": { "$ref": "#/$defs/score", "description": "权重 0.30" },
+        "novelty_anti_scoop_boundary": { "$ref": "#/$defs/score", "description": "权重 0.20" },
+        "falsifiability_oss_feasibility": { "$ref": "#/$defs/score", "description": "权重 0.15" },
+        "narrative_evidence_completeness": { "$ref": "#/$defs/score", "description": "权重 0.10" }
+      }
+    },
+    "aggregate_score": {
+      "type": "number", "minimum": 0, "maximum": 100,
+      "description": "round(10 * sum(w * s), 2)，由审稿门控按五维固定权重复算。"
+    },
+    "hard_vetoes_triggered": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "VETO_NO_2026_FORMAL_SUPPORT",
+          "VETO_SOLVED_OR_SCOOPED_IN_2026",
+          "VETO_INSUFFICIENT_TOP_VENUE_SIGNIFICANCE",
+          "VETO_DISCONNECTED_PAINPOINTS",
+          "VETO_DERIVATIVE_OR_BACKBONE_SWAP",
+          "VETO_NO_FEASIBLE_OSS_OR_COMPUTE"
+        ]
+      }
+    },
+    "top_venue_sufficiency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sufficient_for_top_venue", "recommended_tier", "decision",
+        "storyline_advice", "plain_language_verdict", "next_actions"
+      ],
+      "properties": {
+        "sufficient_for_top_venue": { "type": "boolean" },
+        "recommended_tier": {
+          "enum": ["CCF_A_TOP_VENUE", "CCF_B_OR_DOMAIN_TOP", "NOT_READY_FOR_TOP_VENUE"]
+        },
+        "decision": {
+          "enum": ["READY_FOR_TOP_VENUE", "NEEDS_REFRAMING_OR_EVIDENCE", "INSUFFICIENT_FOR_TOP_VENUE"]
+        },
+        "storyline_advice": { "type": "string", "minLength": 15 },
+        "plain_language_verdict": { "type": "string", "minLength": 15 },
+        "next_actions": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "score": { "type": "number", "minimum": 1, "maximum": 10 },
+    "paper_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paper_id", "title", "year", "venue", "venue_tier", "official_url", "evidence_location"],
+      "properties": {
+        "paper_id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "year": { "type": "integer" },
+        "venue": { "type": "string", "minLength": 1 },
+        "venue_tier": { "enum": ["CCF-A", "CCF-B", "Top_Journal", "Domain_Top", "Other"] },
+        "official_url": { "type": "string", "format": "uri", "pattern": "^https?://[^\\s/?#]+" },
+        "evidence_location": { "type": "string", "minLength": 1 }
+      }
+    },
+    "painpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "painpoint_id", "title", "one_sentence_plain_summary", "supporting_2026_formal_papers",
+        "still_alive_in_2026", "anti_solved_summary", "publishable_in_top_venue", "intro_hook_en",
+        "significance_rating", "item_decision", "rationale_plain"
+      ],
+      "properties": {
+        "painpoint_id": { "type": "string", "minLength": 1, "examples": ["PP-01"] },
+        "title": { "type": "string", "minLength": 1 },
+        "one_sentence_plain_summary": { "type": "string", "minLength": 8 },
+        "supporting_2026_formal_papers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/paper_ref" },
+          "description": "逐条保留真实取证结果，包括因零篇证据被否决的空数组。"
+        },
+        "supporting_prior_formal_papers": { "type": "array", "items": { "$ref": "#/$defs/paper_ref" } },
+        "still_alive_in_2026": { "type": "boolean" },
+        "anti_solved_summary": { "type": "string", "minLength": 10 },
+        "publishable_in_top_venue": { "type": "boolean" },
+        "intro_hook_en": { "type": "string", "minLength": 15 },
+        "intro_hook_zh": { "type": "string" },
+        "significance_rating": { "$ref": "#/$defs/score" },
+        "item_decision": { "enum": ["KEEP_CORE", "DOWNGRADE_OR_MERGE", "DROP"] },
+        "rationale_plain": { "type": "string", "minLength": 10 }
+      }
+    },
+    "specialist": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "summary_plain", "key_findings", "blocking_concerns"],
+      "properties": {
+        "role": {
+          "enum": [
+            "R1_2026_freshness", "R2_top_venue_significance",
+            "R3_novelty_anti_scoop", "R4_feasibility_falsifiability"
+          ]
+        },
+        "summary_plain": { "type": "string", "minLength": 10 },
+        "key_findings": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "blocking_concerns": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

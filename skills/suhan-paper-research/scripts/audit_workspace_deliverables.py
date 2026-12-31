@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Zero-dependency deliverable auditor for suhan-paper-research (v1.4).
+"""Zero-dependency deliverable auditor for suhan-paper-research (v1.6).
 
 Checks three invariants across a formal research project directory:
 1. Local Markdown links: zero broken relative file links across all active .md files.
@@ -8,6 +8,7 @@ Checks three invariants across a formal research project directory:
    paper IDs / BibTeX keys and P\\d+ references in Markdown deliverables.
 3. Clean-workspace / tmp-archive hygiene: detects multiple superseded vX.XXXX versions
    of the same stem or lingering legacy/deprecated folders/files in the active tree.
+Optionally checks plain-language reports, review evidence and verdict alignment.
 """
 
 import argparse
@@ -17,19 +18,27 @@ from pathlib import Path
 import re
 import sys
 
+import research_gate
+
 VERSION_RE = re.compile(r"^(?P<stem>.+?)_v(?P<major>\d+)\.(?P<minor>\d{4})(?P<ext>\.[^./]+)?$")
 LEGACY_PATTERNS = ("历史保留", "历史版本", "old_", "_old", "deprecated", "superseded", ".bak")
 LINK_RE = re.compile(r"\]\(([^)]+)\)")
-# Match explicit paper citation tokens like [P41], (P41), （P41）, **P41 ...** while ignoring P0/P1 priorities, P50/P95/P99 percentiles, and PPT slide labels.
-PAPER_CITE_RE = re.compile(r"(?:\[|\(|（|\*\*)P0*(\d+)(?:\]|\)|）|\s|\*)")
+# Match explicit bracket paper citations like [P1], [P41] (all >= 1) and parenthetical/bold citations (P41), **P41** (> 1, skipping P0/P1 priorities & P50/P95/P99 percentiles).
+PAPER_BRACKET_CITE_RE = re.compile(r"\[P0*(\d+)\]")
+PAPER_CITE_RE = re.compile(r"(?:\(|（|\*\*)P0*(\d+)(?:\)|）|\s|\*)")
 PERCENTILE_IGNORE = {50, 90, 95, 99}
 BIB_KEY_RE = re.compile(r"@\w+\{([^,\s]+),")
 BIB_ID_RE = re.compile(r"Survey ID:\s*(P\d+)")
 
 
+def active_markdown(project_dir):
+    return sorted(p for p in project_dir.rglob("*.md") if p.is_file() and
+                  not any(part == "tmp" or part.startswith(".") for part in p.relative_to(project_dir).parts))
+
+
 def audit_links(project_dir: Path):
     broken = []
-    md_files = sorted(p for p in project_dir.rglob("*.md") if "tmp" not in p.parts)
+    md_files = active_markdown(project_dir)
     for md in md_files:
         text = md.read_text(encoding="utf-8", errors="replace")
         for raw_link in LINK_RE.findall(text):
@@ -48,14 +57,22 @@ def audit_links(project_dir: Path):
 def audit_citations(project_dir: Path, papers_json: Path, bib_file: Path):
     issues = {}
     data = json.loads(papers_json.read_text(encoding="utf-8"))
-    papers = data["papers"] if isinstance(data, dict) and "papers" in data else data
-    json_ids = {p["id"] for p in papers if isinstance(p, dict) and p.get("id")}
-    json_keys = {p["bibtex_key"] for p in papers if isinstance(p, dict) and p.get("bibtex_key")}
+    papers = data.get("papers") if isinstance(data, dict) else data
+    if not isinstance(papers, list) or not all(isinstance(p, dict) for p in papers):
+        raise ValueError("--papers-json 必须含论文对象列表")
+    for p in papers:
+        if any(p.get(k) is not None and not isinstance(p[k], str) for k in ("id", "paper_id", "bibtex_key")):
+            raise ValueError("论文编号和 BibTeX 键必须为字符串")
+    json_ids = {pid for p in papers if (pid := p.get("id") or p.get("paper_id"))}
+    json_keys = {p["bibtex_key"] for p in papers if p.get("bibtex_key")}
 
     bib_text = bib_file.read_text(encoding="utf-8")
-    bib_keys = set(BIB_KEY_RE.findall(bib_text))
-    bib_ids = set(BIB_ID_RE.findall(bib_text))
+    bib_active = "\n".join(re.sub(r"(?<!\\)%.*$", "", line) for line in bib_text.splitlines())
+    bib_keys = set(BIB_KEY_RE.findall(bib_active))
+    bib_ids = set(BIB_ID_RE.findall(bib_active))
 
+    if len(papers) > 0 and len(bib_keys) == 0:
+        issues["empty_bib_file"] = "BibTeX 文件为空或缺少合法文献条目"
     if json_keys:
         missing_keys = sorted(json_keys - bib_keys)
         extra_keys = sorted(bib_keys - json_keys)
@@ -63,6 +80,8 @@ def audit_citations(project_dir: Path, papers_json: Path, bib_file: Path):
             issues["missing_bib_keys"] = missing_keys
         if extra_keys:
             issues["extra_bib_keys"] = extra_keys
+    elif len(papers) > 0 and len(bib_keys) < len(papers):
+        issues["bib_count_mismatch"] = f"JSON 含 {len(papers)} 篇论文，但 BibTeX 仅含 {len(bib_keys)} 条"
     if bib_ids and json_ids:
         missing_ids = sorted(json_ids - bib_ids)
         if missing_ids:
@@ -70,9 +89,12 @@ def audit_citations(project_dir: Path, papers_json: Path, bib_file: Path):
 
     json_nums = {int(pid[1:]) for pid in json_ids if pid.startswith("P") and pid[1:].isdigit()}
     orphan_by_file = {}
-    for md in sorted(p for p in project_dir.rglob("*.md") if "tmp" not in p.parts):
+    for md in active_markdown(project_dir):
         text = md.read_text(encoding="utf-8", errors="replace")
         cited_nums = {
+            int(m) for m in PAPER_BRACKET_CITE_RE.findall(text)
+            if int(m) >= 1 and int(m) not in PERCENTILE_IGNORE
+        } | {
             int(m) for m in PAPER_CITE_RE.findall(text)
             if int(m) > 1 and int(m) not in PERCENTILE_IGNORE
         }
@@ -121,34 +143,73 @@ def audit_cleanliness(project_dir: Path):
     return duplicate_versions, legacy_hits
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Audit formal research deliverables (links, citations, tmp hygiene).")
     parser.add_argument("--project-dir", required=True, help="Path to active formal project directory")
     parser.add_argument("--papers-json", help="Optional path to papers_v1.xxxx.json")
     parser.add_argument("--bib", help="Optional path to references_v1.xxxx.bib")
+    parser.add_argument("--check-plain-language", action="store_true")
+    parser.add_argument("--verdict", type=Path)
+    parser.add_argument("--anchor-year", type=research_gate.anchor_year_arg, default=2026)
+    parser.add_argument("--min-2026-formal", type=research_gate.min_formal_arg, default=2)
+    parser.add_argument("--strict-ccf-a", action="store_true")
     parser.add_argument("--json", action="store_true", help="Output structured JSON")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    try:
+        return run_audit(args)
+    except (OSError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "errors": [str(exc)]}, ensure_ascii=False))
+        else:
+            print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
+
+def run_audit(args):
     project_dir = Path(args.project_dir).expanduser().resolve()
     if not project_dir.is_dir():
-        sys.stderr.write(f"Error: project directory not found: {project_dir}\n")
-        sys.exit(2)
+        raise ValueError(f"project directory not found: {project_dir}")
+    papers_path = Path(args.papers_json).expanduser().resolve() if args.papers_json else None
+    bib_path = Path(args.bib).expanduser().resolve() if args.bib else None
+    for path in (papers_path, bib_path):
+        if path is not None and not path.is_file():
+            raise ValueError(f"file not found: {path}")
 
     md_count, broken_links = audit_links(project_dir)
     duplicate_versions, legacy_hits = audit_cleanliness(project_dir)
     citation_report = None
-    if args.papers_json and args.bib:
-        citation_report = audit_citations(
-            project_dir,
-            Path(args.papers_json).expanduser().resolve(),
-            Path(args.bib).expanduser().resolve(),
-        )
+    if papers_path and bib_path:
+        citation_report = audit_citations(project_dir, papers_path, bib_path)
+    elif papers_path and not args.verdict:
+        research_gate.load_papers(papers_path)
+
+    review = None
+    reports = []
+    missing_reports_error = None
+    verdict = research_gate.load_verdict(args.verdict.expanduser()) if args.verdict else None
+    papers_index = research_gate.load_papers(papers_path) if (papers_path and verdict) else None
+    if verdict:
+        review = research_gate.evaluate_review(verdict, papers_index, args.anchor_year,
+                                               args.min_2026_formal, args.strict_ccf_a)
+    if args.check_plain_language or verdict:
+        for md in active_markdown(project_dir):
+            if md.name.lower() in ("readme.md", "changelog.md"):
+                continue
+            reports.append(research_gate.check_report(
+                md, verdict=verdict, papers=papers_index, anchor_year=args.anchor_year,
+                plain=args.check_plain_language
+            ))
+        if not reports:
+            missing_reports_error = "missing_deliverable_reports: 正式目录中未找到任何待审计的用户 Markdown 报告"
 
     ok = (
         len(broken_links) == 0
         and len(duplicate_versions) == 0
         and len(legacy_hits) == 0
         and (citation_report is None or len(citation_report["issues"]) == 0)
+        and (review is None or review["ok"])
+        and missing_reports_error is None
+        and all(report["ok"] for report in reports)
     )
 
     result = {
@@ -160,6 +221,12 @@ def main():
         "legacy_naming_hits": legacy_hits,
         "citations": citation_report,
     }
+    if review is not None:
+        result["review"] = review
+    if args.check_plain_language or verdict:
+        result["reports"] = reports
+        if missing_reports_error is not None:
+            result["missing_deliverable_reports"] = missing_reports_error
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -180,9 +247,19 @@ def main():
             print(f"  Citations              : JSON={citation_report['json_papers']}, BibKeys={citation_report['bib_keys']}, BibIDs={citation_report['bib_survey_ids']}, Issues={len(citation_report['issues'])}")
             for k, v in citation_report["issues"].items():
                 print(f"    - {k}: {v}")
+        if review is not None:
+            print(f"  审稿裁决 {review['effective_decision']}（{review['aggregate_score']} 分）")
+            for error in review["errors"]:
+                print(f"    - {error}")
+        if missing_reports_error is not None:
+            print(f"  [FAIL] {missing_reports_error}")
+        for report in reports:
+            print(f"  [{'PASS' if report['ok'] else 'FAIL'}] {report['report']}")
+            for error in report["errors"]:
+                print(f"    - {error}")
 
-    sys.exit(0 if ok else 1)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
