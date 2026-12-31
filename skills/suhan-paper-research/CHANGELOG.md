@@ -1,3 +1,12 @@
+# v1.5 — 2026-12-31
+
+面向冲刺 CCF-A 顶会的原创性把关需求，发布 **Suhan Paper Research（`v1.5`）**（旧版 `v1.4` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-research-v1.4-backup/`）：
+
+- **新增「原创性边界与反套壳/换基座预检」并升至 8 大审稿防拒底线**：
+  - 在 [SKILL.md](SKILL.md) 第 8 步决策卡与 [references/redteam_audit_protocol.md](references/redteam_audit_protocol.md) 第 6.2 节新增第 8 道防线：要求在开题调研阶段即对**最接近强基线前作**做出 3 维本质差异矩阵（严格区分「通用训练底座」vs「真正原创机理」）、审查核心创新的**算法耦合深度**（拒绝仅靠松散辅助头或纯推理后处理冲刺 CCF-A），并强制预留**同基座公平对照**剥离基座代差，与下游 `suhan-paper-experiment v1.2` 的 `VETO_INCREMENTAL_OR_DERIVATIVE` 硬闸门 1:1 衔接。
+
+---
+
 # v1.4 — 2026-12-30（原 v1.0004 统一版本号格式为 vX.Y）
 
 > 版本号规范对齐：将本 Skill 版本号由 `v1.0001–v1.0004` 统一规范为 `v1.1–v1.4`，与 `suhan-paper-writing`（`v3.4`）、`suhan-ppt-skill`（`v1.2`）、`suhan-cvpr-fig`（`v1.2`）保持一致；`paper_scout.py` 导出调研报告产物的 `v1.xxxx` 文件名版本规则维持不变。

@@ -1,3 +1,19 @@
+# v1.2 — 2026-12-31
+
+针对真实 CCF-A 顶会实验规划与双卡服务器启动中的痛点，发布 **Suhan Paper Experiment（`v1.2`）**（旧版 `v1.1` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.1-backup/`），在 100% 向后兼容 `v1.0`/`v1.1` 全部台账与 121 项既有测试的基础上，新增 **原创性反套壳硬闸门** 与 **全链路工程冒烟加固**：
+
+### 核心升级内容
+
+- **新增第 8 项一票否决硬闸门 `VETO_INCREMENTAL_OR_DERIVATIVE` 与 `originality_audit` 确定性审计**：
+  - 在 `templates/review-verdict.schema.json`、`templates/experiment-charter.schema.json` 与 `scripts/exp_gate.py` 新增 `originality_audit` 结构化契约与 `VETO_INCREMENTAL_OR_DERIVATIVE` 否决码，支持 `schema_version: "1.2"`；
+  - **阶段 A（开工前事前评判）与阶段 B（跑完后事后数据评判）双阶段拦截**：① 要求对最接近强基线前作给出 `≥ 3` 维本质差异化对比矩阵；② 校验 `mechanism_coupling_depth`（`loose_auxiliary_head` / `inference_only_hook` / `optimization_coupled` / `paradigm_shift`），冲击 CCF-A 时确定性阻断仍停留在松散辅助头的方案；③ 强制核查 `backbone_swap_confound_controlled` / `same_backbone_baseline_verified`（防止更换新一代基座却缺同基座纯基线对照）；④ 触犯即路由 `REVISE_COMBINATION`（事前）或 `REDESIGN_MODULE` / `PIVOT_CANDIDATE`（事后），绝不允许靠单纯调参或 `PASS` 蒙混过关；
+  - 升级 `exp_gate.py check-plan` 支持 `--strict-originality`（并对 `schema_version: "1.2"` 或含 `originality_audit` 的契约自动开启），核验通俗规划稿是否包含前作原创性边界、同基座对照与耦合深度说明。
+- **强化 `S1_sanity` `<5 min` 工程冒烟四项必检与远程持久化环境规范**：
+  - 在 [SKILL.md](SKILL.md) 与 [references/compute-and-execution-guide.md](references/compute-and-execution-guide.md) 固化 4 项源自双卡 RTX 4090 实战的硬经验：① 附加可训练头必须走 `DDP(module).forward()`（严禁 `_unwrap` 绕过梯度规约）；② `--system-site-packages` 虚拟环境统一调用 `python -m torch.distributed.run`；③ 长期虚拟环境建在用户持久化共享盘规范目录并配合 `constraints.txt`；④ `S1_sanity` 必须同步验证后置评测脚本与仿真依赖导入。
+- **单测扩充**：新增 6 项 `v1.2` 纯标准库单测，全套测试扩至 **127 项** 全部通过。
+
+---
+
 # v1.1 — 2026-12-31
 
 基于真实顶会项目首轮实战反馈，发布 **Suhan Paper Experiment（`v1.1`）**（共 27 个文件，旧版 `v1.0` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.0-backup/`），在 100% 向后兼容 `v1.0` 账本与测试的前提下，围绕 **通俗表达、全量训练优先、清晰四段式规划、双阶段审稿评判** 完成四大核心升级：

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-charter.schema.json",
-  "title": "suhan-paper-experiment v1.1 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
-  "description": "Locked research intake charter (v1.1, 100% backward-compatible with v1.0), full-train-first experiment mode, single/multi-backbone baseline contracts, plain-language painpoints with primary/backup methods, combination plan, pre-experiment reviewer critique, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
+  "title": "suhan-paper-experiment v1.2 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
+  "description": "Locked research intake charter (v1.2, 100% backward-compatible with v1.0/v1.1), full-train-first experiment mode, single/multi-backbone baseline contracts, plain-language painpoints with primary/backup methods, combination plan, pre-experiment reviewer critique with originality & deep-coupling audit, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,7 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["1.0", "1.1"]
+      "enum": ["1.0", "1.1", "1.2"]
     },
     "experiment_mode": {
       "enum": ["full_train_first", "proxy_then_full"],
@@ -329,10 +329,14 @@
         "verdict": {
           "enum": ["APPROVE_LAUNCH", "REVISE_COMBINATION", "SWITCH_TO_BACKUP"]
         },
+        "originality_audit": { "$ref": "#/$defs/originality_audit" },
         "plain_language_summary": { "$ref": "#/$defs/non_empty_string" },
         "reviewed_at": { "type": "string", "format": "date-time" },
         "reviewer_report_ref": { "type": ["string", "null"] }
       }
+    },
+    "originality_audit": {
+      "$ref": "#/$defs/originality_audit"
     },
     "candidate_queue": {
       "type": "array",
@@ -732,7 +736,7 @@
         "next_action"
       ],
       "properties": {
-        "schema_version": { "enum": ["1.0", "1.1"] },
+        "schema_version": { "enum": ["1.0", "1.1", "1.2"] },
         "experiment_mode": {
           "enum": ["full_train_first", "proxy_then_full"],
           "default": "full_train_first"
@@ -832,6 +836,52 @@
         "next_action": { "type": ["string", "null"] },
         "test_unlocked": { "type": "boolean", "default": false },
         "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "originality_audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "closest_prior_work",
+        "mechanism_coupling_depth",
+        "backbone_swap_confound_controlled",
+        "novelty_verdict",
+        "differentiation_matrix"
+      ],
+      "properties": {
+        "closest_prior_work": { "$ref": "#/$defs/non_empty_string" },
+        "training_paradigm_overlap": { "type": "string" },
+        "mechanism_coupling_depth": {
+          "enum": [
+            "loose_auxiliary_head",
+            "inference_only_hook",
+            "optimization_coupled",
+            "paradigm_shift"
+          ]
+        },
+        "backbone_swap_confound_controlled": { "type": "boolean" },
+        "novelty_verdict": {
+          "enum": [
+            "HIGH_ORIGINALITY",
+            "MODERATE_NEEDS_COUPLING",
+            "INCREMENTAL_HIGH_RISK"
+          ]
+        },
+        "differentiation_matrix": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dimension", "closest_prior_work", "ours", "why_not_incremental"],
+            "properties": {
+              "dimension": { "$ref": "#/$defs/non_empty_string" },
+              "closest_prior_work": { "$ref": "#/$defs/non_empty_string" },
+              "ours": { "$ref": "#/$defs/non_empty_string" },
+              "why_not_incremental": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        }
       }
     }
   }

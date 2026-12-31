@@ -64,6 +64,18 @@ HARD_VETO_CODES = (
     "VETO_UNFAIR_BUDGET",
     "VETO_PHACKING_LIMIT",
     "VETO_INCOMPLETE_EVIDENCE",
+    "VETO_INCREMENTAL_OR_DERIVATIVE",
+)
+VALID_COUPLING_DEPTHS = (
+    "loose_auxiliary_head",
+    "inference_only_hook",
+    "optimization_coupled",
+    "paradigm_shift",
+)
+VALID_NOVELTY_VERDICTS = (
+    "HIGH_ORIGINALITY",
+    "MODERATE_NEEDS_COUPLING",
+    "INCREMENTAL_HIGH_RISK",
 )
 DECISIONS = (
     "PASS",
@@ -1453,6 +1465,90 @@ def _verify_log_ref(hub_dir: Path, log_ref: str, repo_root: Path | None) -> tupl
     return True, str(resolved)
 
 
+def _audit_originality(
+    audit: Any,
+    *,
+    venue_tier: str = "CCF-A",
+) -> dict[str, Any]:
+    """Deterministically audit originality, anti-derivative differentiation, coupling depth, and backbone-swap confound."""
+    if not isinstance(audit, dict):
+        raise InputError("originality_audit must be an object")
+
+    closest = audit.get("closest_prior_work")
+    if not isinstance(closest, str) or not closest.strip():
+        raise InputError("originality_audit.closest_prior_work must be a non-empty string")
+
+    coupling = audit.get("mechanism_coupling_depth")
+    if coupling not in VALID_COUPLING_DEPTHS:
+        raise InputError(
+            f"originality_audit.mechanism_coupling_depth must be one of {VALID_COUPLING_DEPTHS}, got {coupling!r}"
+        )
+
+    bb_controlled = audit.get("backbone_swap_confound_controlled")
+    if not isinstance(bb_controlled, bool):
+        raise InputError("originality_audit.backbone_swap_confound_controlled must be a boolean")
+
+    novelty = audit.get("novelty_verdict")
+    if novelty not in VALID_NOVELTY_VERDICTS:
+        raise InputError(
+            f"originality_audit.novelty_verdict must be one of {VALID_NOVELTY_VERDICTS}, got {novelty!r}"
+        )
+
+    diff_matrix = audit.get("differentiation_matrix")
+    if not isinstance(diff_matrix, list):
+        raise InputError("originality_audit.differentiation_matrix must be a list")
+
+    valid_diffs = 0
+    for idx, row in enumerate(diff_matrix):
+        if not isinstance(row, dict):
+            raise InputError(f"originality_audit.differentiation_matrix[{idx}] must be an object")
+        req_ok = all(
+            isinstance(row.get(k), str) and len(row[k].strip()) >= 3
+            for k in ("dimension", "closest_prior_work", "ours", "why_not_incremental")
+        )
+        if req_ok:
+            valid_diffs += 1
+
+    blocking_reasons: list[str] = []
+    warnings: list[str] = []
+
+    if valid_diffs < 3:
+        blocking_reasons.append(
+            f"INSUFFICIENT_DIFFERENTIATION_MATRIX: originality_audit requires >= 3 complete differentiation dimensions vs '{closest.strip()}' (found {valid_diffs})"
+        )
+    if not bb_controlled:
+        blocking_reasons.append(
+            "BACKBONE_SWAP_CONFOUND_UNCONTROLLED: same-backbone baseline control is missing, leaving gains confounded by backbone generation gap"
+        )
+    if novelty == "INCREMENTAL_HIGH_RISK":
+        blocking_reasons.append(
+            f"ORIGINALITY_INCREMENTAL_HIGH_RISK: originality_audit marked method as high incremental/derivative risk relative to '{closest.strip()}'"
+        )
+    if coupling == "loose_auxiliary_head" and venue_tier.upper() == "CCF-A":
+        blocking_reasons.append(
+            f"LOOSE_AUXILIARY_HEAD_ON_CCFA: mechanism_coupling_depth='loose_auxiliary_head' is insufficient for CCF-A target; upgrade to optimization_coupled or paradigm_shift"
+        )
+    elif coupling == "inference_only_hook" and venue_tier.upper() == "CCF-A":
+        warnings.append(
+            "mechanism_coupling_depth='inference_only_hook' carries reviewer incremental-novelty risk on CCF-A; consider coupling the mechanism into training optimization/credit assignment"
+        )
+    if novelty == "MODERATE_NEEDS_COUPLING":
+        warnings.append(
+            "novelty_verdict='MODERATE_NEEDS_COUPLING': strengthen algorithmic coupling beyond the closest prior work before final top-venue submission"
+        )
+
+    return {
+        "ok": len(blocking_reasons) == 0,
+        "closest_prior_work": closest.strip(),
+        "mechanism_coupling_depth": coupling,
+        "backbone_swap_confound_controlled": bb_controlled,
+        "novelty_verdict": novelty,
+        "differentiation_dimensions_valid": valid_diffs,
+        "blocking_reasons": blocking_reasons,
+        "warnings": warnings,
+    }
+
+
 def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> dict[str, Any]:
     """Validate Phase-A pre-experiment reviewer critique (before launching full training)."""
     candidate_id = verdict.get("candidate_id")
@@ -1577,24 +1673,48 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
             dim_scores[dim] = float(val)
         aggregate_score = round(10.0 * sum(dim_scores[k] * w for k, w in DIMENSION_WEIGHTS.items()), 2)
 
-    # Optional charter cross-check (non-blocking warning if charter exists)
+    # Optional charter cross-check + v1.2 originality_audit enforcement
     charter_path = hub_dir / "experiment_charter.json"
+    charter_obj: dict[str, Any] = {}
     if charter_path.is_file():
         try:
-            charter = load_json_file(charter_path, "experiment_charter.json")
-            if isinstance(charter, dict) and isinstance(charter.get("painpoint_targets"), list) and isinstance(rationales, list):
-                covered_ids = {
-                    str(item.get("painpoint_id") or item.get("painpoint") or "").strip()
-                    for item in rationales
-                    if isinstance(item, dict)
-                }
-                for pp in charter["painpoint_targets"]:
-                    if isinstance(pp, dict) and pp.get("painpoint_id") and pp["painpoint_id"] not in covered_ids:
-                        warnings.append(
-                            f"charter painpoint '{pp['painpoint_id']}' not explicitly cited in why_effective_and_solves_painpoints"
-                        )
+            raw_ch = load_json_file(charter_path, "experiment_charter.json")
+            if isinstance(raw_ch, dict):
+                charter_obj = raw_ch
+                if isinstance(raw_ch.get("painpoint_targets"), list) and isinstance(rationales, list):
+                    covered_ids = {
+                        str(item.get("painpoint_id") or item.get("painpoint") or "").strip()
+                        for item in rationales
+                        if isinstance(item, dict)
+                    }
+                    for pp in raw_ch["painpoint_targets"]:
+                        if isinstance(pp, dict) and pp.get("painpoint_id") and pp["painpoint_id"] not in covered_ids:
+                            warnings.append(
+                                f"charter painpoint '{pp['painpoint_id']}' not explicitly cited in why_effective_and_solves_painpoints"
+                            )
         except InputError:
             pass
+
+    orig_raw = verdict.get("originality_audit")
+    if orig_raw is None and isinstance(charter_obj.get("originality_audit"), dict):
+        orig_raw = charter_obj["originality_audit"]
+    if orig_raw is None and isinstance((charter_obj.get("pre_experiment_review") or {}).get("originality_audit"), dict):
+        orig_raw = charter_obj["pre_experiment_review"]["originality_audit"]
+
+    orig_result: dict[str, Any] | None = None
+    pre_hard_vetoes: list[str] = []
+    if orig_raw is not None:
+        ac_syn_pre = verdict.get("ac_synthesis") if isinstance(verdict.get("ac_synthesis"), dict) else {}
+        venue_tier_pre = str(
+            ac_syn_pre.get("venue_tier_target")
+            or ((charter_obj.get("upstream_research") or {}).get("venue_tier_target"))
+            or "CCF-A"
+        )
+        orig_result = _audit_originality(orig_raw, venue_tier=venue_tier_pre)
+        warnings.extend(orig_result["warnings"])
+        if not orig_result["ok"]:
+            pre_hard_vetoes.append("VETO_INCREMENTAL_OR_DERIVATIVE")
+            errors.extend(orig_result["blocking_reasons"])
 
     can_approve = len(errors) == 0 and len(unresolved_blockers) == 0
     if can_approve and proposed == "APPROVE_LAUNCH":
@@ -1621,7 +1741,8 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
         "reviewer_findings_count": reviewer_findings_count,
         "unresolved_major_count": len(unresolved_blockers),
         "unresolved_major_blockers": unresolved_blockers,
-        "hard_vetoes": [],
+        "originality_audit": orig_result,
+        "hard_vetoes": pre_hard_vetoes,
         "errors": errors,
         "warnings": warnings,
     }
@@ -1919,6 +2040,23 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
     elif q.get("six_table_rules_ok") is False:
         add_veto("VETO_INCOMPLETE_EVIDENCE", "six_table_rules_ok is false")
 
+    # 8. VETO_INCREMENTAL_OR_DERIVATIVE (v1.2 originality, coupling depth, and backbone-swap confound gate)
+    post_orig_result: dict[str, Any] | None = None
+    if q.get("same_backbone_baseline_verified") is False:
+        add_veto(
+            "VETO_INCREMENTAL_OR_DERIVATIVE",
+            "same_backbone_baseline_verified is false: backbone generation-gap confound is uncontrolled",
+        )
+    if verdict.get("originality_audit") is not None:
+        venue_tier_post = str(
+            ac_syn.get("venue_tier_target")
+            or ((charter.get("upstream_research") or {}).get("venue_tier_target"))
+            or "CCF-A"
+        )
+        post_orig_result = _audit_originality(verdict["originality_audit"], venue_tier=venue_tier_post)
+        for reason in post_orig_result["blocking_reasons"]:
+            add_veto("VETO_INCREMENTAL_OR_DERIVATIVE", reason)
+
     # v1.1 top_venue_readiness check (blocks PASS whenever ready_for_top_venue is False)
     tvr = verdict.get("top_venue_readiness")
     top_venue_ready: bool | None = None
@@ -1980,6 +2118,11 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
                 verified_decision = "DIAGNOSE_COMPATIBILITY"
             else:
                 verified_decision = "REDESIGN_MODULE" if int(counters.get("redesigns", 0)) < int(budget.get("max_redesigns_per_candidate", 2)) else ("PIVOT_CANDIDATE" if has_queued_candidates else "ABORT_ESCALATE")
+        elif "VETO_INCREMENTAL_OR_DERIVATIVE" in vetoes:
+            if int(counters.get("redesigns", 0)) < int(budget.get("max_redesigns_per_candidate", 2)):
+                verified_decision = "REDESIGN_MODULE"
+            else:
+                verified_decision = "PIVOT_CANDIDATE" if has_queued_candidates else "ABORT_ESCALATE"
         elif "VETO_STAT_INSIGNIFICANT" in vetoes:
             if int(counters.get("tune_trials", 0)) < int(budget.get("max_tune_trials_per_candidate", 6)):
                 verified_decision = "TUNE_HYPERPARAMS"
@@ -2014,6 +2157,7 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
         "min_dimension_score": min_dim_score,
         "dimension_scores": dim_scores,
         "top_venue_readiness": tvr,
+        "originality_audit": post_orig_result,
         "unresolved_major_count": len(unresolved_major_blockers),
         "unresolved_major_blockers": unresolved_major_blockers,
         "hard_vetoes": hard_veto_codes,
@@ -2074,8 +2218,9 @@ def check_plan(
     plan_path: Path,
     charter_path: Path | None = None,
     mode: str | None = None,
+    strict_originality: bool = False,
 ) -> dict[str, Any]:
-    """Deterministically audit a user-facing experiment plan Markdown file against v1.1 quality gates."""
+    """Deterministically audit a user-facing experiment plan Markdown file against v1.2 quality gates."""
     if not plan_path.is_file():
         raise InputError(f"Plan markdown file not found: {plan_path}")
 
@@ -2295,7 +2440,53 @@ def check_plan(
         if not pos_ft_matches:
             warnings.append("proxy_then_full mode active; plan does not yet mention follow-up full training")
 
-    ok = raw_json_ok and jargon_ok and sections_ok and full_train_ok
+    # Check 5 (v1.2): originality_and_anti_derivative_coverage (auto-enabled on v1.2 charter or --strict-originality)
+    enforce_originality = bool(
+        strict_originality
+        or charter.get("schema_version") == "1.2"
+        or isinstance(charter.get("originality_audit"), dict)
+        or isinstance((charter.get("pre_experiment_review") or {}).get("originality_audit"), dict)
+    )
+    has_orig_diff = bool(
+        re.search(
+            r"原创性|差异化|最近邻|反套壳|本质区别|非增量|differentiation|originality|anti[- ]?derivative",
+            main_text,
+            re.I,
+        )
+    )
+    has_same_bb = bool(
+        re.search(
+            r"同基座|纯基座|剥离基座代差|基座代差|same[- ]?backbone|pure\s+backbone",
+            main_text,
+            re.I,
+        )
+    )
+    has_coupling_depth = bool(
+        re.search(
+            r"耦合|策略优化|信用分配|反事实|端到端联合|闭环优化|optimization[- ]?coupled|paradigm[- ]?shift|tightly[- ]?coupled",
+            main_text,
+            re.I,
+        )
+    )
+    originality_ok = True
+    missing_orig_items: list[str] = []
+    if not has_orig_diff:
+        missing_orig_items.append("originality_differentiation_vs_closest_prior")
+    if not has_same_bb:
+        missing_orig_items.append("same_backbone_baseline_control")
+    if not has_coupling_depth:
+        missing_orig_items.append("mechanism_coupling_depth")
+    if enforce_originality and missing_orig_items:
+        originality_ok = False
+        errors.append(
+            f"originality_coverage: missing required v1.2 originality/anti-derivative section items: {', '.join(missing_orig_items)}"
+        )
+    elif not enforce_originality and missing_orig_items:
+        warnings.append(
+            f"originality_coverage (advisory): consider adding {', '.join(missing_orig_items)} to preempt top-venue incremental-novelty critiques"
+        )
+
+    ok = raw_json_ok and jargon_ok and sections_ok and full_train_ok and originality_ok
     return {
         "schema_version": "1.0",
         "ok": ok,
@@ -2324,6 +2515,11 @@ def check_plan(
                 "full_training_markers_found": len(pos_ft_matches),
                 "proxy_markers_found": len(proxy_matches),
                 "reason": full_train_reason,
+            },
+            "originality_coverage": {
+                "ok": originality_ok,
+                "enforced": enforce_originality,
+                "missing": missing_orig_items,
             },
         },
         "errors": errors,
@@ -2383,10 +2579,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--verdict", type=Path, required=True, help="Path to review_verdict JSON")
     p_rev.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
-    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.1 plain-language & full-training gates")
+    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.2 plain-language, full-training & originality gates")
     p_plan.add_argument("--plan", type=Path, required=True, help="Path to experiment plan Markdown file")
     p_plan.add_argument("--charter", type=Path, help="Optional experiment_charter.json path for mode resolution")
     p_plan.add_argument("--mode", choices=VALID_EXPERIMENT_MODES, help="Override experiment mode (full_train_first|proxy_then_full)")
+    p_plan.add_argument("--strict-originality", action="store_true", help="Enforce v1.2 originality differentiation, coupling depth, and same-backbone control checks")
     p_plan.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
     return parser
@@ -2422,7 +2619,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "check-plan":
             ch = args.charter.expanduser().resolve() if args.charter else None
-            res = check_plan(args.plan.expanduser().resolve(), charter_path=ch, mode=args.mode)
+            res = check_plan(
+                args.plan.expanduser().resolve(),
+                charter_path=ch,
+                mode=args.mode,
+                strict_originality=bool(getattr(args, "strict_originality", False)),
+            )
             _print_result(res, args.json, f"Experiment Plan Audit ({res['mode']})")
             return 0 if res["ok"] else 1
 

@@ -1027,6 +1027,179 @@ class V11FullTrainAndDualPhaseReviewTests(ExpGateTestBase):
         self.assertTrue(r2["ok"], r2)
         self.assertEqual(r2["verified_decision"], "PASS")
 
+    # ------------------------------------------------------------------
+    # v1.2 Originality, Anti-Derivative & Deep-Coupling Gate Tests
+    # ------------------------------------------------------------------
+    def _sample_originality_audit(
+        self,
+        *,
+        coupling: str = "optimization_coupled",
+        bb_controlled: bool = True,
+        novelty: str = "HIGH_ORIGINALITY",
+        n_dims: int = 3,
+    ) -> dict[str, Any]:
+        dims = [
+            {
+                "dimension": "World State Representation",
+                "closest_prior_work": "Static single-view global map coordinate regression",
+                "ours": "Decoder-free action-conditioned local latent world model with STOP absorbing bias",
+                "why_not_incremental": "Introduces latent transition prediction rather than static 2D grounding",
+            },
+            {
+                "dimension": "Optimization & Credit Assignment",
+                "closest_prior_work": "Single-step open-loop GRPO on syntax and endpoint distance",
+                "ours": "World-guided counterfactual credit assignment coupled into policy gradients",
+                "why_not_incremental": "Directly alters RL exploration and per-step advantage estimation",
+            },
+            {
+                "dimension": "Closed-Loop Decision & Memory",
+                "closest_prior_work": "Memoryless per-round target overwrite",
+                "ours": "Expectation-vs-observation cosine surprise arbiter with bounded episode memory",
+                "why_not_incremental": "Replaces blind overwrite with verifiable expectation-mismatch arbitration",
+            },
+        ]
+        return {
+            "closest_prior_work": "FlightGPT (2025)",
+            "training_paradigm_overlap": "Shared DeepSeek-R1 style SFT+GRPO recipe acknowledged as standard base",
+            "mechanism_coupling_depth": coupling,
+            "backbone_swap_confound_controlled": bb_controlled,
+            "novelty_verdict": novelty,
+            "differentiation_matrix": dims[:n_dims],
+        }
+
+    def test_v12_pre_experiment_blocks_incremental_loose_head_or_uncontrolled_backbone(self) -> None:
+        base_pre = {
+            "schema_version": "1.2",
+            "review_phase": "pre_experiment",
+            "version": "v1.0001",
+            "timestamp_utc": "2026-12-31T08:00:00Z",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "本方案在同基座上引入世界模型与仲裁器，用于验证全量训练收益。",
+            "why_effective_and_solves_painpoints": [
+                {
+                    "painpoint_id": "PP-01",
+                    "module_name": "LocalLWM",
+                    "mechanism_why_effective": "通过局部潜在转移预测弥补低清全局地图漏检小目标的瓶颈。",
+                    "empirical_check": "全量消融与等参数对照。",
+                }
+            ],
+            "compatibility_risks": [{"description": "特征尺度失配风险，已加 RMSNorm 缓解"}],
+            "ac_synthesis": {
+                "synthesizer_id": "AC_meta_synthesizer",
+                "summary": "Pre-experiment originality audit",
+                "venue_tier_target": "CCF-A",
+                "dimension_weights": gate.DIMENSION_WEIGHTS,
+                "pass_threshold": 85.0,
+                "unresolved_major_count": 0,
+                "rationale": "Checking v1.2 originality gate.",
+            },
+        }
+        bad_verdict = dict(base_pre)
+        bad_verdict["originality_audit"] = self._sample_originality_audit(
+            coupling="loose_auxiliary_head",
+            bb_controlled=False,
+            novelty="INCREMENTAL_HIGH_RISK",
+            n_dims=2,
+        )
+        vp = self.hub / "pre_v12_bad.json"
+        vp.write_text(json.dumps(bad_verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["verified_decision"], "REVISE_COMBINATION")
+        self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
+        joined_err = " | ".join(res["errors"])
+        self.assertIn("INSUFFICIENT_DIFFERENTIATION_MATRIX", joined_err)
+        self.assertIn("BACKBONE_SWAP_CONFOUND_UNCONTROLLED", joined_err)
+        self.assertIn("ORIGINALITY_INCREMENTAL_HIGH_RISK", joined_err)
+        self.assertIn("LOOSE_AUXILIARY_HEAD_ON_CCFA", joined_err)
+
+    def test_v12_pre_experiment_approves_optimization_coupled_high_originality(self) -> None:
+        good_pre = {
+            "schema_version": "1.2",
+            "review_phase": "pre_experiment",
+            "version": "v1.0001",
+            "timestamp_utc": "2026-12-31T08:00:00Z",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "本方案将局部世界模型直接耦合进反事实策略优化，并配备同基座全量对照，具备冲击 CCF-A 原创深度。",
+            "why_effective_and_solves_painpoints": [
+                {
+                    "painpoint_id": "PP-01",
+                    "module_name": "WorldCoupledPolicy",
+                    "mechanism_why_effective": "通过世界模型反事实信用分配直接重塑策略梯度与跨步闭环纠偏。",
+                    "empirical_check": "同基座纯基线、全量等参数对照与关键信号置乱。",
+                }
+            ],
+            "compatibility_risks": [{"description": "多步信用分配方差风险，已用组内归一化与 KL 锚定缓解"}],
+            "originality_audit": self._sample_originality_audit(
+                coupling="optimization_coupled",
+                bb_controlled=True,
+                novelty="HIGH_ORIGINALITY",
+                n_dims=3,
+            ),
+        }
+        vp = self.hub / "pre_v12_good.json"
+        vp.write_text(json.dumps(good_pre, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertEqual(res["verified_decision"], "APPROVE_LAUNCH")
+        self.assertEqual(res["hard_vetoes"], [])
+        self.assertTrue(res["originality_audit"]["ok"])
+
+    def test_v12_post_experiment_triggers_veto_incremental_or_derivative_and_routes_redesign(self) -> None:
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", seed=42, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(
+                f"T-000{idx}",
+                candidate_id="C01",
+                stage="S4_full_multiseed",
+                trial_role="candidate",
+                seed=sd,
+                dirty=False,
+                metrics={"sr": 66.0 + idx * 0.2, "spl": 56.0},
+            )
+        verdict = self._make_valid_verdict(
+            review_phase="post_experiment",
+            originality_audit=self._sample_originality_audit(
+                coupling="loose_auxiliary_head",
+                bb_controlled=True,
+                novelty="INCREMENTAL_HIGH_RISK",
+                n_dims=3,
+            ),
+        )
+        verdict["schema_version"] = "1.2"
+        vp = self.hub / "post_v12_inc.json"
+        vp.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
+        self.assertEqual(res["verified_decision"], "REDESIGN_MODULE")
+
+    def test_v12_post_experiment_blocks_unverified_same_backbone_baseline(self) -> None:
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", seed=42, metrics={"sr": 58.0, "spl": 52.0}, active_modules=[])
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(
+                f"T-000{idx}",
+                candidate_id="C01",
+                stage="S4_full_multiseed",
+                trial_role="candidate",
+                seed=sd,
+                dirty=False,
+                metrics={"sr": 66.5, "spl": 56.2},
+            )
+        verdict = self._make_valid_verdict(review_phase="post_experiment")
+        verdict["schema_version"] = "1.2"
+        verdict["quantitative_checks"]["same_backbone_baseline_verified"] = False
+        vp = self.hub / "post_v12_nobb.json"
+        vp.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
+        self.assertEqual(res["verified_decision"], "REDESIGN_MODULE")
+
 
 class CheckPlanTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -1181,6 +1354,50 @@ class CheckPlanTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(json.loads(proc.stdout)["error_type"], "input_error")
+
+    def test_v12_check_plan_strict_originality_enforces_differentiation_coupling_and_same_backbone(self) -> None:
+        # A v1.1 plan lacking originality differentiation / coupling depth fails under --strict-originality
+        p_basic = self.root / "plan_v11_basic.md"
+        p_basic.write_text(self._compliant_plan_text(), encoding="utf-8")
+        res_basic_strict = gate.check_plan(p_basic, strict_originality=True)
+        self.assertFalse(res_basic_strict["ok"])
+        self.assertFalse(res_basic_strict["checks"]["originality_coverage"]["ok"])
+        self.assertIn("originality_differentiation_vs_closest_prior", res_basic_strict["checks"]["originality_coverage"]["missing"])
+
+        # Adding originality boundary, same-backbone control, and optimization coupling passes strict_originality
+        enriched = self._compliant_plan_text().replace(
+            "## 附录：技术对照表",
+            "\n".join([
+                "### 原创性边界与深度耦合审计",
+                "- 与最近邻前作本质区别：将世界模型直接耦合进策略优化与信用分配，而非松散辅助头。",
+                "- 同基座纯基线全量对照：在完全相同的主基座上跑纯基线全量训练，彻底剥离基座代差。",
+                "",
+                "## 附录：技术对照表",
+            ]),
+        )
+        p_v12 = self.root / "plan_v12_ok.md"
+        p_v12.write_text(enriched, encoding="utf-8")
+        proc = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "check-plan",
+                "--plan", str(p_v12), "--strict-originality", "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        res_v12 = json.loads(proc.stdout)
+        self.assertTrue(res_v12["ok"])
+        self.assertTrue(res_v12["checks"]["originality_coverage"]["ok"])
+
+    def test_v12_official_template_passes_strict_originality_and_v12_charter_auto_enforces(self) -> None:
+        tpl = SCRIPTS.parent / "templates" / "experiment-plan-template.md"
+        ch_v12 = self.root / "charter_v12.json"
+        ch_v12.write_text(json.dumps({"schema_version": "1.2", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res = gate.check_plan(tpl, charter_path=ch_v12)
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertTrue(res["checks"]["originality_coverage"]["enforced"])
+        self.assertTrue(res["checks"]["originality_coverage"]["ok"])
 
 
 if __name__ == "__main__":

@@ -2,44 +2,47 @@
 name: suhan-paper-experiment
 description: >-
   Universal SOTA top-venue AI/ML/PyTorch/Embodied AI autonomous experimentation
-  skill (v1.1) — the middle pillar of the Suhan Paper Trilogy bridging
+  skill (v1.2) — the middle pillar of the Suhan Paper Trilogy bridging
   suhan-paper-research (upstream) and suhan-paper-writing / suhan-cvpr-fig
   (downstream). Enforces plain-language Chinese user-facing plans and review
   reports (zero >25-line raw JSON dumps, zero unexplained internal jargon,
-  audited via exp_gate.py check-plan), a Full-Training-First default
-  (experiment_mode: full_train_first with S2_full_ablation complete full
+  audited via exp_gate.py check-plan [--strict-originality]), a Full-Training-First
+  default (experiment_mode: full_train_first with S2_full_ablation complete full
   training of Backbone + Innovation Modules, keeping S1_sanity as a <5 min
-  engineering smoke check only and proxy_then_full/S2_falsify strictly as an
-  opt-in fallback), a 6-stage Scientific Validation Ladder (S0 baseline &
-  val forensics -> S1 <5 min sanity -> S2_full_ablation full-training ablations
-  -> S3 6-point backbone-module compatibility -> S4 locked multi-seed &
-  controlled test unlock -> S5 top-venue >=6 SOTA matrix & writing_handoff
-  export), a SHA-256 tamper-evident experiment_ledger.jsonl, a Dual-Phase
-  adversarial Reviewer Committee (Phase A pre_experiment critique inside the
-  plan + Phase B post_experiment data-driven top_venue_readiness verdict with
-  4 blind specialists + Area Chair, 7 Hard Vetoes, deterministic routing),
-  native Antigravity /goal-mode overnight autonomy with Stop-hook guardrails,
-  decoupled PyTorch delegation via ask-sol v2.5.0, pure-stdlib Python 3 CLI
-  scripts, and lossless tmp/suhan-paper-experiment/ archival. Trigger whenever
-  the user wants to design, plan, run, diagnose, iterate, or audit top-venue
-  experiments (CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/EMNLP/IEEE), validate
-  whether innovative modules are genuinely effective and compatible with a
-  backbone via complete full training, run /goal overnight experimentation
-  loops, or compile verified tables/figures/module_registry for
-  suhan-paper-writing.
+  engineering smoke check covering train + eval/simulator imports & DDP forward
+  routing, and proxy_then_full/S2_falsify strictly as an opt-in fallback), a
+  6-stage Scientific Validation Ladder (S0 baseline & val forensics -> S1 <5 min
+  sanity -> S2_full_ablation full-training ablations -> S3 6-point backbone-module
+  compatibility -> S4 locked multi-seed & controlled test unlock -> S5 top-venue
+  >=6 SOTA matrix & writing_handoff export), a SHA-256 tamper-evident
+  experiment_ledger.jsonl, a Dual-Phase adversarial Reviewer Committee (Phase A
+  pre_experiment critique with originality/coupling-depth/anti-derivative audit
+  + Phase B post_experiment data-driven top_venue_readiness verdict with 4 blind
+  specialists + Area Chair, 8 Hard Vetoes including VETO_INCREMENTAL_OR_DERIVATIVE,
+  deterministic routing), native Antigravity /goal-mode overnight autonomy with
+  Stop-hook guardrails, decoupled PyTorch delegation via ask-sol v2.5.0,
+  pure-stdlib Python 3 CLI scripts, and lossless tmp/suhan-paper-experiment/
+  archival. Trigger whenever the user wants to design, plan, run, diagnose,
+  iterate, or audit top-venue experiments (CVPR/ICCV/ECCV/NeurIPS/ICLR/ICML/ACL/
+  EMNLP/IEEE), validate whether innovative modules are genuinely effective,
+  original, and compatible with a backbone via complete full training, run /goal
+  overnight experimentation loops, or compile verified tables/figures/
+  module_registry for suhan-paper-writing.
 ---
 
-# Suhan Paper Experiment（v1.1）— 通用 SOTA 顶会实证实验、全量消融验证与双阶段审稿闭环 Skill
+# Suhan Paper Experiment（v1.2）— 通用 SOTA 顶会实证实验、原创性反套壳门控、全量消融与双阶段审稿闭环 Skill
 
-版本：1.1，2026-12-31。作为 **Suhan Paper Trilogy（调研 → 实验 → 写作）** 的中枢实证支柱，本 Skill 向上承接 `suhan-paper-research`（`v1.4`）的实证痛点、顶会全开源候选池与硬件账本，向下向 `suhan-paper-writing`（`v3.4`）与 `suhan-cvpr-fig`（`v1.2`）交付 **100% 溯源可审计的定稿 `Ours` 基座+模块组合、精确表格/图表蓝图、纯 `booktabs` LaTeX 表格片段与 Phase 0 架构图事实表**。变更历史见 [CHANGELOG.md](CHANGELOG.md)，2024–2026 顶会自动实验框架对标见 [benchmark-frameworks-analysis.md](references/benchmark-frameworks-analysis.md)。
+版本：1.2，2026-12-31。作为 **Suhan Paper Trilogy（调研 → 实验 → 写作）** 的中枢实证支柱，本 Skill 向上承接 `suhan-paper-research`（`v1.5`）的实证痛点、原创性边界预检、顶会全开源候选池与硬件账本，向下向 `suhan-paper-writing`（`v3.4`）与 `suhan-cvpr-fig`（`v1.2`）交付 **100% 溯源可审计的定稿 `Ours` 基座+模块组合、精确表格/图表蓝图、纯 `booktabs` LaTeX 表格片段与 Phase 0 架构图事实表**。变更历史见 [CHANGELOG.md](CHANGELOG.md)，2024–2026 顶会自动实验框架对标见 [benchmark-frameworks-analysis.md](references/benchmark-frameworks-analysis.md)。
 
-> **v1.1 四大核心支柱（针对真实科研体验全面升级）**：
+> **v1.2 五大核心支柱（针对真实 CCF-A 科研与原创性防拒全面升级）**：
 > 1. **面向用户的通俗表达铁律（说人话 + 人机分层）**：所有给用户阅读的 Markdown 文档（`experiment_plan_v1.xxxx.md`、`experiment_review_report_v1.xxxx.md`、`goal_checkpoint.md`）必须用清晰、直观的大白话中文撰写；**严禁**粘贴超过 25 行的原始 JSON 块（机器契约单独存放在 `exp_hub/experiment_charter.json`），**严禁**在标题和正文裸露未经解释的内部状态码/脚本枚举/哈希字段名；规划稿须经 `exp_gate.py check-plan` 自动化把关。
 > 2. **完整全量训练优先（`experiment_mode: "full_train_first"`，默认模式）**：所有用于验证“创新模块有没有用、能不能解决痛点”的核心实验与消融实验（`S2_full_ablation`、`S3_compat`、`S4_full_multiseed`、`S5_ablation_stress`），均默认执行 **`基座 + 创新模块` 的完整全量训练**（`full_training: true`：纯基座全量 → `+模块 A` 全量 → `+模块 A+B` 全量 → 完整 `Ours` 全量，并按需附全量等参数对照与关键信号置乱对照）。`S1_sanity` 仅作 `<5 min` 工程冒烟（防代码拼写/形状/OOM 崩溃，绝不充当实验结果）；低成本代理预筛（`experiment_mode: "proxy_then_full"` / `S2_falsify`）仅在用户因算力极度紧张而显式要求时启用。
 > 3. **直观四段式实验规划模板**：[experiment-plan-template.md](templates/experiment-plan-template.md) 按科研人员的自然思维组织规划稿：一页纸总览 → **确定的基座模型（有哪几个）** → **核心痛点（每个痛点一句大白话）** → **逐痛点首选方法 + 多套备选方法** → **组合方案与完整全量实验清单** → **开工前审稿人事前评判 + 跑完后顶会评判标准** → **3–5 条简单待拍板问题**。
 > 4. **双阶段审稿人委员会（开工前事前评判 + 跑完后数据评判）**：
->    - **阶段 A（`review_phase: "pre_experiment"`）**：开工前直接写入规划稿，硬核论证“为什么所选模块+基座有效、为何能解每个痛点、有哪些适配隐患、顶会审稿人会怎么怼”，给出事前放行结论（`APPROVE_LAUNCH` / `REVISE_COMBINATION` / `SWITCH_TO_BACKUP`）；
->    - **阶段 B（`review_phase: "post_experiment"`）**：完整全量实验跑完后，4 位盲审专家 + 仲裁主席只看真实日志与统计数据，执行 7 项一票否决硬闸门与 `top_venue_readiness` 顶会录用线判定，输出人话版 [experiment-review-report-template.md](templates/experiment-review-report-template.md) 与机读裁决，决定放行写作还是微调/修适配/重构/切换备选方案重跑完整全量训练。
+>    - **阶段 A（`review_phase: "pre_experiment"`）**：开工前直接写入规划稿，硬核论证“为什么所选模块+基座有效、为何能解每个痛点、**与最接近前作的原创性边界/耦合深度/同基座对照是否过关**、有哪些适配隐患、顶会审稿人会怎么怼”，给出事前放行结论（`APPROVE_LAUNCH` / `REVISE_COMBINATION` / `SWITCH_TO_BACKUP`）；
+>    - **阶段 B（`review_phase: "post_experiment"`）**：完整全量实验跑完后，4 位盲审专家 + 仲裁主席只看真实日志与统计数据，执行 **8 项一票否决硬闸门**与 `top_venue_readiness` 顶会录用线判定，输出人话版 [experiment-review-report-template.md](templates/experiment-review-report-template.md) 与机读裁决，决定放行写作还是微调/修适配/重构/切换备选方案重跑完整全量训练。
+> 5. **原创性与反套壳硬闸门（`v1.2` 新增：`originality_audit` + 第 8 项硬否决 `VETO_INCREMENTAL_OR_DERIVATIVE`）**：
+>    - 开工前与跑完后双阶段确定性校验 **最接近前作 3 维本质差异矩阵**、**算法耦合深度**（冲击 CCF-A 时阻断仅挂松散辅助头 `loose_auxiliary_head` 而未深入策略优化/表示学习/闭环反馈的方案）以及 **同基座纯基线对照**（严禁仅凭更换新一代基座宣称超越旧基座竞品），触犯即由 `exp_gate.py evaluate-review` 阻断放行并路由架构重构。
 > - **优先级仲裁铁律**：**科学真实性与原始日志溯源 > 不可变评测锁与防作弊硬闸门 > 完整全量验证、统计显著性与基座兼容性 > `/goal` 预算与硬件安全水位 > 单次指标涨幅**。严禁编造/插值/补零任何实验数字，严禁修改评测脚本或偷看测试集调参。
 
 ---
@@ -135,7 +138,7 @@ python3 scripts/exp_exec.py wrap-cmd \
   --cmd "<sanity_train_cmd>" --timeout-sec 300 --nan-abort --oom-abort --json
 ```
 
-- **唯一职责**：验证输入/输出张量 `shape`/`dtype`/`device` 显式断言、1–2 batch 前向+反向损失有限且新模块参数梯度非零、单卡峰值显存 `<= safe_vram_ceiling_gb`、随机种子固定。
+- **唯一职责（v1.2 四项必检）**：① 验证输入/输出张量 `shape`/`dtype`/`device` 显式断言、1–2 batch 全阶段前向+反向损失有限且新模块参数梯度非零（`dead_param_ratio == 0`）、单卡峰值显存 `<= safe_vram_ceiling_gb`、随机种子固定；② 验证附加模块经由 `DDP(module)(...)` 走 `forward()`（严禁 `_unwrap` 绕过 DDP 梯度规约）；③ `--system-site-packages` 虚拟环境统一用 `python -m torch.distributed.run` 启动且建于持久化共享盘；④ 同步完成**后置评测脚本与仿真环境导入预检**（防止 15 小时全量训练结束后因缺评测包崩断）。
 - 登记账本（`stage: "S1_sanity"`, `full_training: false`）后即可解锁 `S2_full_ablation`（或 opt-in `S2_falsify`）。**严禁把 `S1_sanity` 跑出的任意数字写成实验结论或替代完整全量训练**。
 
 ### Stage 2（默认 `S2_full_ablation` 完整全量消融 / 可选 `S2_falsify` 低成本预筛）
@@ -216,7 +219,7 @@ python3 scripts/exp_gate.py check-compat \
      --hub <exp_workspace>/exp_hub \
      --verdict <exp_workspace>/exp_hub/review_verdict_v1.0001.json --json
    ```
-   - **放行 `PASS` 硬条件**：0 项一票否决硬红线 + `aggregate_score >= 80`（CCF-A 推荐 `>= 85`）+ 5 维均 `>= 7.0/10` + 0 未决 `MAJOR` + `top_venue_readiness.ready_for_top_venue == true`。未通过则按确定性裁决回环调参 / 修适配 / 重构 / 切换备选方法重跑完整全量训练 / 安全升级交还人类。
+   - **放行 `PASS` 硬条件**：0 项一票否决硬红线（8 项全清零，含 `VETO_INCREMENTAL_OR_DERIVATIVE`）+ `aggregate_score >= 80`（CCF-A 推荐 `>= 85`）+ 5 维均 `>= 7.0/10` + 0 未决 `MAJOR` + `top_venue_readiness.ready_for_top_venue == true`。未通过则按确定性裁决回环调参 / 修适配 / 重构 / 切换备选方法重跑完整全量训练 / 安全升级交还人类。
 3. **冻结 `Ours`、导出 `writing_handoff/` 与无损 `tmp/` 归档**（Schema 见 [writing-handoff.schema.json](templates/writing-handoff.schema.json)）：
    ```bash
    python3 scripts/exp_handoff.py export \

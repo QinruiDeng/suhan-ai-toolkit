@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/review-verdict.schema.json",
-  "title": "suhan-paper-experiment v1.1 · Dual-Phase Reviewer Committee Verdict Schema (exp_hub/review_verdict_v1.xxxx.json)",
-  "description": "Structured dual-phase reviewer committee verdict schema (v1.1, 100% backward-compatible with v1.0). Supports pre_experiment launch critique (APPROVE_LAUNCH | REVISE_COMBINATION | SWITCH_TO_BACKUP without post-run trial_ids) and post_experiment data-driven top-venue review (4 specialists + AC Meta-Synthesizer, weighted 100-point rubric, 7 Hard Veto codes, verifiable evidence citations, top_venue_readiness, and 6 deterministic state-machine decisions). Also defines $defs.compatibility_report for exp_hub/compatibility_report_v1.xxxx.json.",
+  "title": "suhan-paper-experiment v1.2 · Dual-Phase Reviewer Committee Verdict Schema (exp_hub/review_verdict_v1.xxxx.json)",
+  "description": "Structured dual-phase reviewer committee verdict schema (v1.2, 100% backward-compatible with v1.0/v1.1). Supports pre_experiment launch critique with originality & anti-derivative coupling audit (APPROVE_LAUNCH | REVISE_COMBINATION | SWITCH_TO_BACKUP) and post_experiment data-driven top-venue review (4 specialists + AC Meta-Synthesizer, weighted 100-point rubric, 8 Hard Veto codes including VETO_INCREMENTAL_OR_DERIVATIVE, verifiable evidence citations, top_venue_readiness, and 6 deterministic state-machine decisions). Also defines $defs.compatibility_report for exp_hub/compatibility_report_v1.xxxx.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,7 +14,7 @@
     "decision"
   ],
   "properties": {
-    "schema_version": { "enum": ["1.0", "1.1"] },
+    "schema_version": { "enum": ["1.0", "1.1", "1.2"] },
     "review_phase": {
       "enum": ["pre_experiment", "post_experiment"],
       "default": "post_experiment",
@@ -104,6 +104,9 @@
     },
     "top_venue_readiness": {
       "$ref": "#/$defs/top_venue_readiness"
+    },
+    "originality_audit": {
+      "$ref": "#/$defs/originality_audit"
     },
     "specialist_reviews": {
       "type": "array",
@@ -363,8 +366,55 @@
         "VETO_STAT_INSIGNIFICANT",
         "VETO_UNFAIR_BUDGET",
         "VETO_PHACKING_LIMIT",
-        "VETO_INCOMPLETE_EVIDENCE"
+        "VETO_INCOMPLETE_EVIDENCE",
+        "VETO_INCREMENTAL_OR_DERIVATIVE"
       ]
+    },
+    "originality_audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "closest_prior_work",
+        "mechanism_coupling_depth",
+        "backbone_swap_confound_controlled",
+        "novelty_verdict",
+        "differentiation_matrix"
+      ],
+      "properties": {
+        "closest_prior_work": { "$ref": "#/$defs/non_empty_string" },
+        "training_paradigm_overlap": { "type": "string" },
+        "mechanism_coupling_depth": {
+          "enum": [
+            "loose_auxiliary_head",
+            "inference_only_hook",
+            "optimization_coupled",
+            "paradigm_shift"
+          ]
+        },
+        "backbone_swap_confound_controlled": { "type": "boolean" },
+        "novelty_verdict": {
+          "enum": [
+            "HIGH_ORIGINALITY",
+            "MODERATE_NEEDS_COUPLING",
+            "INCREMENTAL_HIGH_RISK"
+          ]
+        },
+        "differentiation_matrix": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dimension", "closest_prior_work", "ours", "why_not_incremental"],
+            "properties": {
+              "dimension": { "$ref": "#/$defs/non_empty_string" },
+              "closest_prior_work": { "$ref": "#/$defs/non_empty_string" },
+              "ours": { "$ref": "#/$defs/non_empty_string" },
+              "why_not_incremental": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        }
+      }
     },
     "stage_enum": {
       "enum": [
@@ -580,7 +630,7 @@
         "blocking_incompatibilities"
       ],
       "properties": {
-        "schema_version": { "enum": ["1.0", "1.1"] },
+        "schema_version": { "enum": ["1.0", "1.1", "1.2"] },
         "experiment_mode": { "enum": ["full_train_first", "proxy_then_full"] },
         "version": { "type": "string", "pattern": "^v[1-9]\\d*\\.\\d{4}$" },
         "timestamp_utc": { "type": "string", "format": "date-time" },

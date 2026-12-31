@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Append-only tamper-evident experiment ledger & /goal state machine (v1.1).
+"""Append-only tamper-evident experiment ledger & /goal state machine (v1.2).
 
 Pure Python 3.9+ stdlib only. Zero third-party dependencies.
 Exit codes: 0 = pass/success, 1 = gate/audit/integrity failure, 2 = invalid input/schema.
@@ -21,7 +21,7 @@ import tempfile
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
-VALID_SCHEMA_VERSIONS = ("1.0", "1.1")
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")
 VALID_EXPERIMENT_MODES = ("full_train_first", "proxy_then_full")
 DEFAULT_EXPERIMENT_MODE = "full_train_first"
 VALID_BACKBONE_ROLES = ("primary", "secondary", "cross_backbone")

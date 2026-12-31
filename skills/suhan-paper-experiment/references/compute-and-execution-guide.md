@@ -1,4 +1,4 @@
-# 算力环境抽象、全量训练守护与 `ask-sol v2.5.0` 工程派单指南（`v1.1`）
+# 算力环境抽象、全量训练守护与 `ask-sol v2.5.0` 工程派单指南（`v1.2`）
 
 > 本手册规范 `suhan-paper-experiment v1.1` 在本地单/多卡、Apple Silicon MPS、远程 SSH GPU 服务器与 Slurm 集群上的统一执行方式、全量训练算力预算规划、OOM/NaN 实时早停守护、权重保留策略，以及与 `suhan-ai-team`（`ask-sol v2.5.0`）解耦协作的 PyTorch 端到端全量训练实现模板。配套脚本为 [exp_exec.py](../scripts/exp_exec.py)，并发配置模板见 [fleet-experiment-template.json](../templates/fleet-experiment-template.json)。
 
@@ -24,10 +24,10 @@ python3 scripts/exp_exec.py probe --slurm --vram-margin-gb 3.0 \
 
 | 后端标识 | 适用范围 | 关键执行与安全约束 |
 | :--- | :--- | :--- |
-| **`local-cuda`** | 本机单卡 / 多卡 NVIDIA GPU | 通过 `CUDA_VISIBLE_DEVICES` 显式绑卡；**单卡安全显存上限 = `单卡总显存 - 3.0 GiB`**（消费级多卡如 2×24GB 显存绝不自动合并，按 `<= 21 GiB/GPU` 判别）；多卡优先 `torchrun --nproc_per_node` |
+| **`local-cuda`** | 本机单卡 / 多卡 NVIDIA GPU | 通过 `CUDA_VISIBLE_DEVICES` 显式绑卡；**单卡安全显存上限 = `单卡总显存 - 3.0 GiB`**（消费级多卡如 2×24GB 显存绝不自动合并，按 `<= 21 GiB/GPU` 判别）；多卡在使用 `--system-site-packages` 虚拟环境时**强制调用 `python -m torch.distributed.run --nproc_per_node`**（避免裸 `torchrun` 误调系统 Python 导致缺包） |
 | **`local-mps`** | macOS Apple Silicon 调试与轻量全量训练 | 显式记录 `PYTORCH_ENABLE_MPS_FALLBACK=1`；强制检查 `float32`/`fp16` 算子兼容性，禁止在代码中硬编码 `.cuda()` |
 | **`local-cpu`** | 单元测试、离线日志取证、小规模表格模型 | **默认硬拦截深度模型全量训练**（`S2_full_ablation` / `S3`–`S5` 仅当契约明确允许小模型 CPU 训练时放行） |
-| **`ssh-gpu`** | 远程免密 SSH GPU 服务器 | 仅同步干净代码提交或 `rsync` 排除 `datasets/`、`checkpoints/`、`tmp/`；远程使用 `nohup` / `tmux` 后台启动并落盘 PID 与日志；使用 `watch-log --ssh <host>` 非阻塞查看摘要与拉取紧凑指标 JSON |
+| **`ssh-gpu`** | 远程免密 SSH GPU 服务器 | 仅同步干净代码提交或 `rsync` 排除 `datasets/`、`checkpoints/`、`tmp/`；**持久化虚拟环境须建在用户持久化共享盘既有规范目录**（如 `/opt/data/<user>/envs/<env_name>` 并配合 `constraints.txt` 锁定容器内置 PyTorch/CUDA，严禁把长期环境建在容器临时本地盘）；远程使用 `setsid nohup` / `tmux` 后台启动并落盘 PID 与日志；使用 `watch-log --ssh <host>` 非阻塞查看摘要与拉取紧凑指标 JSON |
 | **`slurm`** | 多节点/多卡 Slurm 计算集群 | 由 `exp_exec.py plan-run` 自动生成安全转义（`shlex.quote`）的 `.sbatch` 脚本（`#SBATCH --gres`、`--partition`、`--time`）；`sbatch --parsable` 提交，`watch-log --slurm-job <id>` 追踪，触发 OOM/NaN 立即 `scancel` |
 
 - **全量训练预算核算原则**：`v1.1` 默认 `experiment_mode: "full_train_first"`，启动前须按 `单次完整全量训练小时数 ×（纯基座 + 逐模块全量消融组数 + 3–5 随机种子）` 诚实估算总 GPU-h 并写入 `experiment_plan_v1.xxxx.md`；**仅当**单次全量训练耗时远超现有硬件预算且用户明确点头同意时，才降级启用 `proxy_then_full`（`S2_falsify`）预筛。
@@ -36,8 +36,14 @@ python3 scripts/exp_exec.py probe --slurm --vram-margin-gb 3.0 \
 
 ## 2. 执行四大硬守护（Sanity-First、早停监控、非阻塞等待、权重清理）
 
-### 2.1 `<5 min` 工程冒烟前置门控（Sanity-Check-First）
-`exp_exec.py plan-run` 会读取 `exp_hub/experiment_ledger.jsonl`：凡试图为尚未通过 `<5 min` `S1_sanity` 工程冒烟的新候选或新代码提交启动 **`S2_full_ablation`**（默认完整全量训练）、`S2_falsify`（可选预筛）或 `S3+`，一律返回退出码 `1` 硬拦截，避免多小时全量训练因拼写/维度/显存低级 Bug 白烧显卡。
+### 2.1 `<5 min` 工程冒烟前置门控（Sanity-Check-First，v1.2 四项必检）
+`exp_exec.py plan-run` 会读取 `exp_hub/experiment_ledger.jsonl`：凡试图为尚未通过 `<5 min` `S1_sanity` 工程冒烟的新候选或新代码提交启动 **`S2_full_ablation`**（默认完整全量训练）、`S2_falsify`（可选预筛）或 `S3+`，一律返回退出码 `1` 硬拦截，避免多小时全量训练因拼写/维度/显存/评测缺包等低级 Bug 白烧显卡。
+
+**`S1_sanity` 必须同时覆盖 4 项工程核查**：
+1. **端到端前向/反向与显存**：1–2 batch 跑通全部训练阶段（含 SFT/辅助损失/RL rollout），断言 `dead_param_ratio == 0.0`、0 NaN/Inf、单卡峰值显存 `<= safe_vram_ceiling_gb`；
+2. **DDP 多卡同步真实性**：所有附加可训练模块（如辅助头/世界模型/门控）必须实现并经由 `DDP(module)(...)` 调用 `forward()`，严禁在训练步内调用 `_unwrap(ddp_module)` 绕过 DDP 梯度规约；
+3. **虚拟环境启动入口一致**：在 `--system-site-packages` 虚拟环境中统一使用 `python -m torch.distributed.run`，确保子进程 `sys.executable` 指向目标虚拟环境而非系统 `/opt/conda`；
+4. **后置评测/仿真依赖预检**：开工前 3 秒内完成评测脚本与仿真环境（如 `eval_*.py` / `NavGym` / `supervision` 等）全链路导入测试，严禁训完 15 小时后在评测阶段因缺包崩断。
 
 ```bash
 # 为完整全量消融试次（stage: "S2_full_ablation", full_training: true）校验前置冒烟并生成运行脚本
