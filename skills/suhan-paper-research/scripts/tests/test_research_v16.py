@@ -1,4 +1,4 @@
-"""Offline CLI regression tests for suhan-paper-research v1.6."""
+"""Offline CLI regression tests for suhan-paper-research v1.6/v1.7."""
 
 import copy
 import json
@@ -22,18 +22,23 @@ CURRENT = "supporting_2026_formal_papers"
 PRIOR = "supporting_prior_formal_papers"
 SURVEY = """# 选题调研
 ## 30 秒一页纸总览
-## 2026 年痛点与白话总结
-PP-01：雨天很难看清路标。
+## 2026 年 3–4 个核心痛点与论文级通俗总结
+PP-01：雨天很难看清远处路标。论文级通俗解释：尽管 2026 年视觉骨干提升了清晰度，但暴雨散射仍会模糊远处小目标，直接拉低召回率。
+PP-02：夜间强眩光会导致目标框漂移。
+PP-03：雨滴遮挡镜头时多帧融合容易把错误估计累积下去。
 ## 2026 年论文支撑与未解决反证
 ## 审稿人顶会充分性评判
 ## 开源方案和切入方向
 """
 REVIEW = """# 评估
 ## 直接结论（够不够发顶会）
+这份调研提炼的三个 2026 核心痛点证据扎实，足以支撑冲刺 CCF-A 顶会。
 ## 逐条痛点 2026 去留
-雨天路标识别失败
+雨天路标识别失败、夜间强眩光漂移、雨滴遮挡多帧误差累积三条痛点均由两篇 2026 顶会论文实证支撑。
 ## 审稿人多视角意见
+四位审稿人一致认为三个痛点因果清晰、可验证。
 ## 故事线或下一步建议
+论文级通俗解释与顶会引言串联：先展示暴雨夜场景，再依次串联三个递进痛点引出核心问题。
 """
 
 
@@ -49,30 +54,72 @@ def paper(pid, year=2026, venue="CVPR", tier="CCF-A", title=None, url=None):
     )
 
 
-def fixture():
+def make_painpoint(pp_id, title, summary, p_a, p_b):
+    return dict(
+        painpoint_id=pp_id,
+        title=title,
+        one_sentence_plain_summary=summary,
+        paper_style_explanation=(
+            f"尽管 2026 年主流方法在常规天气下表现优异，但在{title}对应的极端场景中，"
+            "由于前端特征失真与后序决策缺乏不确定性约束，现有模型仍会出现明显漏检与误判。"
+        ),
+        supporting_2026_formal_papers=[p_a, p_b],
+        still_alive_in_2026=True,
+        anti_solved_summary="2026 年最新正式顶会与预印本在同协议暴雨夜测集上仍未消除该失效模式。",
+        publishable_in_top_venue=True,
+        intro_hook_en=f"Despite 2026 progress, {pp_id} remains an open bottleneck under severe rain.",
+        intro_hook_zh=f"尽管 2026 年方法取得进展，{title}在恶劣天气下仍构成核心瓶颈。",
+        significance_rating=8.5,
+        item_decision="KEEP_CORE",
+        rationale_plain="有两篇 2026 正式顶会正文数据支撑，且与其余痛点共同构成完整主线。",
+    )
+
+
+def fixture(schema_version="1.7"):
     roles = ["R1_2026_freshness", "R2_top_venue_significance",
              "R3_novelty_anti_scoop", "R4_feasibility_falsifiability"]
+    items = [
+        make_painpoint("PP-01", "雨天路标识别失败", "暴雨中很难辨认远处的路标。",
+                       paper("P01", venue="CVPR"), paper("P02", venue="ACL")),
+        make_painpoint("PP-02", "夜间强眩光漂移", "对向车灯眩光导致检测框大幅偏移。",
+                       paper("P03", venue="ICLR"), paper("P04", venue="ICML")),
+        make_painpoint("PP-03", "雨滴遮挡多帧误差累积", "镜头挂水珠后多帧融合不断放大旧错。",
+                       paper("P05", venue="ECCV"), paper("P06", venue="NeurIPS")),
+    ]
+    top = dict(
+        sufficient_for_top_venue=True,
+        recommended_tier="CCF_A_TOP_VENUE",
+        decision=READY,
+        storyline_advice="先展示暴雨夜场景的失败画面，再依次串联三个递进痛点引出统一机制。",
+        paper_intro_motivation_zh=(
+            "在真实雨夜驾驶场景中，尽管 2026 年视觉感知模型在晴天基准上接近饱和，但恶劣天气下仍存在三个环环相扣的瓶颈："
+            "首先，暴雨散射使远距路标信号严重衰减；其次，夜间车灯眩光进一步诱导定位框漂移；最终，镜头雨滴遮挡经由多帧融合将单帧误差持续放大。"
+        ),
+        plain_language_verdict="这三个 2026 核心痛点证据扎实、因果连贯，足以支撑冲刺 CCF-A 顶会。",
+        next_actions=["基于 P01 与 P03 官方代码复现暴雨夜基线并跑最小对照组"],
+    )
+    if schema_version == "1.6":
+        for it in items:
+            del it["paper_style_explanation"]
+        del top["paper_intro_motivation_zh"]
     return dict(
-        schema_version="1.6", version="v1.0001", topic="雨天识别", reviewed_at="2026-05-12T10:00:00Z",
-        anchor_year=2026, target_venue_tier="CCF-A", target_venues=["CVPR"],
-        painpoint_verdicts=[dict(
-            painpoint_id="PP-01", title="雨天路标识别失败",
-            one_sentence_plain_summary="雨天很难辨认远处的路标。",
-            supporting_2026_formal_papers=[paper("P01", venue="CVPR"), paper("P02", venue="ACL")],
-            still_alive_in_2026=True, anti_solved_summary="已有工作仍然无法处理夜晚的暴雨。",
-            publishable_in_top_venue=True, intro_hook_en="Rain obscures distant signs.",
-            significance_rating=9, item_decision="KEEP_CORE", rationale_plain="雨天漏检会影响行车安全，值得研究。")],
-        specialists=[dict(role=role, summary_plain="暴雨条件下的漏检仍然很常见。",
-                          key_findings=["暴雨中识别率下降"], blocking_concerns=[]) for role in roles],
+        schema_version=schema_version,
+        version="v1.0001",
+        topic="雨夜鲁棒感知",
+        reviewed_at="2026-05-12T10:00:00Z",
+        anchor_year=2026,
+        target_venue_tier="CCF-A",
+        target_venues=["CVPR", "ICLR"],
+        painpoint_verdicts=items,
+        specialists=[dict(role=role, summary_plain="暴雨夜场景的三个递进痛点均在 2026 顶会得到实证。",
+                          key_findings=["2026 正式顶会实证清晰"], blocking_concerns=[]) for role in roles],
         dimension_scores=dict(freshness_2026_evidence=8, top_venue_significance_story=8,
                               novelty_anti_scoop_boundary=8, falsifiability_oss_feasibility=8,
                               narrative_evidence_completeness=8),
-        aggregate_score=80, hard_vetoes_triggered=[],
-        top_venue_sufficiency=dict(
-            sufficient_for_top_venue=True, recommended_tier="CCF_A_TOP_VENUE", decision=READY,
-            storyline_advice="从暴雨时路标为何容易漏检讲起，再展示改进效果。",
-            plain_language_verdict="有充分的失败案例和可复现的公开数据支撑本方向。",
-            next_actions=["复现暴雨时的错误样例"]))
+        aggregate_score=80,
+        hard_vetoes_triggered=[],
+        top_venue_sufficiency=top,
+    )
 
 
 class OfflineCase(unittest.TestCase):
@@ -91,6 +138,10 @@ class OfflineCase(unittest.TestCase):
         self.rows = [
             dict(id="P01", title="Study P01", year=2026, venue="CVPR"),
             dict(id="P02", title="Study P02", year=2026, venue="ACL"),
+            dict(id="P03", title="Study P03", year=2026, venue="ICLR"),
+            dict(id="P04", title="Study P04", year=2026, venue="ICML"),
+            dict(id="P05", title="Study P05", year=2026, venue="ECCV"),
+            dict(id="P06", title="Study P06", year=2026, venue="NeurIPS"),
         ]
         self.save(self.papers, {"papers": self.rows})
 
@@ -123,11 +174,73 @@ class OfflineCase(unittest.TestCase):
 
 
 class ReviewTests(OfflineCase):
-    def test_ready_with_catalog(self):
+    def test_ready_with_catalog_3_and_4_core_painpoints(self):
         result = self.evaluate(0, "--papers-json", self.papers)
         self.assertEqual(result["effective_decision"], READY)
+        self.assertEqual(result["core_painpoint_count"], 3)
         self.assertEqual(result["aggregate_score"], 80)
         self.assertEqual(result["errors"], [])
+        # Adding a 4th core pain point also passes (3-4 allowed)
+        self.data["painpoint_verdicts"].append(
+            make_painpoint("PP-04", "跨域城郊泛化退化", "城郊暗路与高架雨幕下模型性能骤降。",
+                           paper("P07", venue="ICCV"), paper("P08", venue="AAAI"))
+        )
+        res4 = self.evaluate(0)
+        self.assertEqual(res4["core_painpoint_count"], 4)
+
+    def test_core_painpoint_count_bounds_locked_to_3_to_4(self):
+        # 2 core pain points -> blocked, routes to REFRAME
+        self.data["painpoint_verdicts"][2]["item_decision"] = "DROP"
+        res2 = self.evaluate(1)
+        self.assertEqual(res2["core_painpoint_count"], 2)
+        self.assertEqual(res2["effective_decision"], REFRAME)
+        self.assertIn("3–4", str(res2["errors"]))
+        # Cannot bypass 3-4 gate via --min-core-painpoints 2 or --max-core-painpoints 5
+        self.save(self.verdict, self.data)
+        self.cli(2, GATE, "evaluate-review", "--verdict", self.verdict, "--min-core-painpoints", 2)
+        self.cli(2, GATE, "evaluate-review", "--verdict", self.verdict, "--max-core-painpoints", 5)
+        # 5 core pain points -> blocked, routes to REFRAME
+        self.data["painpoint_verdicts"][2]["item_decision"] = "KEEP_CORE"
+        self.data["painpoint_verdicts"].append(
+            make_painpoint("PP-04", "痛点四", "第四个核心痛点测试摘要。",
+                           paper("P07", venue="CVPR"), paper("P08", venue="ICLR"))
+        )
+        self.data["painpoint_verdicts"].append(
+            make_painpoint("PP-05", "痛点五", "第五个核心痛点测试摘要。",
+                           paper("P09", venue="ECCV"), paper("P10", venue="ICML"))
+        )
+        res5 = self.evaluate(1)
+        self.assertEqual(res5["core_painpoint_count"], 5)
+        self.assertEqual(res5["effective_decision"], REFRAME)
+        # Invalid bounds min=4 > max=3 -> exit 2
+        self.evaluate(2, "--min-core-painpoints", 4, "--max-core-painpoints", 3)
+
+    def test_cloned_painpoints_with_distinct_ids_blocked(self):
+        # Clone PP-01 three times with different IDs -> must trigger significance veto!
+        p1 = self.data["painpoint_verdicts"][0]
+        p2 = copy.deepcopy(p1)
+        p2["painpoint_id"] = "PP-02"
+        p3 = copy.deepcopy(p1)
+        p3["painpoint_id"] = "PP-03"
+        self.data["painpoint_verdicts"] = [p1, p2, p3]
+        res = self.evaluate(1)
+        self.assertIn(SIGNIFICANCE, res["hard_vetoes_triggered"])
+        self.assertEqual(res["effective_decision"], INSUFFICIENT)
+
+    def test_v17_requires_paper_style_explanation_and_v16_backward_compatible(self):
+        # v1.7 missing paper_style_explanation -> exit 2
+        del self.item["paper_style_explanation"]
+        self.evaluate(2)
+        # v1.7 short paper_style_explanation (<30 chars) -> exit 2
+        self.item["paper_style_explanation"] = "太短的论文解释。"
+        self.evaluate(2)
+        # v1.7 missing paper_intro_motivation_zh -> exit 2
+        self.data = fixture("1.7")
+        del self.data["top_venue_sufficiency"]["paper_intro_motivation_zh"]
+        self.evaluate(2)
+        # v1.6 without v1.7 fields remains 100% backward compatible!
+        self.data = fixture("1.6")
+        self.evaluate(0, "--papers-json", self.papers)
 
     def test_strict_threshold(self):
         self.assertEqual(self.evaluate(1, "--strict-ccf-a")["effective_decision"], REFRAME)
@@ -173,13 +286,10 @@ class ReviewTests(OfflineCase):
                 self.assertIn(SUPPORT, self.evaluate(1)["hard_vetoes_triggered"])
 
     def test_duplicate_paper_by_id_title_or_url_blocked(self):
-        # Same ID
         self.item[CURRENT] = [paper("P01"), paper("P01")]
         self.assertIn(SUPPORT, self.evaluate(1)["hard_vetoes_triggered"])
-        # Different ID, identical title
         self.item[CURRENT] = [paper("P01", title="Same Work"), paper("P02", title="Same   Work!")]
         self.assertIn(SUPPORT, self.evaluate(1)["hard_vetoes_triggered"])
-        # Different ID & title, identical official_url (including trailing #fragment)
         self.item[CURRENT] = [paper("P01", url="https://openaccess.thecvf.com/p1"),
                               paper("P02", url="https://openaccess.thecvf.com/p1/#page=4")]
         self.assertIn(SUPPORT, self.evaluate(1)["hard_vetoes_triggered"])
@@ -208,12 +318,8 @@ class ReviewTests(OfflineCase):
         self.cli(2, GATE, "evaluate-review", "--verdict", self.verdict, "--min-2026-formal", 1)
 
     def test_every_core_checked_separately(self):
-        other = dict(copy.deepcopy(self.item), painpoint_id="PP-02")
-        other[CURRENT] = []
-        self.data["painpoint_verdicts"].append(other)
+        self.data["painpoint_verdicts"][1][CURRENT] = []
         self.assertIn("PP-02", str(self.evaluate(1)["errors"]))
-        other["item_decision"] = "DROP"
-        self.evaluate()
 
     def niche(self, ids=("PP-01",)):
         self.data["niche_subfield_exemption"] = dict(
@@ -222,27 +328,24 @@ class ReviewTests(OfflineCase):
             applicable_painpoint_ids=list(ids),
         )
         self.item[CURRENT] = [paper("P01")]
-        self.item[PRIOR] = [paper("P03", 2025)]
+        self.item[PRIOR] = [paper("P09", 2025)]
 
     def test_niche_exemption(self):
         self.niche()
         self.evaluate()
-        self.save(self.papers, self.rows + [dict(id="P03", title="Study P03", year=2025, venue="CVPR")])
+        self.save(self.papers, self.rows + [dict(id="P09", title="Study P09", year=2025, venue="CVPR")])
         self.evaluate(0, "--papers-json", self.papers)
 
     def test_niche_exemption_scoped_per_painpoint(self):
         self.niche(ids=("PP-01",))
-        other = copy.deepcopy(self.item)
-        other["painpoint_id"] = "PP-02"
-        other["title"] = "强眩光漏检"
-        other[CURRENT] = [paper("P02", venue="ACL")]
-        other[PRIOR] = [paper("P04", 2025, venue="ICLR")]
-        self.data["painpoint_verdicts"].append(other)
+        second = self.data["painpoint_verdicts"][1]
+        second[CURRENT] = [paper("P03", venue="ICLR")]
+        second[PRIOR] = [paper("P10", 2025, venue="ICLR")]
         # PP-02 is NOT in applicable_painpoint_ids -> must fail!
         result = self.evaluate(1)
         self.assertIn(SUPPORT, result["hard_vetoes_triggered"])
         self.assertIn("PP-02", str(result["errors"]))
-        # Adding PP-02 explicitly allows both
+        # Adding PP-02 explicitly allows all 3
         self.data["niche_subfield_exemption"]["applicable_painpoint_ids"].append("PP-02")
         self.evaluate(0)
 
@@ -254,8 +357,8 @@ class ReviewTests(OfflineCase):
     def test_niche_requires_real_prior_year(self):
         self.niche()
         self.evaluate(1, "--papers-json", self.papers)
-        for ref in (paper("P03", 2024), paper("P03", 2025, "arxiv"), paper("P01", 2025),
-                    paper("P03", 2025, tier="Other")):
+        for ref in (paper("P09", 2024), paper("P09", 2025, "arxiv"), paper("P01", 2025),
+                    paper("P09", 2025, tier="Other")):
             self.item[PRIOR] = [ref]
             self.evaluate(1)
 
@@ -267,11 +370,11 @@ class ReviewTests(OfflineCase):
         self.assertIn(SUPPORT, self.evaluate(1)["hard_vetoes_triggered"])
 
     def test_cross_check_id_year_title_and_venue(self):
-        for change in (dict(id="P09"), dict(year=2025), dict(venue="CVPR submitted"),
+        for change in (dict(id="P99"), dict(year=2025), dict(venue="CVPR submitted"),
                        dict(venue="ACL Rolling Review"), dict(venue="ICLR"),
                        dict(title=""), dict(title="Completely Different Title")):
             with self.subTest(change=change):
-                self.save(self.papers, [dict(self.rows[0], **change), self.rows[1]])
+                self.save(self.papers, [dict(self.rows[0], **change), *self.rows[1:]])
                 result = self.evaluate(1, "--papers-json", self.papers)
                 self.assertIn("P01", str(result["errors"]))
 
@@ -282,7 +385,8 @@ class ReviewTests(OfflineCase):
     def test_no_core_or_unpublishable(self):
         self.item["publishable_in_top_venue"] = False
         self.assertIn(SIGNIFICANCE, self.evaluate(1)["hard_vetoes_triggered"])
-        self.item.update(item_decision="DOWNGRADE_OR_MERGE", publishable_in_top_venue=True)
+        for it in self.data["painpoint_verdicts"]:
+            it.update(item_decision="DOWNGRADE_OR_MERGE", publishable_in_top_venue=True)
         self.assertIn(SIGNIFICANCE, self.evaluate(1)["hard_vetoes_triggered"])
 
     def test_ready_cannot_override_veto(self):
@@ -330,12 +434,11 @@ class ReviewTests(OfflineCase):
         self.data["anchor_year"] = 2026
         self.save(self.verdict, self.data)
         self.cli(2, GATE, "evaluate-review", "--verdict", self.verdict, "--anchor-year", 2025)
-        # Mismatch between verdict.anchor_year=2027 and default --anchor-year 2026
         self.data["anchor_year"] = 2027
         self.assertIn(SUPPORT, self.evaluate(1)["hard_vetoes_triggered"])
 
     def test_malformed_fields(self):
-        for obj, key, bad in ((self.data, "schema_version", 1.6), (self.data, "version", "v0.0001"),
+        for obj, key, bad in ((self.data, "schema_version", 1.7), (self.data, "version", "v0.0001"),
                               (self.data, "target_venues", []), (self.data, "hard_vetoes_triggered", ["FAKE"]),
                               (self.item, "one_sentence_plain_summary", "短"), (self.item, "item_decision", "PASS"),
                               (self.item, "significance_rating", True), (self.item, "still_alive_in_2026", 1),
@@ -368,12 +471,22 @@ class ReportTests(OfflineCase):
         self.report = self.project / "painpoint_review_report_v1.0001.md"
         self.assertEqual(self.check(REVIEW, 0, "--verdict", self.verdict)["report_type"], "review")
 
+    def test_paper_style_explanation_substantive_prose_required_across_all_types(self):
+        # Heading-only keyword with dry/minimal body must FAIL on survey
+        dry = SURVEY.replace("论文级通俗解释：尽管 2026 年视觉骨干提升了清晰度，但暴雨散射仍会模糊远处小目标，直接拉低召回率。", "")
+        res = self.check(dry, 1)
+        self.assertIn("paper_style_explanation_missing", str(res["errors"]))
+        # Headings-only + bare IDs stub on review report must ALSO FAIL!
+        bare_review = "# 评估\n## 直接结论（够不够发顶会）\n## 逐条痛点 2026 去留\nPP-01 PP-02 PP-03\n## 审稿人多视角意见\n## 故事线或下一步建议\n"
+        self.report = self.project / "painpoint_review_report_v1.0001.md"
+        res_rev = self.check(bare_review, 1, "--report-type", "review", "--verdict", self.verdict)
+        self.assertIn("paper_style_explanation_missing", str(res_rev["errors"]))
+
     def test_json_limit_unclosed_and_unlabelled_fence(self):
         block = SURVEY + "```json\n" + "{}\n" * 25
         self.check(block + "```\n")
         for end in ("", "```\n"):
             self.assertIn("raw_json_dump", str(self.check(block + "{}\n" + end, 1)["errors"]))
-        # Unlabelled JSON block > 25 lines caught (both object and numeric array)
         unlabelled = SURVEY + "```\n{\n" + '  "k": 1,\n' * 25 + "}\n```\n"
         self.assertIn("raw_json_dump", str(self.check(unlabelled, 1)["errors"]))
         unlabelled_arr = SURVEY + "```\n[1,\n" + "  2,\n" * 25 + "]\n```\n"
@@ -385,12 +498,18 @@ class ReportTests(OfflineCase):
         self.check(SURVEY + "```python\nKEEP_CORE\n$$x$$\n" + "x\n" * 40 + "```")
 
     def test_jargon_in_prose_and_heading(self):
-        content = SURVEY + "## 状态KEEP_CORE\n裁决为VETO_NO_2026_FORMAL_SUPPORT，见 `dimension_scores`、`aggregate_score`、DROP。"
+        content = (SURVEY + "## 状态KEEP_CORE\n裁决为VETO_NO_2026_FORMAL_SUPPORT，"
+                   "见 `dimension_scores`、`aggregate_score`、__paper_style_explanation__、`paper_intro_motivation_zh`、"
+                   "publishable_in_top_venue、DROP。")
         errors = self.check(content, 1)["errors"]
-        for token in ("internal_jargon_leak", "KEEP_CORE", SUPPORT, "dimension_scores", "aggregate_score", "DROP"):
+        for token in ("internal_jargon_leak", "KEEP_CORE", SUPPORT, "dimension_scores",
+                      "aggregate_score", "paper_style_explanation", "paper_intro_motivation_zh",
+                      "publishable_in_top_venue", "DROP"):
             self.assertIn(token, str(errors))
-        # Lowercase English 'drop' should NOT false-positive
         self.check(SURVEY + "Rain causes a sharp drop in recall.")
+        # Body heading mentioning '详见附录' must NOT exempt subsequent jargon!
+        self.assertIn("internal_jargon_leak",
+                      str(self.check(SURVEY + "## 审稿补充（详见附录）\n状态 KEEP_CORE", 1)["errors"]))
 
     def test_appendices_and_return_to_main(self):
         for heading in ("附录", "Appendix", "技术对照", "术语对照"):
@@ -404,11 +523,9 @@ class ReportTests(OfflineCase):
             errors = self.check(SURVEY + formula + "\n这里只写变量名。", 1)["errors"]
             self.assertIn("formula_plain_translation", str(errors))
             self.check(SURVEY + formula + "\n\n大白话解释：两个值一样。")
-        # Negated plain phrase must NOT satisfy formula check
         for bad_line in ("这里没有白话翻译。", "白话解释缺失。", "此处不提供大白话翻译。"):
             self.assertIn("formula_plain_translation",
                           str(self.check(SURVEY + "$$x=y$$\n" + bad_line, 1)["errors"]))
-        # Two formulas cannot share one single explanation
         self.assertIn("formula_plain_translation",
                       str(self.check(SURVEY + "$$a=1$$\n$$b=2$$\n大白话解释：只解释了一个。", 1)["errors"]))
         self.check(SURVEY + "$$a=1$$\n大白话解释：甲等于一。\n$$b=2$$\n通俗来说：乙等于二。")
@@ -427,24 +544,26 @@ class ReportTests(OfflineCase):
                     self.assertIn("required_plain_sections", str(errors))
 
     def test_alignment_all_ids_and_exact_match(self):
-        self.data["painpoint_verdicts"].append(dict(self.item, painpoint_id="PP-02", title="光线太暗"))
-        self.check(SURVEY + "PP-020\n## 附录\nPP-02", 1, "--verdict", self.verdict)
+        self.data["painpoint_verdicts"].append(
+            make_painpoint("PP-04", "光线太暗", "极暗隧道环境下检测严重漏检。",
+                           paper("P07", venue="CVPR"), paper("P08", venue="ICLR"))
+        )
+        self.check(SURVEY + "PP-040\n## 附录\nPP-04", 1, "--verdict", self.verdict)
         self.check(SURVEY + "光线太暗", 0, "--verdict", self.verdict)
 
     def test_bidirectional_verdict_alignment(self):
-        # Verdict NOT ready, report claims ready -> fail
         self.top["sufficient_for_top_venue"] = False
         for claim in ("最终裁决：足以支撑发顶会（直接放行）", "足以支撑发一篇顶会论文，建议进入实验阶段"):
             result = self.check(SURVEY + claim, 1, "--verdict", self.verdict)
             self.assertIn("verdict_alignment", str(result["errors"]))
         self.check(SURVEY + "证据不足以支撑发顶会，不建议直接放行。", 0, "--verdict", self.verdict)
-        self.check(REVIEW + "目前不能放行。", 0, "--report-type", "review", "--verdict", self.verdict)
-        # Verdict READY, report claims insufficient/reject -> fail!
+        self.check(REVIEW.replace("足以支撑冲刺 CCF-A 顶会", "暂不足以支撑冲刺 CCF-A 顶会") + "目前不能放行。",
+                   0, "--report-type", "review", "--verdict", self.verdict)
+        self.check(REVIEW, 1, "--report-type", "review", "--verdict", self.verdict)
         self.top["sufficient_for_top_venue"] = True
         for bad in ("最终结论：不足以支撑发顶会，建议打回重挖。", "最终裁决：暂不放行。"):
             result2 = self.check(SURVEY + bad, 1, "--verdict", self.verdict)
             self.assertIn("verdict_alignment", str(result2["errors"]))
-        # Conditional wording when READY is allowed
         self.check(SURVEY + "如果证据不足以支撑发顶会，则重新检索。")
 
     def test_check_report_cross_checks_papers_json_prior_and_anchor_year(self):
@@ -453,12 +572,10 @@ class ReportTests(OfflineCase):
         self.save(empty_catalog, {"papers": []})
         res = self.check(SURVEY, 1, "--verdict", self.verdict, "--papers-json", empty_catalog)
         self.assertIn("verdict_papers_mismatch", str(res["errors"]))
-        # Missing 2025 prior paper in catalog caught
         self.item[PRIOR] = [paper("P99", 2025)]
         res_prior = self.check(SURVEY, 1, "--verdict", self.verdict, "--papers-json", self.papers)
         self.assertIn("P99", str(res_prior["errors"]))
         del self.item[PRIOR]
-        # Mismatched anchor_year caught
         self.data["anchor_year"] = 2027
         res_year = self.check(SURVEY, 1, "--verdict", self.verdict, "--anchor-year", 2026)
         self.assertIn("anchor_year", str(res_year["errors"]))
@@ -488,8 +605,6 @@ class ScoutTests(OfflineCase):
     def test_offline_stats_flags_and_legacy_fields(self):
         data = self.scout()
         self.assertEqual(data["anchor_year"], 2026)
-        # Formal 2026: A (CVPR top), B (Journal of Ecology), G (CVPR Workshop -> formal but NOT top main track)
-        # Preprint 2026: C (ICML under review), H (CVPR 在审)
         self.assertEqual(data["anchor_year_stats"], dict(
             formal_anchor_year=3, formal_top_venue_anchor_year=1,
             preprint_anchor_year=2, formal_prior_years=1, preprint_prior_years=1
@@ -502,39 +617,56 @@ class ScoutTests(OfflineCase):
             self.assertTrue(p.get("id"))
             self.assertTrue(p.get("bibtex_key"))
 
-    def test_markdown_passes(self):
+    def test_markdown_passes_with_3_to_4_painpoint_and_paper_style_scaffold(self):
         self.scout()
         text = self.report.read_text(encoding="utf-8")
-        for part in ("30 秒一页纸总览", "论文覆盖与核验统计", "方向地图", "论文通俗档案卡", "真实痛点", "顶会审稿人"):
+        for part in ("30 秒一页纸总览", "论文覆盖与核验统计", "方向地图", "论文通俗档案卡",
+                     "3–4 个核心痛点", "论文级通俗解释", "顶会审稿人"):
             self.assertIn(part, text)
         self.check(text)
 
     def test_scout_auto_assigns_ids_and_passes_full_audit_without_preassigned_ids(self):
-        # Raw papers WITHOUT pre-assigned id/paper_id (exact online-recall shape!)
         raw = [
             dict(title="RainVision One", authors=["Alice Lin"], year=2026, venue="CVPR",
                  abstract="We propose rain sign detection.", paper_url="https://openaccess.thecvf.com/p1"),
             dict(title="RainVision Two", authors=["Bob Wu"], year=2026, venue="ICLR",
                  abstract="We study storm sign recognition.", paper_url="https://openreview.net/forum?id=p2"),
+            dict(title="RainVision Three", authors=["Carol Li"], year=2026, venue="ICML",
+                 abstract="We study glare mitigation.", paper_url="https://proceedings.mlr.press/p3"),
+            dict(title="RainVision Four", authors=["Dave Xu"], year=2026, venue="ECCV",
+                 abstract="We study night reflection.", paper_url="https://eccv.ecva.net/p4"),
+            dict(title="RainVision Five", authors=["Eve Sun"], year=2026, venue="NeurIPS",
+                 abstract="We study raindrop occlusion.", paper_url="https://proceedings.neurips.cc/p5"),
+            dict(title="RainVision Six", authors=["Frank Zhou"], year=2026, venue="ACL",
+                 abstract="We study temporal drift.", paper_url="https://aclanthology.org/p6"),
         ]
         self.save(self.papers, raw)
         self.cli(0, SCOUT, "--offline-input", self.papers, "--out", self.project)
         exported = json.loads((self.project / "papers_v1.0001.json").read_text(encoding="utf-8"))
-        p_by_title = {p["title"]: p for p in exported["papers"]}
-        p1, p2 = p_by_title["RainVision One"], p_by_title["RainVision Two"]
-        self.assertTrue(p1["id"].startswith("P") and p2["id"].startswith("P"))
-        self.assertNotEqual(p1["id"], p2["id"])
-        self.item[CURRENT] = [
-            paper(p1["id"], title="RainVision One", venue="CVPR", url="https://openaccess.thecvf.com/p1"),
-            paper(p2["id"], title="RainVision Two", venue="ICLR", url="https://openreview.net/forum?id=p2"),
+        by_t = {p["title"]: p for p in exported["papers"]}
+        pairs = [
+            (by_t["RainVision One"], "CVPR", "https://openaccess.thecvf.com/p1"),
+            (by_t["RainVision Two"], "ICLR", "https://openreview.net/forum?id=p2"),
+            (by_t["RainVision Three"], "ICML", "https://proceedings.mlr.press/p3"),
+            (by_t["RainVision Four"], "ECCV", "https://eccv.ecva.net/p4"),
+            (by_t["RainVision Five"], "NeurIPS", "https://proceedings.neurips.cc/p5"),
+            (by_t["RainVision Six"], "ACL", "https://aclanthology.org/p6"),
         ]
+        for idx, it in enumerate(self.data["painpoint_verdicts"]):
+            a, va, ua = pairs[idx * 2]
+            b, vb, ub = pairs[idx * 2 + 1]
+            it[CURRENT] = [
+                paper(a["id"], title=a["title"], venue=va, url=ua),
+                paper(b["id"], title=b["title"], venue=vb, url=ub),
+            ]
         with self.report.open("a", encoding="utf-8") as stream:
-            stream.write(f"\nPP-01：雨天的路标会被误读（[{p1['id']}], [{p2['id']}]）。\n")
+            stream.write(f"\nPP-01（[{pairs[0][0]['id']}]）、PP-02（[{pairs[2][0]['id']}]）、PP-03（[{pairs[4][0]['id']}]）。\n")
         result = self.audit(0, "--check-plain-language", "--verdict", self.verdict,
                             "--papers-json", self.project / "papers_v1.0001.json",
                             "--bib", self.project / "references_v1.0001.bib")
-        self.assertEqual(result["citations"]["json_papers"], 2)
-        self.assertEqual(result["citations"]["bib_survey_ids"], 2)
+        self.assertEqual(result["citations"]["json_papers"], 6)
+        self.assertEqual(result["citations"]["bib_survey_ids"], 6)
+        self.assertEqual(result["review"]["core_painpoint_count"], 3)
         self.assertEqual(result["review"]["effective_decision"], READY)
 
     def test_custom_anchor_and_reload(self):
@@ -587,12 +719,10 @@ class AuditTests(OfflineCase):
         empty_bib.write_text("", encoding="utf-8")
         res_bib = self.audit(1, "--papers-json", self.papers, "--bib", empty_bib)
         self.assertIn("empty_bib_file", res_bib["citations"]["issues"])
-        # Fully commented-out BibTeX must ALSO fail as empty!
         commented_bib = self.root / "commented.bib"
         commented_bib.write_text("% @article{a2026,\n%   note = {Survey ID: P01},\n% }\n", encoding="utf-8")
         res_comm = self.audit(1, "--papers-json", self.papers, "--bib", commented_bib)
         self.assertIn("empty_bib_file", res_comm["citations"]["issues"])
-        # Explicit [P1] citation when only P2/P3 exist must be flagged as orphan!
         p23_papers = self.root / "p23.json"
         self.save(p23_papers, [{"id": "P2", "bibtex_key": "k2"}, {"id": "P3", "bibtex_key": "k3"}])
         p23_bib = self.root / "p23.bib"
@@ -601,7 +731,6 @@ class AuditTests(OfflineCase):
         res_p1 = self.audit(1, "--papers-json", p23_papers, "--bib", p23_bib)
         self.assertIn("orphan_paper_ids", res_p1["citations"]["issues"])
         self.assertIn("P1", str(res_p1["citations"]["issues"]["orphan_paper_ids"]))
-        # Remove all user-facing markdown deliverables -> must fail under --check-plain-language or --verdict
         self.report.unlink()
         res_empty = self.audit(1, *self.flags)
         self.assertIn("missing_deliverable_reports", res_empty)
@@ -633,17 +762,18 @@ class AuditTests(OfflineCase):
         self.assertIn("verdict_alignment", errors)
 
     def test_optional_flags_are_independent(self):
-        self.report.write_text("旧版报告 PP-01", encoding="utf-8")
+        self.report.write_text("旧版报告 PP-01 PP-02 PP-03", encoding="utf-8")
         self.audit(0, "--verdict", self.verdict)
         self.audit(1, "--check-plain-language")
         self.report.write_text(SURVEY.replace("PP-01", "其他"), encoding="utf-8")
         self.audit(1, "--verdict", self.verdict)
         self.audit(0, "--check-plain-language")
 
-    def test_thresholds_and_text_output(self):
+    def test_thresholds_and_core_count_forwarding(self):
         self.audit(1, *self.flags, "--strict-ccf-a")
         self.audit(1, *self.flags, "--min-2026-formal", 3)
         self.audit(1, *self.flags, "--anchor-year", 2027)
+        self.audit(1, *self.flags, "--min-core-painpoints", 4, "--max-core-painpoints", 4)
         text = self.cli(0, AUDIT, "--project-dir", self.project, *self.flags)
         self.assertIn(READY, text)
         self.assertIn(self.report.name, text)

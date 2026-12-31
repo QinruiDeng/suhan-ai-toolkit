@@ -140,7 +140,7 @@ def validate_verdict(data):
     check_keys(data, "schema_version version topic reviewed_at anchor_year target_venue_tier target_venues "
                "niche_subfield_exemption painpoint_verdicts specialists dimension_scores aggregate_score "
                "hard_vetoes_triggered top_venue_sufficiency")
-    field(data, "schema_version", str, choices=("1.6",))
+    schema_ver = field(data, "schema_version", str, choices=("1.6", "1.7"))
     require(re.fullmatch(r"v[1-9]\d*\.\d{4}", field(data, "version", str)), "version")
     field(data, "topic", str)
     field(data, "reviewed_at", str)
@@ -161,9 +161,12 @@ def validate_verdict(data):
     seen_painpoint_ids = set()
     for i, item in enumerate(items):
         path = f"painpoint_verdicts[{i}]."
-        check_keys(item, "painpoint_id title one_sentence_plain_summary supporting_2026_formal_papers "
-                   "supporting_prior_formal_papers still_alive_in_2026 anti_solved_summary publishable_in_top_venue "
-                   "intro_hook_en intro_hook_zh significance_rating item_decision rationale_plain", path)
+        check_keys(item, "painpoint_id title one_sentence_plain_summary paper_style_explanation "
+                   "supporting_2026_formal_papers supporting_prior_formal_papers still_alive_in_2026 "
+                   "anti_solved_summary publishable_in_top_venue intro_hook_en intro_hook_zh "
+                   "significance_rating item_decision rationale_plain", path)
+        if schema_ver == "1.7" or "paper_style_explanation" in item:
+            field(item, "paper_style_explanation", str, path, minimum=30)
         if "intro_hook_zh" in item:
             field(item, "intro_hook_zh", str, path, minimum=0)
         for key, minimum in (("painpoint_id", 1), ("title", 1), ("one_sentence_plain_summary", 8),
@@ -209,11 +212,14 @@ def validate_verdict(data):
         require(veto in VETOES, "hard_vetoes_triggered")
     top = field(data, "top_venue_sufficiency", dict)
     path = "top_venue_sufficiency."
-    check_keys(top, "sufficient_for_top_venue recommended_tier decision storyline_advice plain_language_verdict next_actions", path)
+    check_keys(top, "sufficient_for_top_venue recommended_tier decision storyline_advice "
+               "paper_intro_motivation_zh plain_language_verdict next_actions", path)
     field(top, "sufficient_for_top_venue", bool, path)
     field(top, "recommended_tier", str, path, choices=TIERS)
     field(top, "decision", str, path, choices=(READY, REFRAME, INSUFFICIENT))
     field(top, "storyline_advice", str, path, minimum=15)
+    if schema_ver == "1.7" or "paper_intro_motivation_zh" in top:
+        field(top, "paper_intro_motivation_zh", str, path, minimum=40)
     field(top, "plain_language_verdict", str, path, minimum=15)
     strings(top, "next_actions", path, nonempty=True)
 
@@ -292,12 +298,15 @@ def verify_papers(papers, year, index, painpoint, errors, exclude=None):
     return dict(ids=valid_ids, titles=valid_titles, urls=valid_urls)
 
 
-def evaluate_review(verdict, papers=None, anchor_year=2026, min_2026_formal=2, strict_ccf_a=False):
+def evaluate_review(verdict, papers=None, anchor_year=2026, min_2026_formal=2, strict_ccf_a=False,
+                    min_core_painpoints=3, max_core_painpoints=4):
     """输入为已校验的裁决及可选的论文编号索引。"""
     if anchor_year < 2026:
         raise ValueError("anchor_year 必须 >= 2026")
     if min_2026_formal < 2:
         raise ValueError("min_2026_formal 标准门槛不得低于 2（小众方向须在 JSON 中显式举证豁免）")
+    if not (3 <= min_core_painpoints <= max_core_painpoints <= 4):
+        raise ValueError("核心痛点数量门槛必须锁定在 3–4 个范围内（3 <= min <= max <= 4）")
 
     errors = []
     vetoes = set(verdict["hard_vetoes_triggered"])
@@ -326,9 +335,34 @@ def evaluate_review(verdict, papers=None, anchor_year=2026, min_2026_formal=2, s
         errors.append("niche_subfield_exemption 开启时须提供不少于 10 字的 justification 与非空 applicable_painpoint_ids")
 
     core = core_items(verdict)
+    seen_core_titles = set()
+    seen_core_summaries = set()
     if not core:
         vetoes.add(VETO_SIGNIFICANCE)
         errors.append("没有 KEEP_CORE 痛点")
+    else:
+        for item in core:
+            pid = item["painpoint_id"]
+            nt = norm_key(item["title"])
+            ns = norm_key(item["one_sentence_plain_summary"])
+            if (nt and nt in seen_core_titles) or (ns and ns in seen_core_summaries):
+                vetoes.add(VETO_SIGNIFICANCE)
+                errors.append(f"{pid}：与已有核心痛点标题或一句话摘要重复，禁止复制痛点凑数量")
+            else:
+                if nt:
+                    seen_core_titles.add(nt)
+                if ns:
+                    seen_core_summaries.add(ns)
+        if len(core) < min_core_painpoints:
+            errors.append(
+                f"保留核心痛点仅 {len(core)} 个，少于规定的 {min_core_painpoints}–{max_core_painpoints} 个顶会痛点数量，"
+                f"请继续深挖 {anchor_year} 年正式顶会论文补足"
+            )
+        elif len(core) > max_core_painpoints:
+            errors.append(
+                f"保留核心痛点达 {len(core)} 个，超过 {min_core_painpoints}–{max_core_painpoints} 个上限，"
+                "请合并同类项或降级次要痛点以防故事散架"
+            )
     for item in core:
         pid = item["painpoint_id"]
         current = verify_papers(item["supporting_2026_formal_papers"], anchor_year, papers, pid, errors)
@@ -368,35 +402,39 @@ def evaluate_review(verdict, papers=None, anchor_year=2026, min_2026_formal=2, s
             decision = INSUFFICIENT
         else:
             decision = REFRAME
-    return dict(ok=not errors, anchor_year=anchor_year, aggregate_score=total, threshold=threshold,
+    return dict(ok=not errors, anchor_year=anchor_year, core_painpoint_count=len(core),
+                aggregate_score=total, threshold=threshold,
                 effective_decision=decision, hard_vetoes_triggered=effective_vetoes, errors=errors)
 
 
-APPENDIX = re.compile(r"附录|appendix|技术对照|术语对照", re.I)
+APPENDIX = re.compile(r"^(?:[\d一二三四五六七八九十]+[、.\s]*)?(?:附录|appendix|技术对照|术语对照)\b", re.I)
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([^\s]*)")
 JARGON = re.compile(r"(?<![A-Za-z0-9_])(?:VETO_[A-Z0-9_]+|" + "|".join((
     READY, REFRAME, INSUFFICIENT, *TIERS, *ROLES, "KEEP_CORE", "DOWNGRADE_OR_MERGE", "DROP",
     "aggregate_score", "sufficient_for_top_venue", "top_venue_sufficiency", "painpoint_verdicts",
+    "paper_style_explanation", "paper_intro_motivation_zh", "publishable_in_top_venue",
     "supporting_2026_formal_papers", "still_alive_in_2026", "anti_solved_summary",
     "hard_vetoes_triggered", "dimension_scores", "niche_subfield_exemption",
     "audit-painpoints", "audit-oss-solutions", "audit_painpoints", "audit_oss_solutions",
 )) + r")(?![A-Za-z0-9_])")
+MD_UNDERLINE_BOLD = re.compile(r"__(.+?)__")
 PLAIN = re.compile(r"大白话|通俗|直白|人话|白话|简单来说|直观理解|意思就是")
+PAPER_STYLE_CUE = re.compile(r"论文级通俗|论文通俗|论文般通俗|顶会论文.{0,8}通俗|论文引言|顶会引言|Introduction")
 NEGATED_PLAIN = re.compile(
     r"(?:没|没有|缺|缺少|未|无|不含|不带|不要|不必|不提供|未提供|未附).{0,4}(?:大白话|通俗|直白|人话|白话|简单来说|直观理解|意思就是)|"
     r"(?:大白话|通俗|直白|人话|白话|简单来说|直观理解|意思就是).{0,4}(?:缺失|缺乏|不足|为空|待补|未写|未提供|没有)"
 )
 POSITIVE = re.compile(
-    r"足以(?:支撑|支持)?(?:发表|冲击|投|冲|发|上)?(?:一篇)?(?:目标)?(?:顶会|顶刊)|"
+    r"足以(?:支撑|支持)?(?:发表|冲击|冲刺|投|冲|发|上)?(?:一篇)?(?:目标)?(?:CCF-?[AB])?(?:顶会|顶刊)|"
     r"(?:直接|可以|同意|建议|准予|通过|予以)放行|(?:裁决|结论)[：:]放行|"
-    r"(?:可以|能|够)(?:直接)?(?:投|发|上|冲)(?:一篇)?(?:顶会|顶刊)|"
+    r"(?:可以|能|够)(?:直接)?(?:投|发|上|冲)(?:一篇)?(?:CCF-?[AB])?(?:顶会|顶刊)|"
     r"建议(?:直接)?进入实验(?:阶段)?"
 )
 NEGATED_POS = re.compile(r"(?:不|未|无|不能|无法|拒绝|禁止|不可|不应|不建议|暂不|尚难|是否|能否|够不|可否)"
                          r"(?:再|予以|直接|认为|说|认定|判定为|可以|支持|建议|立即|算)*$")
 NEGATIVE_VERDICT = re.compile(
-    r"(?:暂)?不足以(?:支撑|支持)?(?:发表|冲击|投|冲|发|上)?(?:一篇)?(?:目标)?(?:顶会|顶刊)|"
+    r"(?:暂)?不足以(?:支撑|支持)?(?:发表|冲击|冲刺|投|冲|发|上)?(?:一篇)?(?:目标)?(?:CCF-?[AB])?(?:顶会|顶刊)|"
     r"打回重挖|(?:暂不|不予|禁止|拒绝)放行|暂不够顶会|建议(?:打回)?重挖|不建议进入实验|结论[：:]不通过"
 )
 CONDITIONAL_PREFIX = re.compile(
@@ -443,7 +481,8 @@ def parse_markdown(text):
         if heading:
             headings.append(heading[2])
         prose.append((num, line))
-        for match in JARGON.finditer(line):
+        jargon_line = MD_UNDERLINE_BOLD.sub(r" \1 ", line)
+        for match in JARGON.finditer(jargon_line):
             errors.append(f"internal_jargon_leak: L{num} {match[0]}")
         if heading:
             continue
@@ -540,6 +579,17 @@ def check_report(report, report_type="auto", verdict=None, papers=None, anchor_y
         for section, patterns in required_sections(report_type, anchor_year).items():
             if not any(all(re.search(p, h) for p in patterns) for h in headings):
                 errors.append(f"required_plain_sections: 缺少「{section}」")
+        body_lines = [line.strip() for _, line in prose if not HEADING.match(line)]
+        has_paper_prose = any(
+            len(re.sub(r"\s+", "", line)) >= 18 and PAPER_STYLE_CUE.search(line)
+            for line in body_lines
+        )
+        if not has_paper_prose:
+            errors.append("paper_style_explanation_missing: 正文（非标题）缺少实质性的论文级通俗解释或顶会引言动机串联段落")
+        if verdict is not None:
+            substantive_chars = sum(len(re.sub(r"\s+", "", line)) for line in body_lines)
+            if substantive_chars < 60:
+                errors.append("paper_style_explanation_missing: 正文实质性解释内容过短，不能仅靠标题和编号过检")
     else:
         errors = []
     if verdict is not None:
@@ -547,10 +597,10 @@ def check_report(report, report_type="auto", verdict=None, papers=None, anchor_y
     return dict(ok=not errors, report=str(path), report_type=report_type, errors=errors)
 
 
-def positive_int(value):
+def core_count_arg(value):
     result = int(value)
-    if result < 1:
-        raise argparse.ArgumentTypeError("必须为正整数")
+    if result not in (3, 4):
+        raise argparse.ArgumentTypeError("核心痛点数量门槛必须为 3 或 4（严格锁定 3–4 个核心痛点）")
     return result
 
 
@@ -575,6 +625,8 @@ def main(argv=None):
     review.add_argument("--verdict", type=Path, required=True)
     review.add_argument("--anchor-year", type=anchor_year_arg, default=2026)
     review.add_argument("--min-2026-formal", type=min_formal_arg, default=2)
+    review.add_argument("--min-core-painpoints", type=core_count_arg, default=3)
+    review.add_argument("--max-core-painpoints", type=core_count_arg, default=4)
     review.add_argument("--strict-ccf-a", action="store_true")
     report = commands.add_parser("check-report")
     report.add_argument("--report", type=Path, required=True)
@@ -589,7 +641,11 @@ def main(argv=None):
         verdict = load_verdict(args.verdict) if args.verdict else None
         papers = load_papers(args.papers_json) if args.papers_json else None
         if args.command == "evaluate-review":
-            result = evaluate_review(verdict, papers, args.anchor_year, args.min_2026_formal, args.strict_ccf_a)
+            result = evaluate_review(
+                verdict, papers, args.anchor_year, args.min_2026_formal, args.strict_ccf_a,
+                min_core_painpoints=args.min_core_painpoints,
+                max_core_painpoints=args.max_core_painpoints,
+            )
         else:
             result = check_report(args.report, args.report_type, verdict, papers=papers, anchor_year=args.anchor_year)
         code = 0 if result["ok"] else 1

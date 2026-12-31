@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "顶会痛点审稿人委员会裁决 v1.6",
+  "title": "顶会痛点审稿人委员会裁决 v1.7",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -9,7 +9,7 @@
     "dimension_scores", "aggregate_score", "hard_vetoes_triggered", "top_venue_sufficiency"
   ],
   "properties": {
-    "schema_version": { "const": "1.6" },
+    "schema_version": { "enum": ["1.6", "1.7"], "default": "1.7" },
     "version": { "type": "string", "pattern": "^v[1-9]\\d*\\.\\d{4}$" },
     "topic": { "type": "string", "minLength": 1 },
     "reviewed_at": { "type": "string", "format": "date-time" },
@@ -105,8 +105,26 @@
           "enum": ["READY_FOR_TOP_VENUE", "NEEDS_REFRAMING_OR_EVIDENCE", "INSUFFICIENT_FOR_TOP_VENUE"]
         },
         "storyline_advice": { "type": "string", "minLength": 15 },
+        "paper_intro_motivation_zh": {
+          "type": "string",
+          "minLength": 40,
+          "description": "v1.7 必填：把 3–4 个核心痛点按因果/递进逻辑串成一段可直接改写进顶会引言的通俗中文动机段。"
+        },
         "plain_language_verdict": { "type": "string", "minLength": 15 },
         "next_actions": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    }
+  },
+  "if": { "properties": { "schema_version": { "const": "1.7" } } },
+  "then": {
+    "properties": {
+      "painpoint_verdicts": {
+        "items": {
+          "required": ["paper_style_explanation"]
+        }
+      },
+      "top_venue_sufficiency": {
+        "required": ["paper_intro_motivation_zh"]
       }
     }
   },
@@ -138,6 +156,11 @@
         "painpoint_id": { "type": "string", "minLength": 1, "examples": ["PP-01"] },
         "title": { "type": "string", "minLength": 1 },
         "one_sentence_plain_summary": { "type": "string", "minLength": 8 },
+        "paper_style_explanation": {
+          "type": "string",
+          "minLength": 30,
+          "description": "v1.7 必填：用顶会论文引言般通俗易懂的中文，连贯讲清痛点的具体失败画面、2026 现有方法为何仍失效及造成的后果。"
+        },
         "supporting_2026_formal_papers": {
           "type": "array",
           "items": { "$ref": "#/$defs/paper_ref" },

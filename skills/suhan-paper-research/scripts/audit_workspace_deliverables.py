@@ -152,6 +152,8 @@ def main(argv=None):
     parser.add_argument("--verdict", type=Path)
     parser.add_argument("--anchor-year", type=research_gate.anchor_year_arg, default=2026)
     parser.add_argument("--min-2026-formal", type=research_gate.min_formal_arg, default=2)
+    parser.add_argument("--min-core-painpoints", type=research_gate.core_count_arg, default=3)
+    parser.add_argument("--max-core-painpoints", type=research_gate.core_count_arg, default=4)
     parser.add_argument("--strict-ccf-a", action="store_true")
     parser.add_argument("--json", action="store_true", help="Output structured JSON")
     args = parser.parse_args(argv)
@@ -189,8 +191,11 @@ def run_audit(args):
     verdict = research_gate.load_verdict(args.verdict.expanduser()) if args.verdict else None
     papers_index = research_gate.load_papers(papers_path) if (papers_path and verdict) else None
     if verdict:
-        review = research_gate.evaluate_review(verdict, papers_index, args.anchor_year,
-                                               args.min_2026_formal, args.strict_ccf_a)
+        review = research_gate.evaluate_review(
+            verdict, papers_index, args.anchor_year, args.min_2026_formal, args.strict_ccf_a,
+            min_core_painpoints=args.min_core_painpoints,
+            max_core_painpoints=args.max_core_painpoints,
+        )
     if args.check_plain_language or verdict:
         for md in active_markdown(project_dir):
             if md.name.lower() in ("readme.md", "changelog.md"):

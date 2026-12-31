@@ -1,6 +1,6 @@
-# 独立顶会痛点审稿人委员会协议（v1.6）
+# 独立顶会痛点审稿人委员会协议（v1.7）
 
-终审必须当面回答 **“调研出的痛点是否足以支撑发一篇目标顶会或顶刊论文？适合什么档次？为什么？”** 先给结论，再指出决定结论的证据、最强反例和下一步。放行只说明选题值得进入实验，不能承诺录用。
+终审必须当面回答 **“调研出的 3–4 个核心痛点是否足以支撑发一篇目标顶会或顶刊论文？适合什么档次？为什么？”** 先给结论，再指出决定结论的证据、最强反例和下一步。放行只说明选题值得进入实验，不能承诺录用。
 
 ## 1. 两阶段独立盲审
 
@@ -17,12 +17,13 @@
 
 **阶段二，领域主席（AC）仲裁。** 收齐四份后才揭示分歧。主席独立回查有争议的原文、版本、代码和日志，逐条裁去留，再审保留项能否构成一篇论文。分歧写清采信哪条证据及原因，证据不足就退回补查，不以多数票或平均分消除否决。主席负责第五维、最终五维定分、六项红线、总评和两份同版报告，不加入四人数组。更改主张或补证后用新版本重新盲审，保留原裁决。
 
-## 2. 2026 核心痛点的四条硬准入标准
+## 2. 3–4 个 2026 核心痛点的五条硬准入标准
 
+0. **数量与主线聚焦（3–4 个核心痛点硬门槛）。** 最终保留的核心痛点（`KEEP_CORE`）默认必须控制在 **3–4 个**（`--min-core-painpoints 3 --max-core-painpoints 4`），恰好对应一篇顶会论文引言中 3–4 个层层递进的问题支柱。少于 3 个说明调研深度或问题拆解不足，门控路由为“需补强”并要求继续深挖 2026 论文补齐；超过 4 个说明痛点过于零碎，容易导致论文故事散架，须合并同类项或将次要痛点降级至 3–4 个。
 1. **正式论文正文确有实证。** 每条默认 ≥ 2 篇不同的、经官方核验的 2026 正式顶会/顶刊论文。逐篇核对官方录用名录、论文集或出版商页面，记录题名、正式年份、会刊及档次、官方链接、正文表号或局限与失败分析段落、任务条件、指标和数据。按工作去重，同一稿不同版本只算一次。仅摘要、二手转述、非目标层级和本地复现均不能凑数。有本地日志时逐样本交叉核对，区分协议限制与真实错误。
    - 极小众细分方向须显式开启 `niche_subfield_exemption.enabled`，在 `justification` 中用至少 10 字写明检索范围、命中情况和稀缺依据，并在 `applicable_painpoint_ids` 中逐条点名适用该豁免的痛点编号（严禁一条举证让其他痛点搭便车）。经主席复核后，仅被点名的核心痛点可放宽至 ≥ 1 篇 2026 正式 + ≥ 1 篇 2025 正式（且两篇均须为顶会/顶刊档次，不含 `Other` 或 Workshop/在审稿），后者放入 `supporting_prior_formal_papers`。未举证或未被点名不放宽，其他年份不能顶替。**0 篇 2026 正式论文或未达适用篇数一律触发 `VETO_NO_2026_FORMAL_SUPPORT` 一票否决**，不得跨痛点平摊。
 2. **2026 存活反证查新。** 主动找能推翻选题的结果。记录截止日、检索源、检索词、最接近的 2026 正式工作及最新预印本。对齐任务、数据划分、观测、预算和指标，逐项说明已解范围、剩余失败与证据。只在不同条件下有效就收窄主张，重查证据。完全解决或同一贡献已被抢先就淘汰。查不到原文或仅未搜到对手，不能断言仍然存在。
-3. **能写进顶会 Introduction（引言）。** 用一句话交代谁在什么条件下遇到什么可测损失、现有机制为何受限、要检验什么假设。给出中英立意锚点句及最小推翻实验，排除代码错误、评测定义和纯换基础模型。多条痛点要能由同一假设串起，说明各自是成因、症状还是后果。
+3. **能用论文级通俗语言写进顶会 Introduction（引言）。** 既不堆砌晦涩黑话，也不写轻佻口水话，而是采用 CVPR/ICLR/NeurIPS 优秀论文引言那样“外行听得懂、内行找不出毛病”的学术通俗叙述：每条痛点须在 `paper_style_explanation`（≥30 字）中连贯交代“具体出错画面 → 2026 现有方法做到了哪一步、为何仍受限 → 造成的可测损失”，并附中英立意锚点句及最小推翻实验，排除代码错误、评测定义和纯换基础模型。3–4 条核心痛点须在 `paper_intro_motivation_zh`（≥40 字）中串成一段连贯可读的论文引言通俗动机段，讲明各自是成因、症状还是后果。
 4. **2026 预印本硬隔离。** 作者自述、在审稿、未获官方证实的上传版本仅进撞车预警区。不得进入两组正式论文数组、正式篇数或正式开源入选表。它们可以推翻新颖性，不能补足正面证据。转为正式发表后须核对正式版本的实际表格再计数。
 
 ### 逐条形成可复核裁决
@@ -66,7 +67,7 @@
 
 | 裁决 | 必须满足的条件 | 后续处理 |
 | --- | --- | --- |
-| `READY_FOR_TOP_VENUE` | 有合格核心主线，**0 项否决 + 总分 ≥ 80 + 五个单维均 ≥ 7.0 + `sufficient_for_top_venue == true`**。CCF-A 推荐 ≥ 85，启用 `--strict-ccf-a` 时 ≥ 85 为硬门槛 | 根据证据推荐 `CCF_A_TOP_VENUE` 或 `CCF_B_OR_DOMAIN_TOP`，门控核验通过后进入实验 |
+| `READY_FOR_TOP_VENUE` | 保留核心痛点数达 **3–4 个**（`3 <= len(KEEP_CORE) <= 4`）且构成统一主线，**0 项否决 + 总分 ≥ 80 + 五个单维均 ≥ 7.0 + `sufficient_for_top_venue == true`**。CCF-A 推荐 ≥ 85，启用 `--strict-ccf-a` 时 ≥ 85 为硬门槛 | 根据证据推荐 `CCF_A_TOP_VENUE` 或 `CCF_B_OR_DOMAIN_TOP`，门控核验通过后进入实验 |
 | `NEEDS_REFRAMING_OR_EVIDENCE` | 尚有可检验的剩余问题，但证据、分数、故事线或可行性仍需补强，充分性为假 | 暂不放行，写清补哪篇、合并哪条、什么结果可复审 |
 | `INSUFFICIENT_FOR_TOP_VENUE` | 触发任意一项硬红线（含核心痛点未达适用 2026 正式论文篇数）、重算总分 `< 65.0`、核心立意被推翻、无合格核心痛点，或主席已明确裁定不足以发顶会（确定性门控不会将已声明的 `INSUFFICIENT_FOR_TOP_VENUE` 降格为需补强），充分性为假 | 暂不放行，指出应放弃的假设和可重查的切口 |
 
@@ -90,7 +91,8 @@ bash ~/.local/bin/ask-sol --review --effort high --ephemeral \
 python3 scripts/research_gate.py evaluate-review \
   --verdict "<painpoint_review_verdict_v1.xxxx.json>" \
   --papers-json "<papers_v1.xxxx.json>" \
-  --anchor-year 2026 --min-2026-formal 2 --json
+  --anchor-year 2026 --min-2026-formal 2 \
+  --min-core-painpoints 3 --max-core-painpoints 4 --json
 
 python3 scripts/research_gate.py check-report \
   --report "<survey_report_or_brief_v1.xxxx.md>" \
@@ -116,7 +118,8 @@ python3 scripts/research_gate.py check-report --report-type review \
 | `INSUFFICIENT_FOR_TOP_VENUE` | 当前痛点不足以支撑发顶会，建议重新找问题或换切口 |
 | `CCF_A_TOP_VENUE` / `CCF_B_OR_DOMAIN_TOP` / `NOT_READY_FOR_TOP_VENUE` | 够冲中国计算机学会推荐的 A 类会议或顶刊 / 更适合 B 类或领域顶会 / 暂未达到顶会门槛 |
 | `KEEP_CORE` / `DOWNGRADE_OR_MERGE` / `DROP` | 保留为主问题 / 作为次要问题或合并 / 淘汰并说明原因 |
-| `painpoint_verdicts` / `one_sentence_plain_summary` | 逐条说清哪里会出错、为什么留或删 |
+| `painpoint_verdicts` / `one_sentence_plain_summary` / `paper_style_explanation` | 逐条用论文引言般通俗易懂的语言说清哪里会出错、2026 方法为何仍失效、为什么留或删 |
+| `paper_intro_motivation_zh` | 把 3–4 个核心痛点连贯串成一段可直接改写进顶会引言的通俗中文动机段 |
 | `supporting_2026_formal_papers` / `supporting_prior_formal_papers` | 2026 年正式论文证明了什么，往年证据另列 |
 | `still_alive_in_2026` / `anti_solved_summary` | 最新工作已经解决哪部分，什么情况下还会失败 |
 | `publishable_in_top_venue` / `significance_rating` | 单看这条够不够重要，分量打几分 |

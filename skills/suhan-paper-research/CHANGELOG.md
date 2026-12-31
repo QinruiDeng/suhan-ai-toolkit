@@ -1,3 +1,43 @@
+# v1.7 — 2026-12-31
+
+针对**「每次调研精准产出 3–4 个 2026 核心痛点」**与**「用顶会论文引言般通俗易懂的语言解释痛点」**两项核心体验需求，发布 **Suhan Paper Research（`v1.7`）**（旧版 `v1.6` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-research-v1.6-backup/`，门控脚本 100% 向后兼容 `v1.6` 裁决 JSON）：
+
+- **3–4 个核心痛点数量门控（不多不少，撑起完整顶会主线）**：
+  - 在 [SKILL.md](SKILL.md)、[references/painpoint_reviewer_protocol.md](references/painpoint_reviewer_protocol.md)、[references/output_template.md](references/output_template.md) 与 [scripts/research_gate.py](scripts/research_gate.py) 中固化 **3–4 个核心痛点**硬标准（`--min-core-painpoints 3 --max-core-painpoints 4`）：保留核心痛点少于 3 条则提示继续深挖 2026 论文补足，超过 4 条则提示合并/降级防故事散架，均路由至需补强/重塑而不盲目放行。
+- **「顶会论文级通俗易懂解释」四步叙事与连贯引言串联段**：
+  - 明确区分晦涩黑话与轻佻口水话，确立 **CVPR / ICLR / NeurIPS 优秀论文引言（Introduction）级通俗叙述**：每条痛点按「一句话大白话定位（≤35 字）→ 论文图 1 级别出错画面 → 一段连贯通俗的论文级解释（讲清 2026 现有方法进展、失效因果与实测后果，可直接改写进顶会引言）→ 2026 顶会证据与反证查新 → 中英引言立意句」书写，并在末尾附一段 **3–4 个痛点环环相扣的论文引言通俗串联段**。
+  - 升级 [templates/painpoint-review-verdict.schema.json](templates/painpoint-review-verdict.schema.json)（支持 `schema_version: "1.7"` 兼容 `"1.6"`）：在 `v1.7` 强制每条痛点包含 `paper_style_explanation`（≥30 字论文级通俗解释段），并在 `top_venue_sufficiency` 强制包含 `paper_intro_motivation_zh`（≥40 字 3–4 痛点连贯论文引言串联段）。
+  - 升级 [scripts/research_gate.py](scripts/research_gate.py)（`check-report` 自动检查论文级通俗解释板块与 3–4 核心痛点覆盖）、[scripts/paper_scout.py](scripts/paper_scout.py)（通俗骨架内置 3–4 痛点与论文级通俗解释占位区）、[scripts/audit_workspace_deliverables.py](scripts/audit_workspace_deliverables.py)（透传 `--min-core-painpoints` / `--max-core-painpoints`）与 59 项离线单元测试套件。
+
+---
+
+# v1.6 — 2026-12-31
+
+围绕**「2026 真实可发顶会的痛点 + 2026 正式顶会论文硬支撑」「独立顶会痛点审稿人委员会（正面回答痛点够不够发顶会）」「全通俗易懂中文输出与自动化门控」**三大核心升级，发布 **Suhan Paper Research（`v1.6`）**（旧版 `v1.5` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-research-v1.5-backup/`）：
+
+- **2026 真实痛点四条硬准入标准**：
+  - 强制每条保留的核心痛点必须同时满足：① 默认 **≥ 2 篇经官方名录/DOI 核验的 2026 正式顶会/顶刊论文**正文实证支撑（极小众细分方向经显式举证后最低放宽为 ≥ 1 篇 2026 正式 + ≥ 1 篇 2025 正式；**0 篇 2026 正式论文一票否决**，2026 arXiv 预印本仍严格隔离在撞车预警区）；② 必经 **2026 存活反证查新**（明确回答 2026 最新 SOTA 与预印本为何仍未解决它）；③ 具备可直接写进顶会 Introduction 的科学立意（配中英立意锚点句，剔除工程 Bug 与协议限制）；④ 结合本地基线日志交叉锚定。
+- **新增独立「顶会痛点审稿人委员会」终审体系**：
+  - 新增 [references/painpoint_reviewer_protocol.md](references/painpoint_reviewer_protocol.md)、机读 Schema [templates/painpoint-review-verdict.schema.json](templates/painpoint-review-verdict.schema.json) 与通俗中文报告模板 [templates/painpoint-review-report-template.md](templates/painpoint-review-report-template.md)。
+  - 设立 4 位独立盲态专职审稿官（2026 真实性与存活 / 顶会分量与故事天花板 / 新颖性边界与防撞车 / 可证伪与算力落地）+ 领域主席 AC，执行 **6 项一票否决硬红线** 与 **5 维百分制评分**，正面回答“调研痛点是否足以支撑发顶会”，并给出三档明确裁决、逐痛点去留、会刊档次分级与顶会 Introduction 故事线建议。
+- **面向用户的通俗中文表达铁律与全面模板升级**：
+  - 在 [SKILL.md](SKILL.md) 与 [references/output_template.md](references/output_template.md) 落地「人读大白话 MD」与「机读 JSON 契约」双层分离、内部标识人话翻译对照表、开篇 30 秒一页纸总览、痛点“一句话大白话 + 出错画面 + 2026 顶会证据”、术语即现即译、块级公式紧跟“大白话翻译这个公式”，禁止正文贴 `>25` 行原始 JSON 或裸露内部黑话。
+- **纯标准库自动化门控脚本与完整单测套件**：
+  - 新增 [scripts/research_gate.py](scripts/research_gate.py)（`evaluate-review` 确定性验真 2026 正式论文支撑、防预印本伪装、6 项硬红线与顶会充分性裁决；`check-report` 自动检查通俗度、零黑话、零超长 JSON、公式大白话翻译、必选章节与裁决对齐）。
+  - 向后兼容升级 [scripts/paper_scout.py](scripts/paper_scout.py)（新增 `--anchor-year 2026`、`anchor_year_stats` 与通俗报告骨架）与 [scripts/audit_workspace_deliverables.py](scripts/audit_workspace_deliverables.py)（新增 `--check-plain-language`、`--verdict`、`--anchor-year` 一站式串联门控）。
+  - 新增 [scripts/tests/test_research_v16.py](scripts/tests/test_research_v16.py) 离线纯标准库单元测试套件（55 项单测全通过，含两轮 `GPT-6.3-Astra` 只读终审全部挡上线项回归用例）。
+
+---
+
+# v1.5 — 2026-12-31
+
+面向冲刺 CCF-A 顶会的原创性把关需求，发布 **Suhan Paper Research（`v1.5`）**（旧版 `v1.4` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-research-v1.4-backup/`）：
+
+- **新增「原创性边界与反套壳/换基座预检」并升至 8 大审稿防拒底线**：
+  - 在 [SKILL.md](SKILL.md) 第 8 步决策卡与 [references/redteam_audit_protocol.md](references/redteam_audit_protocol.md) 第 6.2 节新增第 8 道防线：要求在开题调研阶段即对**最接近强基线前作**做出 3 维本质差异矩阵（严格区分「通用训练底座」vs「真正原创机理」）、审查核心创新的**算法耦合深度**（拒绝仅靠松散辅助头或纯推理后处理冲刺 CCF-A），并强制预留**同基座公平对照**剥离基座代差，与下游 `suhan-paper-experiment v1.2` 的 `VETO_INCREMENTAL_OR_DERIVATIVE` 硬闸门 1:1 衔接。
+
+---
+
 # v1.4 — 2026-12-30（原 v1.0004 统一版本号格式为 vX.Y）
 
 > 版本号规范对齐：将本 Skill 版本号由 `v1.0001–v1.0004` 统一规范为 `v1.1–v1.4`，与 `suhan-paper-writing`（`v3.4`）、`suhan-ppt-skill`（`v1.2`）、`suhan-cvpr-fig`（`v1.2`）保持一致；`paper_scout.py` 导出调研报告产物的 `v1.xxxx` 文件名版本规则维持不变。
