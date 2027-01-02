@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-ledger-entry.schema.json",
-  "title": "suhan-paper-experiment v1.3 · Hash-Chained Experiment Ledger Entry Schema (exp_hub/experiment_ledger.jsonl)",
-  "description": "Schema for each append-only JSONL record in exp_hub/experiment_ledger.jsonl (v1.3, 100% backward-compatible with v1.0/v1.1/v1.2; supports S2_full_ablation stage and optional full_training boolean). Canonical entry_sha256 is computed over json.dumps(obj_without_entry_sha256, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8').",
+  "title": "suhan-paper-experiment v1.4 · Hash-Chained Experiment Ledger Entry Schema (exp_hub/experiment_ledger.jsonl)",
+  "description": "Schema for each append-only JSONL record in exp_hub/experiment_ledger.jsonl (v1.4, 100% backward-compatible with v1.0/v1.1/v1.2/v1.3; supports S2_full_ablation stage and optional full_training boolean). Canonical entry_sha256 is computed over json.dumps(obj_without_entry_sha256, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8').",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,7 +35,7 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["1.0", "1.1", "1.2", "1.3"]
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4"]
     },
     "seq": {
       "type": "integer",

@@ -1,6 +1,6 @@
-# 写作与顶会/顶刊架构图下游交接契约（`suhan-paper-writing v3.4` & `suhan-cvpr-fig v1.2`，`v1.3`）
+# 写作与顶会/顶刊架构图下游交接契约（`suhan-paper-writing v3.4` & `suhan-cvpr-fig v1.2`，`v1.4`）
 
-> 本契约确保 `suhan-paper-experiment v1.3` 产出的 `<exp_workspace>/exp_hub/writing_handoff/` 交付包与下游 `suhan-paper-writing`（`v3.4`）及 `suhan-cvpr-fig`（`v1.2`）**1:1 零摩擦对接**，完整携带 `v1.3` 新增的**自研原创设计与数学解释溯源**、**痛点解决系列可视化透传（`painpoint_mechanism_visualizations[]`）**、**审稿人灵魂三问核验摘要**、**双备份多基座清单（`backbones[]`）**、**全量训练标记（`S2_full_ablation` / `full_training`）** 以及 **顶会与顶刊全会刊表格排版支持**，从源头彻底消除“实验数据缺项、缺少痛点可视化、表格自拆台、命名不一致、LaTeX 字体泄漏与编造数字”六大返工根源。Schema 见 [writing-handoff.schema.json](../templates/writing-handoff.schema.json)，导出与审计由 [exp_handoff.py](../scripts/exp_handoff.py) 与 [exp_gate.py](../scripts/exp_gate.py) 执行。
+> 本契约确保 `suhan-paper-experiment v1.4` 产出的 `<exp_workspace>/exp_hub/writing_handoff/` 交付包与下游 `suhan-paper-writing`（`v3.4`）及 `suhan-cvpr-fig`（`v1.2`）**1:1 零摩擦对接**，完整携带 `v1.4` 升级的 **双视角痛点解决可视化透传（`painpoint_mechanism_visualizations[]` 含 `viz_perspective` 与 `required_logging_hooks[]`）**、**实证模块故障诊断与真实性压倒效率审计摘要**、**自研原创设计与数学解释溯源**、**审稿人灵魂三问核验摘要**、**双备份多基座清单（`backbones[]`）**、**全量训练标记（`S2_full_ablation` / `full_training`）** 以及 **顶会与顶刊全会刊表格排版支持**，从源头彻底消除“实验数据缺项、缺少痛点可视化、表格自拆台、命名不一致、LaTeX 字体泄漏与编造数字”六大返工根源。模块实证诊断与双视角可视化细则见 [module-fault-diagnosis-protocol.md](module-fault-diagnosis-protocol.md)，Schema 见 [writing-handoff.schema.json](../templates/writing-handoff.schema.json)，导出与审计由 [exp_handoff.py](../scripts/exp_handoff.py) 与 [exp_gate.py](../scripts/exp_gate.py) 执行。
 
 ---
 
@@ -9,17 +9,17 @@
 ```text
 <exp_workspace>/
 ├── exp_hub/
-│   ├── experiment_charter.json              # 机读实验契约（v1.3：含双备份 backbones[]、自研数学公式、痛点可视化规划）
+│   ├── experiment_charter.json              # 机读实验契约（v1.4：含双备份 backbones[]、自研数学公式、故障诊断矩阵、真实性策略、双视角可视化与钩子）
 │   ├── experiment_ledger.jsonl              # 防篡改原始试次账本（含 S2_full_ablation 与 full_training 标志）
-│   ├── review_verdict_v1.xxxx.json          # 事后终审 PASS 机读裁决（含灵魂三问、可视化核验与顶会/顶刊 top_venue_readiness）
+│   ├── review_verdict_v1.xxxx.json          # 事后终审 PASS 机读裁决（含实证 module_fault_diagnosis[]、灵魂三问、双视角可视化核验与顶会/顶刊 top_venue_readiness）
 │   ├── experiment_review_report_v1.xxxx.md  # 面向用户的通俗中文审稿与顶会/顶刊评判报告（排除出 source.zip）
 │   └── writing_handoff/
 │       ├── experiment_handoff.json          # 主实证契约：最终基座+自研模块、三态证据清单、局限与负结果
 │       ├── module_registry.json             # 直接嵌入 writing_blueprint.json 的唯一模块命名表
 │       ├── table_blueprints.json            # 全部已通过六条表格红队预检的表格结构蓝图
-│       ├── figure_blueprints.json           # 对齐 7 类 viz_gap_signals、9 类顶会图规范与 painpoint_mechanism_visualizations[]
+│       ├── figure_blueprints.json           # 对齐 7 类 viz_gap_signals、9 类顶会图规范与双视角 painpoint_mechanism_visualizations[]（含 viz_perspective & required_logging_hooks）
 │       ├── cvpr_fig_fact_sheet.md           # suhan-cvpr-fig v1.2 Phase 0 五项事实表 + 符号表
-│       ├── EXPERIMENT-AUDIT.md              # 端到端数字溯源 + 自研原创性与数学/可视化映射 + 审稿人灵魂三问核验（排除出 source.zip）
+│       ├── EXPERIMENT-AUDIT.md              # 端到端数字溯源 + 真实性压倒效率审计 + 实证模块故障诊断摘要 + 自研原创与灵魂三问核验（排除出 source.zip）
 │       ├── tables/                          # 纯 booktabs 预渲染 LaTeX 片段（支持顶会与顶刊表题位置）
 │       ├── csv/                             # 从已验证账本派生的干净绘图 CSV（自动被 repo_analyzer 识别）
 │       └── figures/                         # 可选：plot_figures_optional.py 导出的零 CM 字体矢量 PDF/PNG
@@ -28,10 +28,10 @@
 ```
 
 - **自动发现卫生协同**：`suhan-paper-writing` 的 `repo_analyzer.py` 自动跳过 `tmp/` 与 `.ask-sol/`，并扫描含 `result|metric|score|eval|report` 路径的 `.csv`/`.json`/`.jsonl`；将最终干净数据落盘在 `exp_hub/writing_handoff/csv/*.csv` 且旧版统一移入 `tmp/suhan-paper-experiment/`，可保证下游 Stage 0 零误报精准摄取。
-- **`v1.3` 审计与交接增强**：
-  - `exp_handoff.py export` 与 `audit` 全面兼容 `schema_version: "1.3"`、`S2_full_ablation` 阶段、`full_training` 布尔溯源、`backbones[]`（`primary` / `backup` / `secondary` / `cross_backbone`）及终审 `top_venue_readiness`（含 `venue_type: "top_conference" | "top_journal" | "both"`）；
-  - 自动将契约中（根级或 `painpoint_targets[]` 内）的 `painpoint_visualization_plan[]` 透传写入 `figure_blueprints.json`（`painpoint_mechanism_visualizations[]`，含 `viz_id`、`viz_type`、`title`、`what_it_shows`、`solves_painpoint_proof`、`viz_gap_category`、`required_data_logs`），确保下游写作与绘图不会遗漏任何痛点机理可视化；
-  - 在 `EXPERIMENT-AUDIT.md` 中专节汇总 **自研原创性与数学/可视化映射 + 审稿人灵魂三问核验**、每组表格数字的全量训练状态、以及目标顶会/顶刊录用线结论（保持 `experiment_handoff.json` 顶层 Schema 100% 向后兼容）。
+- **`v1.4` 审计与交接增强**：
+  - `exp_handoff.py export` 与 `audit` 全面兼容 `schema_version: "1.4"`（向后兼容 `1.0`–`1.3`）、`S2_full_ablation` 阶段、`full_training` 布尔溯源、`backbones[]`（`primary` / `backup` / `secondary` / `cross_backbone`）及终审 `top_venue_readiness`（含 `venue_type: "top_conference" | "top_journal" | "both"`）；
+  - 自动将契约中（根级或 `painpoint_targets[]` 内）的 `painpoint_visualization_plan[]` 完整透传写入 `figure_blueprints.json`（`painpoint_mechanism_visualizations[]`，含 `viz_id`、`viz_type`、**`viz_perspective`（`dataset_processing` / `progressive_improvement` / `both`）**、**`required_logging_hooks[]`**、`title`、`what_it_shows`、`solves_painpoint_proof`、`viz_gap_category`、`required_data_logs`），确保下游写作与绘图兼顾“数据集处理过程”与“表现逐步变好”双视角；
+  - 在 `EXPERIMENT-AUDIT.md` 中专节汇总 **Authenticity vs. Efficiency 策略与妥协替换核查**、**Evidence-Based Module Fault Diagnosis 实证模块故障诊断摘要**、自研原创性与数学/双视角可视化映射、审稿人灵魂三问核验、每组表格数字的全量训练状态、以及目标顶会/顶刊录用线结论（保持 `experiment_handoff.json` 顶层 Schema 100% 向后兼容）。
 
 ---
 
@@ -94,20 +94,19 @@
 
 ---
 
-## 5. 实验图表蓝图、痛点解决系列可视化透传与零 Computer Modern 字体硬规
+## 5. 实验图表蓝图、双视角痛点解决可视化透传与零 Computer Modern 字体硬规
 
-`figure_blueprints.json` 需系统覆盖 `suhan-paper-writing` Stage 0 的 **7 类 `viz_gap_signals`**（`pareto_efficiency`、`ablation_breakdown`、`feature_or_attention_viz`、`failure_case_analysis`、`sensitivity_curve`、`scaling_or_convergence`、`qualitative_comparison`）、**9 类顶会/顶刊实验图规范**，以及 `v1.3` 新增的 **`painpoint_mechanism_visualizations[]`（痛点解决系列可视化）**：
+`figure_blueprints.json` 需系统覆盖 `suhan-paper-writing` Stage 0 的 **7 类 `viz_gap_signals`**（`pareto_efficiency`、`ablation_breakdown`、`feature_or_attention_viz`、`failure_case_analysis`、`sensitivity_curve`、`scaling_or_convergence`、`qualitative_comparison`）、**9 类顶会/顶刊实验图规范**，以及 `v1.4` 双视角增强的 **`painpoint_mechanism_visualizations[]`（痛点解决双视角可视化）**：
 
-### 5.1 痛点解决系列可视化交接规范（`painpoint_visualization_plan[]` → `figure_blueprints.json`）
+### 5.1 双视角痛点解决可视化交接规范（`painpoint_visualization_plan[]` → `figure_blueprints.json`）
 
-`exp_handoff.py export` 会自动收集契约根级与各 `painpoint_targets[]` 中的 `painpoint_visualization_plan[]`，透传至 `writing_handoff/figure_blueprints.json` 的 `painpoint_mechanism_visualizations[]`（每项携带 `viz_id`、`viz_type`、`title`、`what_it_shows`、`solves_painpoint_proof`、`viz_gap_category`、`required_data_logs`）：
+`exp_handoff.py export` 会自动收集契约根级与各 `painpoint_targets[]` 中的 `painpoint_visualization_plan[]`，完整透传至 `writing_handoff/figure_blueprints.json` 的 `painpoint_mechanism_visualizations[]`（每项携带 `viz_id`、`viz_type`、**`viz_perspective`**、**`required_logging_hooks[]`**、`title`、`what_it_shows`、`solves_painpoint_proof`、`viz_gap_category`、`required_data_logs`）：
 
-| 典型痛点可视化类型（`viz_type`） | 对应 `viz_gap_category` | 肉眼证明的核心痛点机理 |
-| :--- | :---: | :--- |
-| **改进前后注意力 / 显著图对比** | `feature_or_attention_viz` | 对比纯基座 vs. 完整 `Ours` 在同一样本上的关注焦点变化，直观证明定位漂移或漏检痛点已被修复 |
-| **特征空间 / 决策边界迁移图（t-SNE / UMAP）** | `feature_or_attention_viz` | 展示痛点难样本在隐空间中从混淆重叠区迁移至清晰可分决策区，直观印证数学对齐目标 |
-| **典型失败样本救回轨迹 / 案例对比** | `failure_case_analysis` / `qualitative_comparison` | 展示纯基座出错而 `Ours` 成功救回的关键步对比，并强制附 1 例真实残余失败案例支撑 Limitation |
-| **门控激活分布热图 / 反事实干预对比图** | `qualitative_comparison` / `ablation_breakdown` | 直观呈现门控只在痛点难例按需开启、在正常样本保持克制，且强制关闭/打乱即退回基座行为 |
+| 视角枚举（`viz_perspective`） | 典型痛点可视化类型（`viz_type`） | 对应 `viz_gap_category` | 肉眼证明的核心痛点机理与必须预埋的 `required_logging_hooks[]` |
+| :---: | :--- | :---: | :--- |
+| **`dataset_processing`**<br>（数据集如何被模型一步步处理） | **特征提纯与噪声抑制演化 / 注意力显著图对比 / 门控热图与潜空间迁移（t-SNE / UMAP）** | `feature_or_attention_viz` / `qualitative_comparison` | 拆开黑盒展示原始痛点样本经各部件处理前后的底噪抑制、注意力聚焦、门控按需开启与隐空间决策边界分离；钩子提前落盘注入点前后特征 `h_before`/`h_after`、注意力权重与门控标量 `g_t` |
+| **`progressive_improvement`**<br>（数据集表现如何一步步变好） | **完整全量消融阶梯跃升 / 逐样本净救回流转（`Failed → Fixed` vs `Passed → Broken`）/ 分桶误差 ECDF / 难例逐步救回轨迹序列（含 1 例残余失败案例）** | `ablation_breakdown` / `failure_case_analysis` / `qualitative_comparison` | 从结果侧铁证整个数据集及痛点切片随模块叠加逐步变好、无拆东墙补西墙，并诚实保留残余失败案例支撑 Limitation；钩子提前落盘逐 `sample_id` 成败标记、误差标量、难度分桶与逐步预测轨迹 |
+| **`both`**<br>（双视角联动） | **内部处理过程 + 分阶段输出逐步命中并排对比图** | `qualitative_comparison` | 左联内部特征/门控演化、右联逐步预测从翻车到命中；同步启用上述两类保存钩子 |
 
 ### 5.2 常规实验图表元数据与科学红线
 

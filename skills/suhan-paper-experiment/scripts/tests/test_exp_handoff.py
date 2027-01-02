@@ -928,6 +928,218 @@ class ExpHandoffTests(HandoffTestBase):
         self.assertTrue(out_rt["ok"])
         self.assertEqual(out_rt["caption_position"], "above")
 
+    # ------------------------------------------------------------------
+    # v1.4 Dual-Perspective Viz Hooks, Authenticity & Module Diagnosis Audit
+    # ------------------------------------------------------------------
+    def _seed_v14_hub_and_pass(self, *, with_compromises: bool = True) -> None:
+        self._write_charter(
+            schema_version="1.4",
+            experiment_mode="full_train_first",
+            authenticity_vs_efficiency_policy={
+                "authenticity_overrides_efficiency": True,
+                "efficiency_compromises": (
+                    [
+                        {
+                            "compromise_id": "EC-01",
+                            "shortcut_taken": "Pre-extracted feature cache during early smoke debug",
+                            "authenticity_risk": "Spatial pooling blurs small distant landmarks",
+                            "full_fidelity_resolution": "Replaced with end-to-end full training in S2/S4",
+                        }
+                    ]
+                    if with_compromises
+                    else []
+                ),
+            },
+            module_diagnostic_matrix=[
+                {
+                    "rule_id": "DIAG-01",
+                    "component_name": "CandidateProposer",
+                    "potential_failure_mode": "Oracle candidate ceiling drops",
+                    "diagnostic_probes_and_controls": ["oracle_ceiling", "backbone_cosine"],
+                    "expected_result_symptom": "Oracle ceiling < 40%",
+                    "identifiability_rule": "Isolates proposer from encoder",
+                    "targeted_fix_action": "Increase candidate resolution",
+                }
+            ],
+            painpoint_targets=[
+                {
+                    "painpoint_id": "PP-1",
+                    "description": "Long-horizon drift",
+                    "painpoint_visualization_plan": [
+                        {
+                            "viz_id": "VIZ-PP1-PROC",
+                            "viz_type": "attention_heatmap",
+                            "viz_perspective": "dataset_processing",
+                            "title": "Sample Feature Purification Flow",
+                            "what_it_shows": "Raw sample step-by-step feature denoising across encoder and gate",
+                            "solves_painpoint_proof": "Proves noisy background cues are suppressed before stopping decision",
+                            "required_data_logs": ["val_attn.pt"],
+                            "required_logging_hooks": ["hook_encoder_out", "hook_gate_mask"],
+                        }
+                    ],
+                }
+            ],
+            painpoint_visualization_plan=[
+                {
+                    "viz_id": "VIZ-PP1-PROG",
+                    "painpoint_id": "PP-1",
+                    "viz_type": "trajectory_comparison",
+                    "viz_perspective": "progressive_improvement",
+                    "title": "Progressive Net-Rescue Transition Across Ablations",
+                    "what_it_shows": "Step-by-step gain from pure backbone to +GeoGate to full Ours",
+                    "solves_painpoint_proof": "Shows monotone net rescue with zero regression on easy episodes",
+                    "required_logging_hooks": ["hook_episode_outcome_table"],
+                }
+            ],
+            candidate_queue=[
+                {
+                    "candidate_id": "C01",
+                    "rank": 1,
+                    "name": "Geometric Gate Fusion",
+                    "module_acronym": "GGF",
+                    "forbidden_aliases": ["old_gate_v0"],
+                    "source_repo_files": ["src/models/ggf.py"],
+                    "integration_hook": "encoder_stage3",
+                    "trainable_status": "trainable",
+                    "status": "passed",
+                    "design_origin": "self_designed_from_survey_idea",
+                    "math_formulation": "h'_t = h_t + sigmoid(W_g[h_t; d_t]) * phi(d_t)",
+                }
+            ],
+        )
+        self._add_trial("T-0001", candidate_id="baseline", stage="S0_baseline", trial_role="baseline", full_training=True, seed=42, metrics={"sr": 58.0, "err": 16.0}, active_modules=[], latency_p50_ms=21.0)
+        self._add_trial("T-0002", candidate_id="C01", stage="S2_full_ablation", trial_role="ablation", full_training=True, seed=42, metrics={"sr": 61.8, "err": 14.2}, active_modules=["GeoGate"], latency_p50_ms=22.5)
+        self._add_trial("T-0003", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=42, metrics={"sr": 65.2, "err": 12.4}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=24.0)
+        self._add_trial("T-0004", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=1337, metrics={"sr": 65.6, "err": 12.0}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=24.1)
+        self._add_trial("T-0005", candidate_id="C01", stage="S4_full_multiseed", trial_role="candidate", full_training=True, seed=2025, metrics={"sr": 65.4, "err": 12.2}, active_modules=["GeoGate", "MemFuse"], latency_p50_ms=23.9)
+        verdict = {
+            "schema_version": "1.4",
+            "review_phase": "post_experiment",
+            "version": "v1.0001",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "PASS",
+            "verified_decision": "PASS",
+            "aggregate_score": 91.0,
+            "hard_vetoes": [],
+            "hard_vetoes_triggered": [],
+            "why_effective_and_solves_painpoints": [
+                {
+                    "painpoint_id": "PP-1",
+                    "module_name": "Geometric Gate Fusion",
+                    "mechanism_why_effective": "Calibrates long-horizon latent drift via gated residual updates",
+                    "math_justification": "h'_t = h_t + sigmoid(W_g[h_t; d_t]) * phi(d_t)",
+                    "why_better_than_prior": "End-to-end differentiable coupling",
+                    "why_others_missed_or_failed": "Prior works decoupled stop control from perception",
+                }
+            ],
+            "module_fault_diagnosis": [
+                {
+                    "component_name": "CandidateProposer",
+                    "health_status": "HEALTHY",
+                    "evidence_trial_ids": ["T-0001", "T-0003"],
+                    "matched_rule_id": "DIAG-01",
+                    "observed_symptom": "Oracle ceiling 89.1% confirmed healthy across seeds.",
+                    "plain_root_cause": "Proposer covers target regions reliably.",
+                    "ruled_out_healthy_components": ["CandidateProposer"],
+                    "targeted_fix": "No repair required.",
+                },
+                {
+                    "component_name": "StopHead",
+                    "health_status": "PARTIAL_FAULT",
+                    "evidence_trial_ids": ["T-0002"],
+                    "unexpected_clue": True,
+                    "observed_symptom": "Simple distance prior matched early stop head before full tuning.",
+                    "plain_root_cause": "Early logit calibration lagged behind gate signal.",
+                    "targeted_fix": "Added temperature scaling verified in T-0003..T-0005.",
+                },
+            ],
+            "top_venue_readiness": {
+                "ready_for_top_venue": True,
+                "target_venue": "cvpr",
+                "venue_type": "top_conference",
+                "accept_bar_assessment": "Exceeds CVPR bar with full evidence-backed diagnostics.",
+                "remaining_gaps": [],
+            },
+        }
+        (self.hub / "review_verdict_v1.0001.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+
+    def test_v14_export_propagates_viz_perspective_hooks_and_renders_audit_sections(self) -> None:
+        self._seed_v14_hub_and_pass(with_compromises=True)
+        res = handoff.export_handoff(self.hub, venue="cvpr", method_name="NavBridge")
+        self.assertTrue(res["ok"], res)
+
+        hdir = self.hub / "writing_handoff"
+        # Exact root schema parity on experiment_handoff.json preserved!
+        schema = json.loads((SCRIPTS.parent / "templates" / "writing-handoff.schema.json").read_text(encoding="utf-8"))
+        eh = json.loads((hdir / "experiment_handoff.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(eh.keys()), set(schema["required"]))
+
+        # figure_blueprints.json carries viz_perspective + required_logging_hooks
+        fb = json.loads((hdir / "figure_blueprints.json").read_text(encoding="utf-8"))
+        viz_by_id = {v["viz_id"]: v for v in fb["painpoint_mechanism_visualizations"]}
+        self.assertEqual(viz_by_id["VIZ-PP1-PROC"]["viz_perspective"], "dataset_processing")
+        self.assertEqual(viz_by_id["VIZ-PP1-PROC"]["required_logging_hooks"], ["hook_encoder_out", "hook_gate_mask"])
+        self.assertEqual(viz_by_id["VIZ-PP1-PROG"]["viz_perspective"], "progressive_improvement")
+        self.assertEqual(viz_by_id["VIZ-PP1-PROG"]["required_logging_hooks"], ["hook_episode_outcome_table"])
+
+        # EXPERIMENT-AUDIT.md renders Authenticity vs. Efficiency Policy and Module Fault Diagnosis Summary
+        audit_md = (hdir / "EXPERIMENT-AUDIT.md").read_text(encoding="utf-8")
+        for expected in (
+            "## 6. Authenticity vs. Efficiency Policy",
+            "Authenticity Overrides Efficiency",
+            "Pre-Registered Module Diagnostic Rules",
+            "EC-01",
+            "Spatial pooling blurs small distant landmarks",
+            "## 7. Evidence-Based Module Fault Diagnosis Summary",
+            "CandidateProposer",
+            "`HEALTHY`",
+            "T-0001, T-0003",
+            "`DIAG-01`",
+            "Ruled out healthy: CandidateProposer",
+            "StopHead",
+            "`PARTIAL_FAULT`",
+            "`unexpected_clue`",
+        ):
+            self.assertIn(expected, audit_md)
+
+        aud = handoff.audit_handoff(self.hub)
+        self.assertTrue(aud["ok"], aud["errors"])
+
+    def test_v14_export_without_compromises_renders_clean_authenticity_section(self) -> None:
+        self._seed_v14_hub_and_pass(with_compromises=False)
+        res = handoff.export_handoff(self.hub, venue="tpami", method_name="NavBridge")
+        self.assertTrue(res["ok"], res)
+        audit_md = (self.hub / "writing_handoff" / "EXPERIMENT-AUDIT.md").read_text(encoding="utf-8")
+        self.assertIn("## 6. Authenticity vs. Efficiency Policy", audit_md)
+        self.assertIn("Efficiency Compromises Logged**: None", audit_md)
+
+    def test_v14_verify_ledger_accepts_v14_schema_version(self) -> None:
+        self._seed_v14_hub_and_pass()
+        ver = handoff.verify_ledger(self.hub)
+        self.assertTrue(ver["ok"], ver["errors"])
+
+    def test_v14_cli_subprocess_export_and_audit(self) -> None:
+        self._seed_v14_hub_and_pass()
+        p_exp = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_handoff.py"),
+                "export", "--hub", str(self.hub), "--venue", "cvpr", "--method-name", "NavBridge", "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_exp.returncode, 0, p_exp.stdout + p_exp.stderr)
+        self.assertTrue(json.loads(p_exp.stdout)["ok"])
+
+        p_aud = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "exp_handoff.py"), "audit", "--hub", str(self.hub), "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_aud.returncode, 0, p_aud.stdout + p_aud.stderr)
+        self.assertTrue(json.loads(p_aud.stdout)["ok"])
+
 
 class OptionalPlotterTests(unittest.TestCase):
     def setUp(self) -> None:

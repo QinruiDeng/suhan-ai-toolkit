@@ -1,3 +1,23 @@
+# v1.4 — 2027-01-02
+
+沉淀自真实顶会科研实验中“严格靠实验探针精准定位模块病灶、保护健康部件、拒绝拍脑袋重做、以真实性压倒效率捷径、事前双视角预设可视化并提前埋钩子”的一线实证教训，发布 **Suhan Paper Experiment（`v1.4`）**（共 **28 个文件**：原有 27 个文件 + 新增专项手册 [references/module-fault-diagnosis-protocol.md](references/module-fault-diagnosis-protocol.md)；旧版 `v1.3` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.3-backup/`），在 100% 向后兼容 `v1.0`–`v1.3` 全部 Schema、台账与 150 项既有单测的前提下，补齐三大硬核实证能力：
+
+### 核心升级内容
+
+- **实证根基模块故障诊断铁律与标准化 6 要素表达卡（严禁拍脑袋归因）**：
+  - 新增专项手册 [references/module-fault-diagnosis-protocol.md](references/module-fault-diagnosis-protocol.md)，确立 **「一切模块健康/故障判断必须以真实实验结果为唯一根基」** 铁律——无实测探针严禁猜测，只能标 `INCONCLUSIVE（证据不足待补探针）`；
+  - 在 [templates/review-verdict.schema.json](templates/review-verdict.schema.json)（`schema_version: "1.4"`）新增 `module_fault_diagnosis[]`（`$defs.module_fault_item`：6 要素 `component_name` / `health_status` / `evidence_trial_ids[]`+`observed_metrics`+`observed_symptom` / `matched_rule_id` 或 `unexpected_clue` / `plain_root_cause`+`ruled_out_healthy_components[]` / `targeted_fix`+`verification_expectation`），并用 `allOf` 强约束任意 `HEALTHY` / `PARTIAL_FAULT` / `FAULT_CONFIRMED` 项必须绑定 `>= 1` 条 `evidence_trial_ids`；
+  - 升级 [templates/experiment-review-report-template.md](templates/experiment-review-report-template.md)（§四「模块健康与故障诊断卡」）与 `scripts/exp_gate.py evaluate-review`：在事后审稿中逐条核验 `evidence_trial_ids[]` 真实存在于 `experiment_ledger.jsonl`（缺失或伪造直接触发 `VETO_INTEGRITY` `UNGROUNDED_MODULE_DIAGNOSIS`），并阻断任何未解决的 `FAULT_CONFIRMED`（`VETO_INCOMPATIBLE` `UNRESOLVED_MODULE_FAULT`），确保“保护已证健康部件、只修确诊病灶”。
+- **开工前「模块故障诊断矩阵」（事前症状预设 + 判别力自检）**：
+  - 在 [templates/experiment-charter.schema.json](templates/experiment-charter.schema.json) 新增 `module_diagnostic_matrix[]`（`$defs.module_diagnostic_rule`）并在 [templates/experiment-plan-template.md](templates/experiment-plan-template.md) 新增 **§5.4 开工前「模块故障诊断矩阵」**，训练前即沿数据流把模型拆为 6 大部件，逐一预设可能故障、预埋观察探针与对照、出问题后的可观测症状、**判别力自检（能否精准锁定该部件及如何交叉排除相邻正常模块）**以及命中后的单点修复动作，并纳入意外实证线索（`unexpected_clue: true`，如极简几何先验反超复杂主模块）捕获机制；
+  - 在 `scripts/exp_ledger.py` 与 `scripts/exp_gate.py` 强制校验 `module_diagnostic_matrix[]`（`rule_id` 唯一性、阶段 A 缺失即报 `MISSING_MODULE_DIAGNOSTIC_MATRIX` 阻断 `APPROVE_LAUNCH`）。
+- **真实性压倒效率铁律 + 双视角痛点解决可视化预设与代码钩子预埋**：
+  - 在 [templates/experiment-charter.schema.json](templates/experiment-charter.schema.json) 新增 `authenticity_vs_efficiency_policy`（`authenticity_overrides_efficiency` 恒为 `true`，设为 `false` 时 `exp_ledger.py` 直接抛出 `AUTHENTICITY_POLICY_VIOLATION`；早期提速妥协透明记入 `efficiency_compromises[]` 及其完整全量替换方案），并在 [templates/experiment-plan-template.md](templates/experiment-plan-template.md) 新增 **§5.5 效率与真实性红线**；
+  - 升级 `$defs.painpoint_viz_item` 增加 `viz_perspective`（`dataset_processing` / `progressive_improvement` / `both`）与 `required_logging_hooks[]`，在 [templates/experiment-plan-template.md](templates/experiment-plan-template.md)（§5.2）与 [templates/experiment-review-report-template.md](templates/experiment-review-report-template.md)（§3.2）明确拆分 **「视角 A：数据集如何被模型一步步处理」** 与 **「视角 B：数据集表现如何一步步变好」** 并提前在代码里埋设保存钩子；
+  - 升级 `exp_gate.py check-plan --strict-v14`（`schema_version: "1.4"` 自动开启并联动 `--strict-v13` 与 `--strict-originality`），新增 `v14_module_fault_pre_registration` 与 `v14_authenticity_and_dual_viz` 两组确定性门控；同步升级 `exp_ledger.py`（晨报摘要）、`exp_handoff.py`（透传 `viz_perspective` 与 `required_logging_hooks[]` 至 `figure_blueprints.json`，在 `EXPERIMENT-AUDIT.md` 汇总真实性策略与实证模块故障诊断）、[SKILL.md](SKILL.md) 与全套 `references/*.md`。
+
+---
+
 # v1.3 — 2026-12-31
 
 围绕真实顶会与顶刊科研中的六项高阶诉求，发布 **Suhan Paper Experiment（`v1.3`）**（共 27 个文件，旧版 `v1.2` 已带 `SHA256SUMS.txt` 无损归档至 `suhan-ai-toolkit/tmp/suhan-paper-experiment-v1.2-backup/`），在 100% 向后兼容 `v1.0`/`v1.1`/`v1.2` 全部台账与既有 127 项单测的前提下，全面升级 **双备份基座/模块选型、自研原创硬约束、数学解释+大白话翻译、痛点解决系列可视化、未达顶会/顶刊水平自动回上游调研 MD 选备选重训闭环** 以及 **双阶段「审稿人灵魂三问」门控**：

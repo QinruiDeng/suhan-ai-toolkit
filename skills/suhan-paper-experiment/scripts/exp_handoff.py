@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Zero-dependency writing-handoff compiler, booktabs renderer, auditor, and tmp/ archiver.
 
-Standalone Wave B CLI for suhan-paper-experiment (v1.3). Pure Python 3.9+ stdlib only.
+Standalone Wave B CLI for suhan-paper-experiment (v1.4). Pure Python 3.9+ stdlib only.
 Exit codes: 0 = pass, 1 = gate/audit fail, 2 = invalid input / schema error.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ import sys
 import tempfile
 from typing import Any
 
-VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")
 STAGES = (
     "S0_baseline",
     "S1_sanity",
@@ -1575,15 +1575,18 @@ def _format_painpoint_viz_blueprints(pp_viz_items: list[dict[str, Any]], font_sp
     out: list[dict[str, Any]] = []
     for item in pp_viz_items:
         vtype = str(item.get("viz_type") or "qualitative_comparison").strip()
+        hooks = item.get("required_logging_hooks")
         out.append({
             "viz_id": str(item["viz_id"]),
             "painpoint_id": item.get("painpoint_id"),
             "viz_type": vtype,
+            "viz_perspective": item.get("viz_perspective"),
             "viz_gap_category": _infer_viz_gap_category(vtype),
             "title": sanitize_tnr_text(str(item.get("title") or item["viz_id"])).replace("?", "").replace("？", ""),
             "what_it_shows": sanitize_tnr_text(str(item.get("what_it_shows") or "")).replace("?", "").replace("？", ""),
             "solves_painpoint_proof": sanitize_tnr_text(str(item.get("solves_painpoint_proof") or "")).replace("?", "").replace("？", ""),
             "required_data_logs": item.get("required_data_logs"),
+            "required_logging_hooks": list(hooks) if isinstance(hooks, list) else hooks,
             "stage_generated": item.get("stage_generated"),
             "figure_ref": item.get("figure_ref"),
             "font_spec": dict(font_spec),
@@ -1917,6 +1920,73 @@ def _build_audit_md(
                     q3 = r.get("why_others_missed_or_failed") or "-"
                     lines.append(f"| {pp_id} | {mname} | {q1} | {q2} | {q3} |")
                 lines.append("")
+
+    def _md_cell(val: Any) -> str:
+        return str(val).replace("|", "/").replace("\n", " ").strip()
+
+    # v1.4 Authenticity vs. Efficiency Policy summary
+    auth_policy = charter.get("authenticity_vs_efficiency_policy")
+    if isinstance(auth_policy, dict):
+        lines.extend([
+            "## 6. Authenticity vs. Efficiency Policy",
+            "",
+            f"- **Authenticity Overrides Efficiency**: `{auth_policy.get('authenticity_overrides_efficiency')}`",
+        ])
+        diag_matrix = charter.get("module_diagnostic_matrix")
+        if isinstance(diag_matrix, list) and diag_matrix:
+            lines.append(f"- **Pre-Registered Module Diagnostic Rules**: `{len(diag_matrix)}`")
+        compromises = auth_policy.get("efficiency_compromises")
+        if isinstance(compromises, list) and compromises:
+            lines.extend([
+                "",
+                "| Compromise ID | Shortcut Taken | Authenticity Risk | Full-Fidelity Resolution |",
+                "| :--- | :--- | :--- | :--- |",
+            ])
+            for comp in compromises:
+                if not isinstance(comp, dict):
+                    continue
+                lines.append(
+                    f"| `{_md_cell(comp.get('compromise_id') or '-')}` "
+                    f"| {_md_cell(comp.get('shortcut_taken') or '-')} "
+                    f"| {_md_cell(comp.get('authenticity_risk') or '-')} "
+                    f"| {_md_cell(comp.get('full_fidelity_resolution') or '-')} |"
+                )
+        else:
+            lines.append("- **Efficiency Compromises Logged**: None")
+        lines.append("")
+
+    # v1.4 Evidence-Based Module Fault Diagnosis Summary
+    mfd_list = verdict.get("module_fault_diagnosis")
+    if isinstance(mfd_list, list) and mfd_list:
+        lines.extend([
+            "## 7. Evidence-Based Module Fault Diagnosis Summary",
+            "",
+            "| Component | Health Status | Evidence Trial IDs | Matched Rule / Clue | Observed Symptom | Plain Root Cause | Targeted Fix |",
+            "| :--- | :---: | :--- | :--- | :--- | :--- | :--- |",
+        ])
+        for item in mfd_list:
+            if not isinstance(item, dict):
+                continue
+            tids = ", ".join(str(t) for t in (item.get("evidence_trial_ids") or [])) or "-"
+            rule_or_clue = (
+                f"`{_md_cell(item['matched_rule_id'])}`"
+                if isinstance(item.get("matched_rule_id"), str) and item["matched_rule_id"].strip()
+                else ("`unexpected_clue`" if item.get("unexpected_clue") else "-")
+            )
+            ruled_out = item.get("ruled_out_healthy_components")
+            rc_text = str(item.get("plain_root_cause") or "-")
+            if isinstance(ruled_out, list) and ruled_out:
+                rc_text += f" (Ruled out healthy: {', '.join(str(x) for x in ruled_out)})"
+            lines.append(
+                f"| {_md_cell(item.get('component_name') or '-')} "
+                f"| `{_md_cell(item.get('health_status') or '-')}` "
+                f"| {_md_cell(tids)} "
+                f"| {rule_or_clue} "
+                f"| {_md_cell(item.get('observed_symptom') or '-')} "
+                f"| {_md_cell(rc_text)} "
+                f"| {_md_cell(item.get('targeted_fix') or '-')} |"
+            )
+        lines.append("")
 
     return "\n".join(lines)
 

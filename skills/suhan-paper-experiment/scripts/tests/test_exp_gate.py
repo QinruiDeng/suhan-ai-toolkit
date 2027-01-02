@@ -1404,6 +1404,331 @@ class V11FullTrainAndDualPhaseReviewTests(ExpGateTestBase):
         self.assertIn("VETO_INCREMENTAL_OR_DERIVATIVE", res["hard_vetoes"])
         self.assertEqual(res["verified_decision"], "REDESIGN_MODULE")
 
+    # ------------------------------------------------------------------
+    # v1.4 Evidence-First Module Fault Diagnosis & Pre-Reg Gate Tests
+    # ------------------------------------------------------------------
+    def _v14_diag_matrix(self) -> list[dict]:
+        return [
+            {
+                "rule_id": "DIAG-01",
+                "component_name": "CandidateProposer",
+                "potential_failure_mode": "Candidate set misses target area",
+                "diagnostic_probes_and_controls": ["oracle_candidate_ceiling", "backbone_cosine"],
+                "expected_result_symptom": "Oracle ceiling < 40% while backbone cosine > 0.85",
+                "identifiability_rule": "Low ceiling + high backbone cosine isolates proposer vs encoder",
+                "targeted_fix_action": "Increase sampling coverage near goal regions",
+            },
+            {
+                "rule_id": "DIAG-02",
+                "component_name": "GeoGate",
+                "potential_failure_mode": "Gate collapses shut and becomes inert",
+                "diagnostic_probes_and_controls": ["bypass_test", "gate_open_ratio"],
+                "expected_result_symptom": "delta_bypass <= 0 and gate_open_ratio < 0.01",
+                "identifiability_rule": "Bypass equivalence + near-zero gate isolates dead gate from proposer",
+                "targeted_fix_action": "Add Pre-Norm and positive gate bias init",
+            },
+        ]
+
+    def _seed_v14_multiseed_hub(self) -> None:
+        self._write_charter(
+            schema_version="1.4",
+            module_diagnostic_matrix=self._v14_diag_matrix(),
+            authenticity_vs_efficiency_policy={
+                "authenticity_overrides_efficiency": True,
+                "efficiency_compromises": [],
+            },
+        )
+        self._add_trial(
+            "T-0001",
+            candidate_id="baseline",
+            stage="S0_baseline",
+            trial_role="baseline",
+            seed=42,
+            metrics={"sr": 58.0, "spl": 52.0},
+            active_modules=[],
+        )
+        for idx, sd in enumerate((42, 1337, 2025), 2):
+            self._add_trial(
+                f"T-000{idx}",
+                candidate_id="C01",
+                stage="S4_full_multiseed",
+                trial_role="candidate",
+                seed=sd,
+                dirty=False,
+                metrics={"sr": 66.2 + idx * 0.2, "spl": 56.5},
+            )
+
+    def test_v14_pre_experiment_requires_module_diagnostic_matrix_and_passes_when_present(self) -> None:
+        # Missing diagnostic matrix on v1.4 charter blocks APPROVE_LAUNCH
+        self._write_charter(schema_version="1.4")
+        pre_base = {
+            "schema_version": "1.4",
+            "review_phase": "pre_experiment",
+            "round": 1,
+            "candidate_id": "C01",
+            "decision": "APPROVE_LAUNCH",
+            "plain_language_summary": "自研模块满足灵魂三问，但需要补齐事前模块故障诊断矩阵后方可开工。",
+            "why_effective_and_solves_painpoints": [self._v13_three_question_item()],
+            "compatibility_risks": [{"description": "门控梯度尺度风险，已加 Pre-Norm 缓解"}],
+        }
+        vp_miss = self.hub / "pre_v14_miss.json"
+        vp_miss.write_text(json.dumps(pre_base, ensure_ascii=False), encoding="utf-8")
+        r_miss = gate.evaluate_review(self.hub, vp_miss)
+        self.assertFalse(r_miss["ok"])
+        self.assertEqual(r_miss["verified_decision"], "REVISE_COMBINATION")
+        self.assertFalse(r_miss["module_diagnostic_matrix_ok"])
+        self.assertIn("MISSING_MODULE_DIAGNOSTIC_MATRIX", " | ".join(r_miss["errors"]))
+
+        # Supplying valid module_diagnostic_matrix in verdict passes
+        pre_with_mat = dict(pre_base, module_diagnostic_matrix=self._v14_diag_matrix())
+        vp_ok1 = self.hub / "pre_v14_verdict_mat.json"
+        vp_ok1.write_text(json.dumps(pre_with_mat, ensure_ascii=False), encoding="utf-8")
+        r_ok1 = gate.evaluate_review(self.hub, vp_ok1)
+        self.assertTrue(r_ok1["ok"], r_ok1["errors"])
+        self.assertEqual(r_ok1["verified_decision"], "APPROVE_LAUNCH")
+        self.assertTrue(r_ok1["module_diagnostic_matrix_ok"])
+        self.assertEqual(r_ok1["module_diagnostic_rules_count"], 2)
+
+        # Supplying valid module_diagnostic_matrix in charter also passes
+        self._write_charter(schema_version="1.4", module_diagnostic_matrix=self._v14_diag_matrix())
+        r_ok2 = gate.evaluate_review(self.hub, vp_miss)
+        self.assertTrue(r_ok2["ok"], r_ok2["errors"])
+        self.assertTrue(r_ok2["module_diagnostic_matrix_ok"])
+
+        # v1.4 pre_experiment also enforces v1.3 Reviewer's 3 Core Questions!
+        pre_no_3q = dict(pre_base)
+        pre_no_3q["why_effective_and_solves_painpoints"] = [
+            {"painpoint_id": "PP1", "module_name": "GeoGate", "mechanism_why_effective": "缓解长程漂移"}
+        ]
+        vp_no3q = self.hub / "pre_v14_no3q.json"
+        vp_no3q.write_text(json.dumps(pre_no_3q, ensure_ascii=False), encoding="utf-8")
+        r_no3q = gate.evaluate_review(self.hub, vp_no3q)
+        self.assertFalse(r_no3q["ok"])
+        self.assertFalse(r_no3q["reviewer_three_questions_ok"])
+
+    def test_v14_post_experiment_passes_with_verified_healthy_module_diagnosis(self) -> None:
+        self._seed_v14_multiseed_hub()
+        verdict = self._make_valid_verdict(
+            schema_version="1.4",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+            module_fault_diagnosis=[
+                {
+                    "component_name": "CandidateProposer",
+                    "health_status": "HEALTHY",
+                    "evidence_trial_ids": ["T-0001", "T-0002"],
+                    "observed_metrics": {"oracle_ceiling": 88.2},
+                    "observed_symptom": "Oracle candidate ceiling stayed at 88.2% across all seeds.",
+                    "matched_rule_id": "DIAG-01",
+                    "plain_root_cause": "Proposer coverage is healthy and not the bottleneck.",
+                    "ruled_out_healthy_components": ["CandidateProposer"],
+                    "targeted_fix": "No change needed; keep proposer frozen.",
+                    "log_refs": ["exp_hub/logs/T-0002.log:L1-L2"],
+                },
+                {
+                    "component_name": "GeoGate",
+                    "health_status": "HEALTHY",
+                    "evidence_trial_ids": ["T-0003", "T-0004"],
+                    "observed_metrics": {"sr": 66.8, "gate_open_ratio": 0.65},
+                    "observed_symptom": "Consistent +8.8% SR gain with active gate distribution.",
+                    "matched_rule_id": "DIAG-02",
+                    "plain_root_cause": "Gate activates specifically near goal boundaries as designed.",
+                    "targeted_fix": "No repair required; freeze weights for handoff.",
+                },
+            ],
+        )
+        vp = self.hub / "post_v14_pass.json"
+        vp.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["verified_decision"], "PASS")
+        self.assertEqual(res["hard_vetoes"], [])
+        audit = res["module_fault_diagnosis_audit"]
+        self.assertTrue(audit["checked"])
+        self.assertEqual(audit["components_count"], 2)
+        self.assertEqual(audit["status_counts"]["HEALTHY"], 2)
+        self.assertEqual(audit["warnings"], [])
+
+    def test_v14_post_experiment_blocks_missing_module_fault_diagnosis(self) -> None:
+        self._seed_v14_multiseed_hub()
+        verdict = self._make_valid_verdict(
+            schema_version="1.4",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+        )
+        vp = self.hub / "post_v14_missing_mfd.json"
+        vp.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+        res = gate.evaluate_review(self.hub, vp)
+        self.assertFalse(res["ok"])
+        self.assertIn("VETO_INCOMPLETE_EVIDENCE", res["hard_vetoes"])
+        reasons_flat = " | ".join(r for d in res["veto_details"] for r in d["reasons"])
+        self.assertIn("MISSING_MODULE_FAULT_DIAGNOSIS", reasons_flat)
+
+    def test_v14_post_experiment_evidence_first_vetoes_ungrounded_diagnosis(self) -> None:
+        self._seed_v14_multiseed_hub()
+        # 1. HEALTHY with empty evidence_trial_ids -> VETO_INTEGRITY (UNGROUNDED_MODULE_DIAGNOSIS)
+        v1 = self._make_valid_verdict(
+            schema_version="1.4",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+            module_fault_diagnosis=[
+                {
+                    "component_name": "GeoGate",
+                    "health_status": "HEALTHY",
+                    "evidence_trial_ids": [],
+                    "observed_symptom": "Looks fine from reading code.",
+                    "plain_root_cause": "Armchair guess without experimental run.",
+                    "targeted_fix": "None.",
+                }
+            ],
+        )
+        p1 = self.hub / "post_v14_empty_tids.json"
+        p1.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
+        r1 = gate.evaluate_review(self.hub, p1)
+        self.assertFalse(r1["ok"])
+        self.assertIn("VETO_INTEGRITY", r1["hard_vetoes"])
+        self.assertEqual(r1["verified_decision"], "ABORT_ESCALATE")
+        self.assertIn("UNGROUNDED_MODULE_DIAGNOSIS", " | ".join(r for d in r1["veto_details"] for r in d["reasons"]))
+
+        # 2. Non-existent trial_id -> VETO_INTEGRITY
+        v2 = json.loads(json.dumps(v1))
+        v2["module_fault_diagnosis"][0]["health_status"] = "PARTIAL_FAULT"
+        v2["module_fault_diagnosis"][0]["evidence_trial_ids"] = ["T-9999"]
+        p2 = self.hub / "post_v14_ghost_tid.json"
+        p2.write_text(json.dumps(v2, ensure_ascii=False), encoding="utf-8")
+        r2 = gate.evaluate_review(self.hub, p2)
+        self.assertFalse(r2["ok"])
+        self.assertIn("VETO_INTEGRITY", r2["hard_vetoes"])
+        self.assertEqual(r2["verified_decision"], "ABORT_ESCALATE")
+
+        # 3. Bad log_ref line range -> VETO_INTEGRITY
+        v3 = json.loads(json.dumps(v1))
+        v3["module_fault_diagnosis"][0]["evidence_trial_ids"] = ["T-0002"]
+        v3["module_fault_diagnosis"][0]["log_refs"] = ["exp_hub/logs/T-0002.log:L999"]
+        p3 = self.hub / "post_v14_bad_lref.json"
+        p3.write_text(json.dumps(v3, ensure_ascii=False), encoding="utf-8")
+        r3 = gate.evaluate_review(self.hub, p3)
+        self.assertFalse(r3["ok"])
+        self.assertIn("VETO_INTEGRITY", r3["hard_vetoes"])
+
+    def test_v14_post_experiment_allows_inconclusive_without_trial_ids_but_blocks_ghost_ids(self) -> None:
+        self._seed_v14_multiseed_hub()
+        v_inc = self._make_valid_verdict(
+            schema_version="1.4",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+            module_fault_diagnosis=[
+                {
+                    "component_name": "AuxiliarySensorAdapter",
+                    "health_status": "INCONCLUSIVE",
+                    "evidence_trial_ids": [],
+                    "observed_symptom": "Probe hook not yet logged for auxiliary branch.",
+                    "plain_root_cause": "No probe measurement yet; refuse armchair conclusion.",
+                    "targeted_fix": "Add probe logging hook on next validation run.",
+                }
+            ],
+        )
+        p_ok = self.hub / "post_v14_inc_ok.json"
+        p_ok.write_text(json.dumps(v_inc, ensure_ascii=False), encoding="utf-8")
+        r_ok = gate.evaluate_review(self.hub, p_ok)
+        self.assertTrue(r_ok["ok"], r_ok)
+        self.assertNotIn("VETO_INTEGRITY", r_ok["hard_vetoes"])
+        self.assertEqual(r_ok["module_fault_diagnosis_audit"]["status_counts"]["INCONCLUSIVE"], 1)
+
+        # Even INCONCLUSIVE cannot cite a fabricated non-existent trial_id
+        v_inc_ghost = json.loads(json.dumps(v_inc))
+        v_inc_ghost["module_fault_diagnosis"][0]["evidence_trial_ids"] = ["T-GHOST"]
+        p_bad = self.hub / "post_v14_inc_ghost.json"
+        p_bad.write_text(json.dumps(v_inc_ghost, ensure_ascii=False), encoding="utf-8")
+        r_bad = gate.evaluate_review(self.hub, p_bad)
+        self.assertFalse(r_bad["ok"])
+        self.assertIn("VETO_INTEGRITY", r_bad["hard_vetoes"])
+
+    def test_v14_post_experiment_unresolved_fault_confirmed_triggers_veto_incompatible(self) -> None:
+        self._seed_v14_multiseed_hub()
+        v_fault = self._make_valid_verdict(
+            schema_version="1.4",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+            module_fault_diagnosis=[
+                {
+                    "component_name": "GeoGate",
+                    "health_status": "FAULT_CONFIRMED",
+                    "evidence_trial_ids": ["T-0002", "T-0003"],
+                    "observed_metrics": {"delta_bypass": -0.4, "gate_open_ratio": 0.002},
+                    "observed_symptom": "Gate collapsed shut and bypass slightly outperformed module.",
+                    "matched_rule_id": "DIAG-02",
+                    "plain_root_cause": "Unnormalized input saturated sigmoid into dead zone.",
+                    "ruled_out_healthy_components": ["CandidateProposer"],
+                    "targeted_fix": "Insert RMSNorm before gate projection and re-run full training.",
+                    "resolved": False,
+                }
+            ],
+        )
+        p_fault = self.hub / "post_v14_fault.json"
+        p_fault.write_text(json.dumps(v_fault, ensure_ascii=False), encoding="utf-8")
+        r_fault = gate.evaluate_review(self.hub, p_fault)
+        self.assertFalse(r_fault["ok"])
+        self.assertIn("VETO_INCOMPATIBLE", r_fault["hard_vetoes"])
+        self.assertEqual(r_fault["verified_decision"], "DIAGNOSE_COMPATIBILITY")
+        self.assertEqual(r_fault["module_fault_diagnosis_audit"]["unresolved_confirmed_faults"], ["GeoGate"])
+        self.assertIn("UNRESOLVED_MODULE_FAULT", " | ".join(r for d in r_fault["veto_details"] for r in d["reasons"]))
+
+        # Marking resolved=True allows PASS once surgical fix is verified
+        v_fixed = json.loads(json.dumps(v_fault))
+        v_fixed["module_fault_diagnosis"][0]["resolved"] = True
+        p_fixed = self.hub / "post_v14_fixed.json"
+        p_fixed.write_text(json.dumps(v_fixed, ensure_ascii=False), encoding="utf-8")
+        r_fixed = gate.evaluate_review(self.hub, p_fixed)
+        self.assertTrue(r_fixed["ok"], r_fixed)
+        self.assertEqual(r_fixed["verified_decision"], "PASS")
+
+    def test_v14_post_experiment_unknown_matched_rule_warning_and_invalid_status_exit_2(self) -> None:
+        self._seed_v14_multiseed_hub()
+        v_warn = self._make_valid_verdict(
+            schema_version="1.4",
+            review_phase="post_experiment",
+            why_effective_and_solves_painpoints=[self._v13_three_question_item()],
+            module_fault_diagnosis=[
+                {
+                    "component_name": "DecisionHead",
+                    "health_status": "HEALTHY",
+                    "evidence_trial_ids": ["T-0002"],
+                    "observed_symptom": "Decision head matches prior calibration.",
+                    "matched_rule_id": "DIAG-999",
+                    "plain_root_cause": "Rule ID not in charter matrix.",
+                    "targeted_fix": "None.",
+                }
+            ],
+        )
+        p_warn = self.hub / "post_v14_warn.json"
+        p_warn.write_text(json.dumps(v_warn, ensure_ascii=False), encoding="utf-8")
+        r_warn = gate.evaluate_review(self.hub, p_warn)
+        self.assertTrue(r_warn["ok"], r_warn)
+        self.assertTrue(any("DIAG-999" in w for w in r_warn["module_fault_diagnosis_audit"]["warnings"]))
+
+        # Setting unexpected_clue=True suppresses the unknown matched_rule_id warning
+        v_clue = json.loads(json.dumps(v_warn))
+        v_clue["module_fault_diagnosis"][0]["unexpected_clue"] = True
+        p_clue = self.hub / "post_v14_clue.json"
+        p_clue.write_text(json.dumps(v_clue, ensure_ascii=False), encoding="utf-8")
+        r_clue = gate.evaluate_review(self.hub, p_clue)
+        self.assertTrue(r_clue["ok"])
+        self.assertEqual(r_clue["module_fault_diagnosis_audit"]["warnings"], [])
+
+        # Invalid health_status raises InputError (CLI exit 2)
+        v_bad_st = json.loads(json.dumps(v_warn))
+        v_bad_st["module_fault_diagnosis"][0]["health_status"] = "BROKEN_MAYBE"
+        p_bad = self.hub / "post_v14_bad_status.json"
+        p_bad.write_text(json.dumps(v_bad_st, ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "evaluate-review", "--hub", str(self.hub), "--verdict", str(p_bad), "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(json.loads(proc.stdout)["error_type"], "input_error")
+
 
 class CheckPlanTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -1786,6 +2111,186 @@ class CheckPlanTests(unittest.TestCase):
         self.assertTrue(res["checks"]["v13_design_and_math_viz"]["ok"])
         self.assertTrue(res["checks"]["v13_reviewer_three_questions"]["enforced"])
         self.assertTrue(res["checks"]["v13_reviewer_three_questions"]["ok"])
+
+    # ------------------------------------------------------------------
+    # v1.4 check-plan --strict-v14 & Fault-Matrix / Authenticity / Dual-Viz Tests
+    # ------------------------------------------------------------------
+    def _v14_compliant_plan_text(self) -> str:
+        return self._v13_compliant_plan_text().replace(
+            "## 附录：技术对照表",
+            "\n".join([
+                "### 真实性第一原则与效率妥协红线",
+                "- **真实性第一、效率第二**：效率重要但真实性第一，任何加速缓存或快捷近似都必须记入效率妥协清单，绝不替代完整全量真实痛点验证。",
+                "",
+                "### 双视角痛点可视化预设计（提前埋钩子）",
+                "- **视角 A（数据集如何被模型一步步处理）**：预先设计样本处理流程与特征提纯热图可视化，展示数据经过各部件时的去噪变化。",
+                "- **视角 B（数据集表现如何一步步变好）**：预先设计纯基座到完整方案的渐进跃升曲线与样本净救回流转图，并在开工前提前埋好日志钩子。",
+                "",
+                "### 事前模块故障诊断矩阵与判别力自检",
+                "- **故障诊断矩阵**：在开工前逐部件列出模块哪一个部分可能出问题、出问题后实验结果会呈现什么状况，做到按症状精准定位。",
+                "- **部件判别力自检**：每个诊断规则配备双探针交叉排除规则，验证能否据此精准判断问题部件并排除其他健康部件干扰。",
+                "- **实证定责铁律**：所有模块健康与故障结论必须基于真实实验结果判断，无实测数据不下结论。",
+                "",
+                "## 附录：技术对照表",
+            ]),
+        )
+
+    def test_v14_check_plan_strict_v14_passes_complete_plan_via_cli(self) -> None:
+        p = self.root / "plan_v14_ok.md"
+        p.write_text(self._v14_compliant_plan_text(), encoding="utf-8")
+        proc = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "check-plan",
+                "--plan", str(p), "--strict-v14", "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        res = json.loads(proc.stdout)
+        self.assertTrue(res["ok"])
+        for ck in (
+            "originality_coverage",
+            "v13_design_and_math_viz",
+            "v13_reviewer_three_questions",
+            "v14_module_fault_pre_registration",
+            "v14_authenticity_and_dual_viz",
+        ):
+            self.assertTrue(res["checks"][ck]["enforced"], ck)
+            self.assertTrue(res["checks"][ck]["ok"], ck)
+
+    def test_v14_check_plan_auto_enforces_on_v14_charter_and_keeps_v13_advisory(self) -> None:
+        p_v13 = self.root / "plan_v13_only.md"
+        p_v13.write_text(self._v13_compliant_plan_text(), encoding="utf-8")
+
+        # Under v1.3 charter: v1.4 checks are advisory warnings only (exit 0 / ok=True)
+        ch_v13 = self.root / "charter_v13.json"
+        ch_v13.write_text(json.dumps({"schema_version": "1.3", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res_v13 = gate.check_plan(p_v13, charter_path=ch_v13)
+        self.assertTrue(res_v13["ok"], res_v13["errors"])
+        self.assertFalse(res_v13["checks"]["v14_module_fault_pre_registration"]["enforced"])
+        self.assertTrue(res_v13["checks"]["v14_module_fault_pre_registration"]["ok"])
+        self.assertFalse(res_v13["checks"]["v14_authenticity_and_dual_viz"]["enforced"])
+        self.assertTrue(res_v13["checks"]["v14_authenticity_and_dual_viz"]["ok"])
+        self.assertTrue(any("v14_module_fault_pre_registration" in w for w in res_v13["warnings"]))
+
+        # Under v1.4 charter: auto-enforces v1.4 + v1.3 + originality -> fails on v1.3-only plan
+        ch_v14 = self.root / "charter_v14.json"
+        ch_v14.write_text(json.dumps({"schema_version": "1.4", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res_v14 = gate.check_plan(p_v13, charter_path=ch_v14)
+        self.assertFalse(res_v14["ok"])
+        self.assertTrue(res_v14["checks"]["originality_coverage"]["enforced"])
+        self.assertTrue(res_v14["checks"]["v13_design_and_math_viz"]["enforced"])
+        self.assertTrue(res_v14["checks"]["v14_module_fault_pre_registration"]["enforced"])
+        self.assertFalse(res_v14["checks"]["v14_module_fault_pre_registration"]["ok"])
+        self.assertTrue(res_v14["checks"]["v14_authenticity_and_dual_viz"]["enforced"])
+        self.assertFalse(res_v14["checks"]["v14_authenticity_and_dual_viz"]["ok"])
+
+    def test_v14_check_plan_negative_missing_fault_matrix_identifiability_and_evidence_first(self) -> None:
+        base = self._v14_compliant_plan_text()
+
+        # 1. Missing pre_experiment_fault_symptom_matrix
+        no_mat = (
+            base.replace("事前模块故障诊断矩阵", "事前排障清单")
+            .replace("故障诊断矩阵", "排障清单")
+            .replace("模块哪一个部分可能出问题、出问题后实验结果会呈现什么状况，做到按症状精准定位", "提前记录工程细节")
+        )
+        p1 = self.root / "no_fault_mat.md"
+        p1.write_text(no_mat, encoding="utf-8")
+        r1 = gate.check_plan(p1, strict_v14=True)
+        self.assertFalse(r1["ok"])
+        self.assertIn("pre_experiment_fault_symptom_matrix", r1["checks"]["v14_module_fault_pre_registration"]["missing"])
+
+        # 2. Missing component_identifiability_rule
+        no_id = (
+            base.replace("与判别力自检", "")
+            .replace("部件判别力自检", "常规日志核查")
+            .replace("双探针交叉排除规则，验证能否据此精准判断问题部件并排除其他健康部件干扰", "记录常规训练曲线")
+        )
+        p2 = self.root / "no_ident.md"
+        p2.write_text(no_id, encoding="utf-8")
+        r2 = gate.check_plan(p2, strict_v14=True)
+        self.assertFalse(r2["ok"])
+        self.assertIn("component_identifiability_rule", r2["checks"]["v14_module_fault_pre_registration"]["missing"])
+
+        # 3. Missing evidence_first_diagnosis_rule
+        no_ev = base.replace(
+            "所有模块健康与故障结论必须基于真实实验结果判断，无实测数据不下结论。",
+            "实验结束后会撰写完整技术复盘报告。",
+        )
+        p3 = self.root / "no_evfirst.md"
+        p3.write_text(no_ev, encoding="utf-8")
+        r3 = gate.check_plan(p3, strict_v14=True)
+        self.assertFalse(r3["ok"])
+        self.assertIn("evidence_first_diagnosis_rule", r3["checks"]["v14_module_fault_pre_registration"]["missing"])
+
+    def test_v14_check_plan_negative_missing_authenticity_and_dual_viz(self) -> None:
+        base = self._v14_compliant_plan_text()
+
+        # 1. Missing authenticity_over_efficiency
+        no_auth = (
+            base.replace("真实性第一原则与效率妥协红线", "工程训练规范")
+            .replace("真实性第一、效率第二", "工程规范")
+            .replace("效率重要但真实性第一，任何加速缓存或快捷近似都必须记入效率妥协清单，绝不替代完整全量真实痛点验证。", "严格按照训练流程执行。")
+        )
+        p1 = self.root / "no_auth.md"
+        p1.write_text(no_auth, encoding="utf-8")
+        r1 = gate.check_plan(p1, strict_v14=True)
+        self.assertFalse(r1["ok"])
+        self.assertIn("authenticity_over_efficiency", r1["checks"]["v14_authenticity_and_dual_viz"]["missing"])
+
+        # 2. Missing viz_dataset_processing_perspective
+        no_proc = base.replace(
+            "视角 A（数据集如何被模型一步步处理）**：预先设计样本处理流程与特征提纯热图可视化，展示数据经过各部件时的去噪变化。",
+            "视角 A**：展示验证集基础统计图。",
+        )
+        p2 = self.root / "no_proc_viz.md"
+        p2.write_text(no_proc, encoding="utf-8")
+        r2 = gate.check_plan(p2, strict_v14=True)
+        self.assertFalse(r2["ok"])
+        self.assertIn("viz_dataset_processing_perspective", r2["checks"]["v14_authenticity_and_dual_viz"]["missing"])
+
+        # 3. Missing viz_progressive_improvement_perspective
+        no_prog = base.replace(
+            "双视角痛点可视化预设计（提前埋钩子）",
+            "双视角痛点可视化预设计",
+        ).replace(
+            "视角 B（数据集表现如何一步步变好）**：预先设计纯基座到完整方案的渐进跃升曲线与样本净救回流转图，并在开工前提前埋好日志钩子。",
+            "视角 B**：展示最终测试集总分柱状图。",
+        )
+        p3 = self.root / "no_prog_viz.md"
+        p3.write_text(no_prog, encoding="utf-8")
+        r3 = gate.check_plan(p3, strict_v14=True)
+        self.assertFalse(r3["ok"])
+        self.assertIn("viz_progressive_improvement_perspective", r3["checks"]["v14_authenticity_and_dual_viz"]["missing"])
+
+    def test_v14_official_template_passes_strict_v14_and_v14_charter(self) -> None:
+        tpl = SCRIPTS.parent / "templates" / "experiment-plan-template.md"
+        ch_v14 = self.root / "charter_v14.json"
+        ch_v14.write_text(json.dumps({"schema_version": "1.4", "experiment_mode": "full_train_first"}), encoding="utf-8")
+        res = gate.check_plan(tpl, charter_path=ch_v14)
+        self.assertTrue(res["ok"], res["errors"])
+        for ck in (
+            "originality_coverage",
+            "v13_design_and_math_viz",
+            "v13_reviewer_three_questions",
+            "v14_module_fault_pre_registration",
+            "v14_authenticity_and_dual_viz",
+        ):
+            self.assertTrue(res["checks"][ck]["enforced"], ck)
+            self.assertTrue(res["checks"][ck]["ok"], ck)
+
+        # Also verify explicit --strict-v14 CLI pass on official template
+        proc = subprocess.run(
+            [
+                sys.executable, "-B", str(SCRIPTS / "exp_gate.py"), "check-plan",
+                "--plan", str(tpl), "--strict-v14", "--json",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["ok"])
 
 
 if __name__ == "__main__":

@@ -963,6 +963,202 @@ class ExpLedgerTests(unittest.TestCase):
         for banned in ("PAUSED_FOR_TEST_UNLOCK", "eval_manifest_sha256", "VETO_", "S2_falsify", "direct_port_forbidden"):
             self.assertNotIn(banned, cp_text)
 
+    # ------------------------------------------------------------------
+    # v1.4 Authenticity Policy, Module Diagnostic Matrix & Dual-Viz Tests
+    # ------------------------------------------------------------------
+    def _v14_charter_overrides(self) -> dict:
+        base = self._v13_charter_overrides()
+        base["schema_version"] = "1.4"
+        base["authenticity_vs_efficiency_policy"] = {
+            "authenticity_overrides_efficiency": True,
+            "efficiency_compromises": [
+                {
+                    "compromise_id": "EC-01",
+                    "shortcut_taken": "Cached spatial features during S1 smoke debugging",
+                    "authenticity_risk": "Mean-pooled cache loses fine-grained obstacle boundaries",
+                    "full_fidelity_resolution": "Run end-to-end uncached full training in S2/S4 before any claim",
+                }
+            ],
+        }
+        base["module_diagnostic_matrix"] = [
+            {
+                "rule_id": "DIAG-01",
+                "component_name": "CandidateProposer",
+                "potential_failure_mode": "Candidate waypoints miss target region",
+                "diagnostic_probes_and_controls": ["oracle_candidate_ceiling", "action_scramble"],
+                "expected_result_symptom": "Oracle ceiling drops below 40% while backbone cosine stays > 0.85",
+                "identifiability_rule": "Low oracle ceiling with healthy backbone cosine uniquely isolates proposer vs encoder",
+                "disambiguates_from": ["FeatureEncoder", "GeoGate"],
+                "targeted_fix_action": "Increase candidate sampling resolution and re-check ceiling",
+            },
+            {
+                "rule_id": "DIAG-02",
+                "component_name": "GeoGate",
+                "potential_failure_mode": "Gate collapses shut during training",
+                "diagnostic_probes_and_controls": "bypass_test + gate_open_ratio histogram",
+                "expected_result_symptom": "delta_bypass <= 0 and gate_open_ratio < 0.01",
+                "identifiability_rule": "Bypass equivalence plus dead gate distinguishes dead module from proposer bottleneck",
+                "targeted_fix_action": "Apply Pre-Norm and non-zero bias initialization on gate projection",
+            },
+        ]
+        base["painpoint_targets"][0]["painpoint_visualization_plan"][0]["viz_perspective"] = "dataset_processing"
+        base["painpoint_targets"][0]["painpoint_visualization_plan"][0]["required_logging_hooks"] = [
+            "hook_pre_gate_attn",
+            "hook_post_gate_attn",
+        ]
+        base["painpoint_visualization_plan"][0]["viz_perspective"] = "progressive_improvement"
+        base["painpoint_visualization_plan"][0]["required_logging_hooks"] = [
+            "hook_per_episode_rescue_trace",
+        ]
+        return base
+
+    def test_v14_init_charter_accepts_authenticity_policy_diagnostic_matrix_and_dual_viz(self):
+        self.init_hub(**self._v14_charter_overrides())
+        saved = json.loads((self.hub / "experiment_charter.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["schema_version"], "1.4")
+        self.assertTrue(saved["authenticity_vs_efficiency_policy"]["authenticity_overrides_efficiency"])
+        self.assertEqual(len(saved["module_diagnostic_matrix"]), 2)
+        self.assertEqual(
+            saved["painpoint_targets"][0]["painpoint_visualization_plan"][0]["viz_perspective"],
+            "dataset_processing",
+        )
+        self.assertEqual(
+            saved["painpoint_visualization_plan"][0]["viz_perspective"],
+            "progressive_improvement",
+        )
+        # Also accept viz_perspective="both"
+        ov_both = self._v14_charter_overrides()
+        ov_both["painpoint_visualization_plan"][0]["viz_perspective"] = "both"
+        self.hub = self.ws / "exp_hub_both"
+        self.init_hub(**ov_both)
+
+    def test_v14_init_charter_rejects_authenticity_policy_false_and_malformed_compromises(self):
+        cpath = self.ws / "bad_v14_auth.json"
+
+        ch1 = make_charter(self.ws, **self._v14_charter_overrides())
+        ch1["authenticity_vs_efficiency_policy"]["authenticity_overrides_efficiency"] = False
+        cpath.write_text(json.dumps(ch1), encoding="utf-8")
+        rc1, out1 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc1, 2)
+        self.assertIn("AUTHENTICITY_POLICY_VIOLATION", out1["error"])
+
+        ch2 = make_charter(self.ws, **self._v14_charter_overrides())
+        ch2["authenticity_vs_efficiency_policy"]["authenticity_overrides_efficiency"] = "yes"
+        cpath.write_text(json.dumps(ch2), encoding="utf-8")
+        rc2, out2 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc2, 2)
+        self.assertIn("must be a boolean", out2["error"])
+
+        ch3 = make_charter(self.ws, **self._v14_charter_overrides())
+        del ch3["authenticity_vs_efficiency_policy"]["efficiency_compromises"][0]["full_fidelity_resolution"]
+        cpath.write_text(json.dumps(ch3), encoding="utf-8")
+        rc3, out3 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc3, 2)
+        self.assertIn("full_fidelity_resolution", out3["error"])
+
+    def test_v14_init_charter_rejects_duplicate_rule_id_and_incomplete_diagnostic_matrix(self):
+        cpath = self.ws / "bad_v14_diag.json"
+
+        ch_dup = make_charter(self.ws, **self._v14_charter_overrides())
+        ch_dup["module_diagnostic_matrix"][1]["rule_id"] = "DIAG-01"
+        cpath.write_text(json.dumps(ch_dup), encoding="utf-8")
+        rc1, out1 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc1, 2)
+        self.assertIn("Duplicate rule_id", out1["error"])
+
+        ch_no_id = make_charter(self.ws, **self._v14_charter_overrides())
+        ch_no_id["module_diagnostic_matrix"][0]["identifiability_rule"] = "   "
+        cpath.write_text(json.dumps(ch_no_id), encoding="utf-8")
+        rc2, out2 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc2, 2)
+        self.assertIn("identifiability_rule", out2["error"])
+
+        ch_empty_probes = make_charter(self.ws, **self._v14_charter_overrides())
+        ch_empty_probes["module_diagnostic_matrix"][0]["diagnostic_probes_and_controls"] = []
+        cpath.write_text(json.dumps(ch_empty_probes), encoding="utf-8")
+        rc3, out3 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc3, 2)
+        self.assertIn("diagnostic_probes_and_controls", out3["error"])
+
+    def test_v14_init_charter_validates_viz_perspective_and_required_logging_hooks(self):
+        cpath = self.ws / "bad_v14_viz.json"
+
+        ch_vp = make_charter(self.ws, **self._v14_charter_overrides())
+        ch_vp["painpoint_visualization_plan"][0]["viz_perspective"] = "unknown_view"
+        cpath.write_text(json.dumps(ch_vp), encoding="utf-8")
+        rc1, out1 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc1, 2)
+        self.assertIn("viz_perspective", out1["error"])
+
+        ch_hooks = make_charter(self.ws, **self._v14_charter_overrides())
+        ch_hooks["painpoint_targets"][0]["painpoint_visualization_plan"][0]["required_logging_hooks"] = ["ok", ""]
+        cpath.write_text(json.dumps(ch_hooks), encoding="utf-8")
+        rc2, out2 = self.run_cli("init-charter", "--charter", str(cpath), "--hub", str(self.hub))
+        self.assertEqual(rc2, 2)
+        self.assertIn("required_logging_hooks", out2["error"])
+
+    def test_v14_record_and_verify_accept_schema_version_14(self):
+        self.init_hub(**self._v14_charter_overrides())
+        state = json.loads((self.hub / "goal_state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["schema_version"], "1.4")
+
+        lp = self.write_log("v14_s2.log", "sr=67.1\n")
+        rc, out = self.record_entry(
+            make_entry(
+                lp,
+                trial_id="T-V14-1",
+                stage="S2_full_ablation",
+                trial_role="candidate",
+                full_training=True,
+                active_modules=["GeoGate"],
+                schema_version="1.4",
+            )
+        )
+        self.assertEqual(rc, 0, out)
+        vrc, vout = self.run_cli("verify", "--hub", str(self.hub))
+        self.assertEqual(vrc, 0, vout)
+        self.assertTrue(vout["ok"])
+
+    def test_v14_goal_checkpoint_displays_diagnostic_rules_authenticity_and_zero_jargon(self):
+        self.init_hub(**self._v14_charter_overrides())
+        rc, out = self.run_cli(
+            "state",
+            "--hub",
+            str(self.hub),
+            "--update",
+            json.dumps({
+                "latest_module_diagnosis": [
+                    {"component_name": "FeatureEncoder", "health_status": "HEALTHY"},
+                    {"component_name": "GeoGate", "health_status": "PARTIAL_FAULT"},
+                ]
+            }),
+            "--write-checkpoint",
+        )
+        self.assertEqual(rc, 0, out)
+        cp_text = Path(out["checkpoint_path"]).read_text(encoding="utf-8")
+        self.assertLess(len(cp_text.splitlines()), 150)
+        for required_zh in (
+            "事前模块故障诊断规则",
+            "2 条",
+            "真实性与效率原则",
+            "真实性第一",
+            "最近实证模块健康诊断",
+            "FeatureEncoder（健康正常）",
+            "GeoGate（部分异常）",
+        ):
+            self.assertIn(required_zh, cp_text)
+        for banned in (
+            "PAUSED_FOR_TEST_UNLOCK",
+            "eval_manifest_sha256",
+            "VETO_",
+            "FAULT_CONFIRMED",
+            "PARTIAL_FAULT",
+            "INCONCLUSIVE",
+            "module_diagnostic_matrix",
+            "authenticity_vs_efficiency_policy",
+        ):
+            self.assertNotIn(banned, cp_text)
+
 
 if __name__ == "__main__":
     unittest.main()

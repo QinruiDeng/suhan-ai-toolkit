@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Zero-dependency scientific gate, compatibility, plan audit, table-rule, and reviewer evaluator.
 
-Standalone Wave B CLI for suhan-paper-experiment (v1.3). Pure Python 3.9+ stdlib only.
+Standalone Wave B CLI for suhan-paper-experiment (v1.4). Pure Python 3.9+ stdlib only.
 Exit codes: 0 = pass, 1 = gate/audit fail, 2 = invalid input / schema error.
 """
 from __future__ import annotations
@@ -20,7 +20,8 @@ import sys
 import tempfile
 from typing import Any
 
-VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")
+VALID_MODULE_HEALTH_STATUSES = ("HEALTHY", "PARTIAL_FAULT", "FAULT_CONFIRMED", "INCONCLUSIVE")
 VALID_DESIGN_ORIGINS = (
     "self_designed_from_survey_idea",
     "novel_from_scratch",
@@ -1636,7 +1637,8 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
         except InputError:
             pass
 
-    is_v13 = (verdict.get("schema_version") == "1.3") or (charter_obj.get("schema_version") == "1.3")
+    is_v14 = (verdict.get("schema_version") == "1.4") or (charter_obj.get("schema_version") == "1.4")
+    is_v13 = is_v14 or (verdict.get("schema_version") == "1.3") or (charter_obj.get("schema_version") == "1.3")
 
     # 1. Plain-language summary required
     plain_summary = verdict.get("plain_language_summary")
@@ -1808,6 +1810,50 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
             pre_hard_vetoes.append("VETO_INCREMENTAL_OR_DERIVATIVE")
         errors.extend(direct_port_hits)
 
+    # v1.4 pre-experiment module_diagnostic_matrix[] & authenticity policy check
+    raw_diag_rules: list[Any] = []
+    if isinstance(charter_obj.get("module_diagnostic_matrix"), list):
+        raw_diag_rules.extend(charter_obj["module_diagnostic_matrix"])
+    if isinstance(verdict.get("module_diagnostic_matrix"), list):
+        raw_diag_rules.extend(verdict["module_diagnostic_matrix"])
+
+    valid_diag_rules = 0
+    invalid_diag_rules = 0
+    for rule in raw_diag_rules:
+        if (
+            isinstance(rule, dict)
+            and isinstance(rule.get("component_name"), str)
+            and rule["component_name"].strip()
+            and isinstance(rule.get("expected_result_symptom"), str)
+            and rule["expected_result_symptom"].strip()
+            and isinstance(rule.get("identifiability_rule"), str)
+            and rule["identifiability_rule"].strip()
+        ):
+            valid_diag_rules += 1
+        else:
+            invalid_diag_rules += 1
+
+    diag_matrix_ok = True
+    if is_v14:
+        if valid_diag_rules < 1:
+            diag_matrix_ok = False
+            errors.append(
+                "MISSING_MODULE_DIAGNOSTIC_MATRIX: v1.4 pre_experiment review requires module_diagnostic_matrix[] "
+                "(in charter or verdict) with >= 1 valid rule specifying component_name, expected_result_symptom, "
+                "and identifiability_rule"
+            )
+        elif invalid_diag_rules > 0:
+            warnings.append(
+                f"module_diagnostic_matrix contains {invalid_diag_rules} incomplete rule(s) missing component_name, "
+                "expected_result_symptom, or identifiability_rule"
+            )
+
+    auth_pol = charter_obj.get("authenticity_vs_efficiency_policy")
+    if isinstance(auth_pol, dict) and auth_pol.get("authenticity_overrides_efficiency") is False:
+        errors.append(
+            "AUTHENTICITY_POLICY_VIOLATION: charter authenticity_vs_efficiency_policy.authenticity_overrides_efficiency must be true"
+        )
+
     can_approve = len(errors) == 0 and len(unresolved_blockers) == 0
     if can_approve and proposed == "APPROVE_LAUNCH":
         verified_decision = "APPROVE_LAUNCH"
@@ -1830,6 +1876,8 @@ def _evaluate_pre_experiment_review(hub_dir: Path, verdict: dict[str, Any]) -> d
         "plain_language_summary_ok": plain_ok,
         "painpoints_rationale_count": valid_rationales,
         "reviewer_three_questions_ok": three_questions_ok,
+        "module_diagnostic_matrix_ok": diag_matrix_ok,
+        "module_diagnostic_rules_count": valid_diag_rules,
         "compatibility_risks_count": len(compat_risks) if isinstance(compat_risks, list) else 0,
         "reviewer_findings_count": reviewer_findings_count,
         "unresolved_major_count": len(unresolved_blockers),
@@ -2138,8 +2186,9 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
     elif q.get("six_table_rules_ok") is False:
         add_veto("VETO_INCOMPLETE_EVIDENCE", "six_table_rules_ok is false")
 
-    # 8. VETO_INCREMENTAL_OR_DERIVATIVE (v1.2 originality, coupling depth, backbone-swap confound + v1.3 direct_port & 3-questions)
-    is_v13 = (verdict.get("schema_version") == "1.3") or (charter.get("schema_version") == "1.3")
+    # 8. VETO_INCREMENTAL_OR_DERIVATIVE (v1.2 originality, coupling depth, backbone-swap confound + v1.3 direct_port & 3-questions + v1.4)
+    is_v14 = (verdict.get("schema_version") == "1.4") or (charter.get("schema_version") == "1.4")
+    is_v13 = is_v14 or (verdict.get("schema_version") == "1.3") or (charter.get("schema_version") == "1.3")
     post_orig_result: dict[str, Any] | None = None
     if q.get("same_backbone_baseline_verified") is False:
         add_veto(
@@ -2235,6 +2284,131 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
                 f"top_venue_readiness.ready_for_top_venue is false{gap_note}",
             )
 
+    # 9. v1.4 Evidence-First Module Fault Diagnosis audit
+    mfd_raw = verdict.get("module_fault_diagnosis")
+    mfd_warnings: list[str] = []
+    mfd_status_counts: dict[str, int] = {s: 0 for s in VALID_MODULE_HEALTH_STATUSES}
+    mfd_unresolved_faults: list[str] = []
+    mfd_ungrounded_components: list[str] = []
+    mfd_checked = False
+    mfd_count = 0
+
+    charter_rule_ids = {
+        str(r["rule_id"]).strip()
+        for r in (charter.get("module_diagnostic_matrix") or [])
+        if isinstance(r, dict) and isinstance(r.get("rule_id"), str) and r["rule_id"].strip()
+    }
+
+    if mfd_raw is not None:
+        if not isinstance(mfd_raw, list):
+            raise InputError("verdict.module_fault_diagnosis must be a list")
+        if len(mfd_raw) == 0:
+            if is_v14:
+                add_veto(
+                    "VETO_INCOMPLETE_EVIDENCE",
+                    "MISSING_MODULE_FAULT_DIAGNOSIS: v1.4 post_experiment review requires evidence-based module_fault_diagnosis[]",
+                )
+        else:
+            mfd_checked = True
+            mfd_count = len(mfd_raw)
+            for idx, item in enumerate(mfd_raw):
+                if not isinstance(item, dict):
+                    raise InputError(f"verdict.module_fault_diagnosis[{idx}] must be an object")
+                cname_raw = item.get("component_name")
+                if not isinstance(cname_raw, str) or not cname_raw.strip():
+                    raise InputError(f"verdict.module_fault_diagnosis[{idx}].component_name must be a non-empty string")
+                cname = cname_raw.strip()
+                hstatus = item.get("health_status")
+                if hstatus not in VALID_MODULE_HEALTH_STATUSES:
+                    raise InputError(
+                        f"verdict.module_fault_diagnosis[{idx}].health_status invalid: {hstatus!r} "
+                        f"(expected one of {VALID_MODULE_HEALTH_STATUSES})"
+                    )
+                mfd_status_counts[hstatus] += 1
+
+                for req_txt_k in ("observed_symptom", "plain_root_cause", "targeted_fix"):
+                    val_txt = item.get(req_txt_k)
+                    if not isinstance(val_txt, str) or not val_txt.strip():
+                        add_veto(
+                            "VETO_INCOMPLETE_EVIDENCE",
+                            f"INCOMPLETE_MODULE_DIAGNOSIS: module_fault_diagnosis[{idx}] ({cname}) missing non-empty '{req_txt_k}'",
+                        )
+
+                ev_tids = item.get("evidence_trial_ids")
+                if ev_tids is not None and not isinstance(ev_tids, list):
+                    raise InputError(f"verdict.module_fault_diagnosis[{idx}].evidence_trial_ids must be a list")
+                ev_tids_list = ev_tids if isinstance(ev_tids, list) else []
+
+                if hstatus in ("HEALTHY", "PARTIAL_FAULT", "FAULT_CONFIRMED") and len(ev_tids_list) == 0:
+                    mfd_ungrounded_components.append(cname)
+                    add_veto(
+                        "VETO_INTEGRITY",
+                        f"UNGROUNDED_MODULE_DIAGNOSIS: component '{cname}' marked '{hstatus}' without evidence_trial_ids",
+                    )
+                for tid in ev_tids_list:
+                    cited_trials_checked += 1
+                    if not isinstance(tid, str) or tid not in by_id:
+                        if cname not in mfd_ungrounded_components:
+                            mfd_ungrounded_components.append(cname)
+                        add_veto(
+                            "VETO_INTEGRITY",
+                            f"UNGROUNDED_MODULE_DIAGNOSIS: component '{cname}' cites non-existent trial_id '{tid}'",
+                        )
+
+                lrefs = item.get("log_refs")
+                if lrefs is not None:
+                    if not isinstance(lrefs, list):
+                        raise InputError(f"verdict.module_fault_diagnosis[{idx}].log_refs must be a list")
+                    for lref in lrefs:
+                        cited_logs_checked += 1
+                        if not isinstance(lref, str):
+                            add_veto(
+                                "VETO_INTEGRITY",
+                                f"UNGROUNDED_MODULE_DIAGNOSIS: component '{cname}' has invalid non-string log_ref {lref!r}",
+                            )
+                        else:
+                            ok_ref, detail = _verify_log_ref(hub_dir, lref, repo_root)
+                            if not ok_ref:
+                                add_veto(
+                                    "VETO_INTEGRITY",
+                                    f"UNGROUNDED_MODULE_DIAGNOSIS: component '{cname}' {detail}",
+                                )
+
+                if hstatus == "FAULT_CONFIRMED" and not bool(item.get("resolved", False)):
+                    mfd_unresolved_faults.append(cname)
+                    add_veto(
+                        "VETO_INCOMPATIBLE",
+                        f"UNRESOLVED_MODULE_FAULT: component '{cname}' has confirmed fault",
+                    )
+
+                mrule = item.get("matched_rule_id")
+                if (
+                    isinstance(mrule, str)
+                    and mrule.strip()
+                    and charter_rule_ids
+                    and mrule.strip() not in charter_rule_ids
+                    and not bool(item.get("unexpected_clue", False))
+                ):
+                    mfd_warnings.append(
+                        f"module_fault_diagnosis[{idx}] ({cname}): matched_rule_id '{mrule.strip()}' "
+                        "not found in charter module_diagnostic_matrix[] and unexpected_clue is not true"
+                    )
+    elif is_v14:
+        add_veto(
+            "VETO_INCOMPLETE_EVIDENCE",
+            "MISSING_MODULE_FAULT_DIAGNOSIS: v1.4 post_experiment review requires evidence-based module_fault_diagnosis[]",
+        )
+
+    module_fault_diagnosis_audit = {
+        "checked": mfd_checked,
+        "required": is_v14,
+        "components_count": mfd_count,
+        "status_counts": mfd_status_counts,
+        "unresolved_confirmed_faults": mfd_unresolved_faults,
+        "ungrounded_components": mfd_ungrounded_components,
+        "warnings": mfd_warnings,
+    }
+
     hard_veto_codes = sorted(vetoes.keys())
     can_pass = (
         len(hard_veto_codes) == 0
@@ -2311,10 +2485,12 @@ def evaluate_review(hub_dir: Path, verdict_path: Path) -> dict[str, Any]:
         "dimension_scores": dim_scores,
         "top_venue_readiness": tvr,
         "originality_audit": post_orig_result,
+        "module_fault_diagnosis_audit": module_fault_diagnosis_audit,
         "unresolved_major_count": len(unresolved_major_blockers),
         "unresolved_major_blockers": unresolved_major_blockers,
         "hard_vetoes": hard_veto_codes,
         "veto_details": veto_details,
+        "warnings": mfd_warnings,
         "evidence_audit": {
             "ledger_ok": verified["ok"],
             "ledger_head_seq": verified["head_seq"],
@@ -2373,8 +2549,9 @@ def check_plan(
     mode: str | None = None,
     strict_originality: bool = False,
     strict_v13: bool = False,
+    strict_v14: bool = False,
 ) -> dict[str, Any]:
-    """Deterministically audit a user-facing experiment plan Markdown file against v1.3 quality gates."""
+    """Deterministically audit a user-facing experiment plan Markdown file against v1.4 quality gates."""
     if not plan_path.is_file():
         raise InputError(f"Plan markdown file not found: {plan_path}")
 
@@ -2600,8 +2777,9 @@ def check_plan(
         if not pos_ft_matches:
             warnings.append("proxy_then_full mode active; plan does not yet mention follow-up full training")
 
-    # Check 5 (v1.2) + Checks 6 & 7 (v1.3)
-    enforce_v13 = bool(strict_v13 or charter.get("schema_version") == "1.3")
+    # Check 5 (v1.2) + Checks 6 & 7 (v1.3) + Checks 8 & 9 (v1.4)
+    enforce_v14 = bool(strict_v14 or charter.get("schema_version") == "1.4")
+    enforce_v13 = bool(strict_v13 or enforce_v14 or charter.get("schema_version") == "1.3")
     enforce_originality = bool(
         strict_originality
         or enforce_v13
@@ -2750,6 +2928,90 @@ def check_plan(
             f"v13_reviewer_three_questions (advisory): consider answering {', '.join(missing_v13_three_q)} in the pre-experiment review"
         )
 
+    # Check 8 (v1.4): v14_module_fault_pre_registration
+    has_fault_matrix = bool(
+        re.search(
+            r"故障诊断矩阵|模块故障|哪一?(?:个)?部分.{0,12}问题|出问题后.{0,16}(?:呈现|表现|状况)|症状.*定位|fault[- ]?symptom",
+            main_text,
+            re.I,
+        )
+    )
+    has_identifiability = bool(
+        re.search(
+            r"判别力|能否(?:据此|精准)?(?:判断|定位)|精准锁定|排除其他|交叉排除|区分.*部件|disambiguat|identifiability",
+            main_text,
+            re.I,
+        )
+    )
+    has_evidence_first = bool(
+        re.search(
+            r"基于(?:真实)?实验结果.{0,16}(?:判断|诊断|定位)|以(?:真实)?实验结果为(?:唯一)?根基|无实测.{0,10}不下结论|evidence[- ]?first",
+            main_text,
+            re.I,
+        )
+    )
+    missing_v14_fault: list[str] = []
+    if not has_fault_matrix:
+        missing_v14_fault.append("pre_experiment_fault_symptom_matrix")
+    if not has_identifiability:
+        missing_v14_fault.append("component_identifiability_rule")
+    if not has_evidence_first:
+        missing_v14_fault.append("evidence_first_diagnosis_rule")
+
+    v14_fault_ok = True
+    if enforce_v14 and missing_v14_fault:
+        v14_fault_ok = False
+        errors.append(
+            f"v14_module_fault_pre_registration: missing required v1.4 module fault pre-registration items: {', '.join(missing_v14_fault)}"
+        )
+    elif not enforce_v14 and missing_v14_fault:
+        warnings.append(
+            f"v14_module_fault_pre_registration (advisory): consider adding {', '.join(missing_v14_fault)} for v1.4 compliance"
+        )
+
+    # Check 9 (v1.4): v14_authenticity_and_dual_viz
+    has_auth_over_eff = bool(
+        re.search(
+            r"真实性.{0,12}(?:第一|最重要|优先|压倒|高于|大于).{0,12}效率|"
+            r"效率.{0,16}真实性.{0,12}(?:最重要|第一|优先)|"
+            r"效率妥协|authenticity.{0,16}efficiency",
+            main_text,
+            re.I,
+        )
+    )
+    has_viz_dataset_proc = bool(
+        re.search(
+            r"数据集如何被(?:模型|模块)?(?:一步步)?处理|处理过程.*可视化|特征提纯|样本.{0,12}处理流程|dataset[- ]?processing",
+            main_text,
+            re.I,
+        )
+    )
+    has_viz_prog_impr = bool(
+        re.search(
+            r"表现.{0,12}(?:一步步|逐步)变好|渐进.{0,12}(?:跃升|变好|改善)|净救回流转|提前埋.{0,10}钩子|progressive[- ]?improvement",
+            main_text,
+            re.I,
+        )
+    )
+    missing_v14_auth_viz: list[str] = []
+    if not has_auth_over_eff:
+        missing_v14_auth_viz.append("authenticity_over_efficiency")
+    if not has_viz_dataset_proc:
+        missing_v14_auth_viz.append("viz_dataset_processing_perspective")
+    if not has_viz_prog_impr:
+        missing_v14_auth_viz.append("viz_progressive_improvement_perspective")
+
+    v14_auth_viz_ok = True
+    if enforce_v14 and missing_v14_auth_viz:
+        v14_auth_viz_ok = False
+        errors.append(
+            f"v14_authenticity_and_dual_viz: missing required v1.4 authenticity/dual-viz items: {', '.join(missing_v14_auth_viz)}"
+        )
+    elif not enforce_v14 and missing_v14_auth_viz:
+        warnings.append(
+            f"v14_authenticity_and_dual_viz (advisory): consider adding {', '.join(missing_v14_auth_viz)} for v1.4 compliance"
+        )
+
     ok = (
         raw_json_ok
         and jargon_ok
@@ -2758,6 +3020,8 @@ def check_plan(
         and originality_ok
         and v13_design_ok
         and v13_three_q_ok
+        and v14_fault_ok
+        and v14_auth_viz_ok
     )
     return {
         "schema_version": "1.0",
@@ -2802,6 +3066,16 @@ def check_plan(
                 "ok": v13_three_q_ok,
                 "enforced": enforce_v13,
                 "missing": missing_v13_three_q,
+            },
+            "v14_module_fault_pre_registration": {
+                "ok": v14_fault_ok,
+                "enforced": enforce_v14,
+                "missing": missing_v14_fault,
+            },
+            "v14_authenticity_and_dual_viz": {
+                "ok": v14_auth_viz_ok,
+                "enforced": enforce_v14,
+                "missing": missing_v14_auth_viz,
             },
         },
         "errors": errors,
@@ -2861,12 +3135,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--verdict", type=Path, required=True, help="Path to review_verdict JSON")
     p_rev.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
-    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.3 plain-language, full-training, originality, math/viz & 3-question gates")
+    p_plan = sub.add_parser("check-plan", help="Audit user-facing experiment plan Markdown against v1.4 plain-language, full-training, originality, math/viz, 3-question, fault-matrix & authenticity gates")
     p_plan.add_argument("--plan", type=Path, required=True, help="Path to experiment plan Markdown file")
     p_plan.add_argument("--charter", type=Path, help="Optional experiment_charter.json path for mode resolution")
     p_plan.add_argument("--mode", choices=VALID_EXPERIMENT_MODES, help="Override experiment mode (full_train_first|proxy_then_full)")
     p_plan.add_argument("--strict-originality", action="store_true", help="Enforce v1.2 originality differentiation, coupling depth, and same-backbone control checks")
     p_plan.add_argument("--strict-v13", action="store_true", help="Enforce v1.3 dual-backup, self-designed originality, math+plain explanation, painpoint viz series, survey retry loop, and Reviewer's 3 Core Questions (implies --strict-originality)")
+    p_plan.add_argument("--strict-v14", action="store_true", help="Enforce v1.4 module fault-symptom pre-registration, identifiability, evidence-first diagnosis, authenticity-over-efficiency, and dual-perspective viz (implies --strict-v13 and --strict-originality)")
     p_plan.add_argument("--json", action="store_true", help="Emit JSON to stdout")
 
     return parser
@@ -2908,6 +3183,7 @@ def main(argv: list[str] | None = None) -> int:
                 mode=args.mode,
                 strict_originality=bool(getattr(args, "strict_originality", False)),
                 strict_v13=bool(getattr(args, "strict_v13", False)),
+                strict_v14=bool(getattr(args, "strict_v14", False)),
             )
             _print_result(res, args.json, f"Experiment Plan Audit ({res['mode']})")
             return 0 if res["ok"] else 1

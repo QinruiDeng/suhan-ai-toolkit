@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Append-only tamper-evident experiment ledger & /goal state machine (v1.3).
+"""Append-only tamper-evident experiment ledger & /goal state machine (v1.4).
 
 Pure Python 3.9+ stdlib only. Zero third-party dependencies.
 Exit codes: 0 = pass/success, 1 = gate/audit/integrity failure, 2 = invalid input/schema.
@@ -21,7 +21,8 @@ import tempfile
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
-VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
+VALID_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")
+VALID_VIZ_PERSPECTIVES = ("dataset_processing", "progressive_improvement", "both")
 VALID_EXPERIMENT_MODES = ("full_train_first", "proxy_then_full")
 DEFAULT_EXPERIMENT_MODE = "full_train_first"
 VALID_BACKBONE_ROLES = ("primary", "backup", "secondary", "cross_backbone")
@@ -290,6 +291,16 @@ def _validate_painpoint_viz_plan(plan: Any, label: str) -> None:
         for rk in req_keys:
             if not isinstance(item.get(rk), str) or not item[rk].strip():
                 raise InputError(f"{label}[{idx}].{rk} must be a non-empty string")
+        vp = item.get("viz_perspective")
+        if vp is not None:
+            if not isinstance(vp, str) or vp not in VALID_VIZ_PERSPECTIVES:
+                raise InputError(
+                    f"{label}[{idx}].viz_perspective invalid: {vp!r} (expected one of {VALID_VIZ_PERSPECTIVES})"
+                )
+        hooks = item.get("required_logging_hooks")
+        if hooks is not None:
+            if not isinstance(hooks, list) or not all(isinstance(x, str) and x.strip() for x in hooks):
+                raise InputError(f"{label}[{idx}].required_logging_hooks must be a list of non-empty strings")
         logs_val = item.get("required_data_logs")
         if logs_val is not None:
             if isinstance(logs_val, list):
@@ -300,6 +311,84 @@ def _validate_painpoint_viz_plan(plan: Any, label: str) -> None:
                     raise InputError(f"{label}[{idx}].required_data_logs must be a non-empty string")
             else:
                 raise InputError(f"{label}[{idx}].required_data_logs must be a list of strings, string, or null")
+
+
+def _validate_authenticity_policy(policy: Any) -> None:
+    if policy is None:
+        return
+    if not isinstance(policy, dict):
+        raise InputError("Charter field 'authenticity_vs_efficiency_policy' must be an object")
+    aoe = policy.get("authenticity_overrides_efficiency")
+    if not isinstance(aoe, bool):
+        raise InputError(
+            "authenticity_vs_efficiency_policy.authenticity_overrides_efficiency must be a boolean"
+        )
+    if aoe is False:
+        raise InputError(
+            "AUTHENTICITY_POLICY_VIOLATION: authenticity_overrides_efficiency must be true"
+        )
+    comps = policy.get("efficiency_compromises")
+    if comps is not None:
+        if not isinstance(comps, list):
+            raise InputError("authenticity_vs_efficiency_policy.efficiency_compromises must be a list")
+        req_ckeys = ("compromise_id", "shortcut_taken", "authenticity_risk", "full_fidelity_resolution")
+        for idx, item in enumerate(comps):
+            if not isinstance(item, dict):
+                raise InputError(
+                    f"authenticity_vs_efficiency_policy.efficiency_compromises[{idx}] must be an object"
+                )
+            for ck in req_ckeys:
+                if not isinstance(item.get(ck), str) or not item[ck].strip():
+                    raise InputError(
+                        f"authenticity_vs_efficiency_policy.efficiency_compromises[{idx}].{ck} must be a non-empty string"
+                    )
+
+
+def _validate_module_diagnostic_matrix(matrix: Any) -> None:
+    if matrix is None:
+        return
+    if not isinstance(matrix, list):
+        raise InputError("Charter field 'module_diagnostic_matrix' must be a list")
+    seen_rule_ids: set[str] = set()
+    str_keys = (
+        "rule_id",
+        "component_name",
+        "potential_failure_mode",
+        "expected_result_symptom",
+        "identifiability_rule",
+        "targeted_fix_action",
+    )
+    for idx, item in enumerate(matrix):
+        if not isinstance(item, dict):
+            raise InputError(f"module_diagnostic_matrix[{idx}] must be an object")
+        for rk in str_keys:
+            if not isinstance(item.get(rk), str) or not item[rk].strip():
+                raise InputError(f"module_diagnostic_matrix[{idx}].{rk} must be a non-empty string")
+        rid = item["rule_id"].strip()
+        if rid in seen_rule_ids:
+            raise InputError(f"Duplicate rule_id in module_diagnostic_matrix: {rid}")
+        seen_rule_ids.add(rid)
+        probes = item.get("diagnostic_probes_and_controls")
+        if isinstance(probes, str):
+            if not probes.strip():
+                raise InputError(
+                    f"module_diagnostic_matrix[{idx}].diagnostic_probes_and_controls must be non-empty"
+                )
+        elif isinstance(probes, list):
+            if not probes or not all(isinstance(x, str) and x.strip() for x in probes):
+                raise InputError(
+                    f"module_diagnostic_matrix[{idx}].diagnostic_probes_and_controls must be a non-empty list of non-empty strings"
+                )
+        else:
+            raise InputError(
+                f"module_diagnostic_matrix[{idx}].diagnostic_probes_and_controls must be a non-empty string or list of non-empty strings"
+            )
+        dis = item.get("disambiguates_from")
+        if dis is not None:
+            if not isinstance(dis, list) or not all(isinstance(x, str) and x.strip() for x in dis):
+                raise InputError(
+                    f"module_diagnostic_matrix[{idx}].disambiguates_from must be a list of non-empty strings"
+                )
 
 
 def validate_charter(charter: Any) -> dict[str, Any]:
@@ -413,6 +502,8 @@ def validate_charter(charter: Any) -> dict[str, Any]:
         charter.get("painpoint_visualization_plan"),
         "painpoint_visualization_plan",
     )
+    _validate_authenticity_policy(charter.get("authenticity_vs_efficiency_policy"))
+    _validate_module_diagnostic_matrix(charter.get("module_diagnostic_matrix"))
 
     if charter.get("combination_plan") is not None:
         cp = charter["combination_plan"]
@@ -871,6 +962,38 @@ def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], ale
     halt_zh = _humanize_alert(halt_reason) if halt_reason else "无"
     next_step_zh = _humanize_next_action(state.get("next_action"), active_cand_label)
 
+    # v1.4 Pre-registered module diagnostic rules & authenticity-over-efficiency summary
+    diag_matrix = charter.get("module_diagnostic_matrix")
+    auth_policy = charter.get("authenticity_vs_efficiency_policy")
+    v14_summary_lines: list[str] = []
+    if isinstance(diag_matrix, list) and diag_matrix:
+        v14_summary_lines.append(
+            f"- **事前模块故障诊断规则**：已预登记 {len(diag_matrix)} 条组件级故障—症状定位规则（必须基于真实实验结果定责）"
+        )
+    if isinstance(auth_policy, dict):
+        comp_cnt = len(auth_policy.get("efficiency_compromises") or [])
+        comp_note = f"；已登记 {comp_cnt} 项临时效率妥协及全量复核预案" if comp_cnt else "；当前未引入任何快捷近似妥协"
+        v14_summary_lines.append(
+            f"- **真实性与效率原则**：真实性第一（效率优化绝不替代完整全量真实痛点验证{comp_note}）"
+        )
+
+    health_zh_map = {
+        "HEALTHY": "健康正常",
+        "PARTIAL_FAULT": "部分异常",
+        "FAULT_CONFIRMED": "已确认故障",
+        "INCONCLUSIVE": "数据不足待定",
+    }
+    latest_diag = state.get("latest_module_diagnosis")
+    latest_diag_zh: str | None = None
+    if isinstance(latest_diag, list) and latest_diag:
+        parts = []
+        for item in latest_diag[:6]:
+            if isinstance(item, dict) and item.get("component_name"):
+                st_zh = health_zh_map.get(str(item.get("health_status", "")), "已核查")
+                parts.append(f"{item['component_name']}（{st_zh}）")
+        if parts:
+            latest_diag_zh = "；".join(parts)
+
     lines = [
         f"# 实验进度简报 — {charter['project_name']}",
         "",
@@ -887,6 +1010,7 @@ def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], ale
         f"- **备选基座概况**：{backup_bb_summary}",
         f"- **当前验证方案**：{active_cand_label}" + (f" ｜ **组合名称**：{combo_name}" if combo_name else ""),
         f"- **自研模块与数学/可视化状态**：{design_math_zh}",
+        *v14_summary_lines,
         f"- **上游调研备选池路径**：{survey_pool_zh}",
         f"- **代码分支**：{state.get('active_branch') or '尚未切换独立分支'}",
         f"- **最近一次试次**：{state.get('current_trial_id') or '暂无'} ｜ **当前最佳已验试次**：{state.get('best_verified_trial_id') or '暂无'}",
@@ -917,6 +1041,11 @@ def build_goal_checkpoint_md(state: dict[str, Any], charter: dict[str, Any], ale
         "## 最新审稿结论与下一步动作",
         "",
         f"- **最新审稿结论**：{verdict_zh}",
+        *(
+            [f"- **最近实证模块健康诊断**：{latest_diag_zh}"]
+            if latest_diag_zh
+            else []
+        ),
         f"- **暂停或风险说明**：{halt_zh}",
         f"- **下一步动作**：{next_step_zh}",
     ])

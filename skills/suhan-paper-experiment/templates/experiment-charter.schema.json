@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://suhan-ai-toolkit.local/schemas/suhan-paper-experiment/experiment-charter.schema.json",
-  "title": "suhan-paper-experiment v1.3 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
-  "description": "Locked research intake charter (v1.3, 100% backward-compatible with v1.0/v1.1/v1.2), full-train-first experiment mode, dual-backup primary/backup backbones and innovation modules linked to upstream survey MDs, self-designed originality with coherent math formulation and plain-Chinese explanation, painpoint visualization series, top-conference and top-journal venue support, pre-experiment reviewer critique with Reviewer's 3 Core Questions & originality/deep-coupling audit, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
+  "title": "suhan-paper-experiment v1.4 · Experiment Charter Schema (exp_hub/experiment_charter.json)",
+  "description": "Locked research intake charter (v1.4, 100% backward-compatible with v1.0/v1.1/v1.2/v1.3), full-train-first experiment mode, dual-backup primary/backup backbones and innovation modules linked to upstream survey MDs, self-designed originality with coherent math formulation and plain-Chinese explanation, pre-registered component-level module_diagnostic_matrix with fault-symptom & identifiability self-checks, authenticity_vs_efficiency_policy ensuring authenticity overrides efficiency shortcuts, dual-perspective painpoint visualization series (dataset_processing + progressive_improvement) with required_logging_hooks, top-conference and top-journal venue support, pre-experiment reviewer critique with Reviewer's 3 Core Questions & originality/deep-coupling audit, ranked candidate solution queue, evaluation protocol, and Antigravity /goal budget guardrails. Also defines $defs.goal_state for exp_hub/goal_state.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,7 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["1.0", "1.1", "1.2", "1.3"]
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4"]
     },
     "experiment_mode": {
       "enum": ["full_train_first", "proxy_then_full"],
@@ -265,7 +265,43 @@
     "painpoint_visualization_plan": {
       "type": "array",
       "items": { "$ref": "#/$defs/painpoint_viz_item" },
-      "description": "Optional v1.3 top-level consolidated plan of mechanism visualizations across painpoints, propagated to writing_handoff/figure_blueprints.json."
+      "description": "Optional v1.3/v1.4 top-level consolidated plan of dual-perspective mechanism and progressive-improvement visualizations across painpoints, propagated to writing_handoff/figure_blueprints.json."
+    },
+    "authenticity_vs_efficiency_policy": {
+      "description": "Optional v1.4 policy enforcing that real painpoint validation authenticity always overrides engineering speed shortcuts, while transparently tracking any temporary efficiency compromises and their full-fidelity resolutions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authenticity_overrides_efficiency"],
+      "properties": {
+        "authenticity_overrides_efficiency": {
+          "type": "boolean",
+          "default": true
+        },
+        "efficiency_compromises": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "compromise_id",
+              "shortcut_taken",
+              "authenticity_risk",
+              "full_fidelity_resolution"
+            ],
+            "properties": {
+              "compromise_id": { "$ref": "#/$defs/non_empty_string" },
+              "shortcut_taken": { "$ref": "#/$defs/non_empty_string" },
+              "authenticity_risk": { "$ref": "#/$defs/non_empty_string" },
+              "full_fidelity_resolution": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        }
+      }
+    },
+    "module_diagnostic_matrix": {
+      "description": "Optional v1.4 pre-experiment component-level fault-symptom diagnostic matrix and identifiability self-check covering critical model pipeline components before training begins.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/module_diagnostic_rule" }
     },
     "combination_plan": {
       "description": "Optional v1.1 plan describing how confirmed backbones and selected innovation modules assemble into the full method, its full-training ablation schedule, and backup combinations.",
@@ -766,7 +802,7 @@
       }
     },
     "painpoint_viz_item": {
-      "description": "v1.3 mechanism visualization plan entry visually demonstrating how a self-designed module solves a target painpoint.",
+      "description": "v1.3/v1.4 dual-perspective visualization plan entry demonstrating how a self-designed module processes dataset samples and progressively resolves a target painpoint.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -794,9 +830,18 @@
             "counterfactual_intervention"
           ]
         },
+        "viz_perspective": {
+          "enum": ["dataset_processing", "progressive_improvement", "both"],
+          "description": "Optional v1.4 dual-perspective visualization tag: dataset_processing (how dataset samples are processed step-by-step by our model/module), progressive_improvement (how dataset performance improves step-by-step across ablations/samples), or both."
+        },
         "title": { "$ref": "#/$defs/non_empty_string" },
         "what_it_shows": { "$ref": "#/$defs/non_empty_string" },
         "solves_painpoint_proof": { "$ref": "#/$defs/non_empty_string" },
+        "required_logging_hooks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" },
+          "description": "Optional v1.4 intermediate tensor/feature/per-sample logging hooks pre-instrumented in code before training starts."
+        },
         "required_data_logs": {
           "oneOf": [
             {
@@ -818,6 +863,46 @@
             { "$ref": "#/$defs/non_empty_string" },
             { "type": "null" }
           ]
+        }
+      }
+    },
+    "module_diagnostic_rule": {
+      "description": "v1.4 pre-experiment component-level fault-symptom diagnostic rule and cross-component identifiability self-check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule_id",
+        "component_name",
+        "potential_failure_mode",
+        "diagnostic_probes_and_controls",
+        "expected_result_symptom",
+        "identifiability_rule",
+        "targeted_fix_action"
+      ],
+      "properties": {
+        "rule_id": { "$ref": "#/$defs/non_empty_string" },
+        "component_name": { "$ref": "#/$defs/non_empty_string" },
+        "potential_failure_mode": { "$ref": "#/$defs/non_empty_string" },
+        "diagnostic_probes_and_controls": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/non_empty_string" }
+            },
+            { "$ref": "#/$defs/non_empty_string" }
+          ]
+        },
+        "expected_result_symptom": { "$ref": "#/$defs/non_empty_string" },
+        "identifiability_rule": { "$ref": "#/$defs/non_empty_string" },
+        "targeted_fix_action": { "$ref": "#/$defs/non_empty_string" },
+        "target_painpoint_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "disambiguates_from": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
         }
       }
     },
@@ -912,7 +997,7 @@
         "next_action"
       ],
       "properties": {
-        "schema_version": { "enum": ["1.0", "1.1", "1.2", "1.3"] },
+        "schema_version": { "enum": ["1.0", "1.1", "1.2", "1.3", "1.4"] },
         "experiment_mode": {
           "enum": ["full_train_first", "proxy_then_full"],
           "default": "full_train_first"
@@ -1010,6 +1095,26 @@
         },
         "halt_reason": { "type": ["string", "null"] },
         "next_action": { "type": ["string", "null"] },
+        "latest_module_diagnosis": {
+          "description": "Optional v1.4 summary list of the latest evidence-backed module health/fault statuses persisted for goal_checkpoint.md rendering.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["component_name", "health_status"],
+                "properties": {
+                  "component_name": { "$ref": "#/$defs/non_empty_string" },
+                  "health_status": {
+                    "enum": ["HEALTHY", "PARTIAL_FAULT", "FAULT_CONFIRMED", "INCONCLUSIVE"]
+                  }
+                }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
         "test_unlocked": { "type": "boolean", "default": false },
         "updated_at": { "type": "string", "format": "date-time" }
       }
